@@ -309,3 +309,6 @@ body.panel-hidden #panel-toggle { bottom: 0; }
 .autobtns button:hover { border-color: var(--gold); }
 .autobtns img { width: 22px; height: 22px; }
 @media (max-width: 950px), (max-height: 560px) { .autobtns img { width: 16px; height: 16px; } .autobtns button { font-size: 9px; } .autobox { margin-top: 4px; padding-top: 3px; } }
+
+.gfx-btn { font-weight: 700; font-size: 11px !important; letter-spacing: .5px; }
+.gfx-btn.lo { opacity: .65; }

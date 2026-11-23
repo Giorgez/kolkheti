@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#6a9a4a">
+<canvas id="c" width="1500" height="520"></canvas>
+<script type="module">
+import { Renderer } from '../client/js/render.js';
+const cv = document.getElementById('c'), R = new Renderer(cv), g = R.ctx; R.time = 1.3;
+const U = ['villager', 'villager', 'villager', 'villager', 'villager', 'swordsman', 'archer', 'spearman', 'slinger', 'khevsur', 'horseman', 'aznauri', 'nun', 'priest', 'ram', 'bandit', 'deer', 'wolf', 'bear', 'boar'];
+U.forEach((type, i) => { g.setTransform(3.6, 0, 0, 3.6, 70 + (i % 10) * 145, 190 + Math.floor(i / 10) * 260);
+  R.drawUnit(g, { id: 0, type, rx: 0, ry: 0, face: 1, moving: i === 5, working: i < 5 || i === 6 || i === 9, task: [1, 2, 3, 5, 0][i] || 0, carry: i === 4 ? 'w' : null, animT: 0.3 }, i % 2 ? '#2a6fd6' : '#c8382a', false); });
+document.title = 'done';
+</script>

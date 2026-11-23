@@ -19,7 +19,8 @@ const VERSION = '0.5';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
-const SEND_EVERY = 2;        // snapshot every 2 ticks = 5/s
+const SEND_EVERY = 3;        // WebSocket snapshot every 3 ticks = 3.3/s (browser predicts in between)
+const HTTP_EVERY = 5;        // polling snapshot every 5 ticks = 2/s
 fs.mkdirSync(DATA, { recursive: true });
 try { const lf = path.join(__dirname, 'game.log'); if (fs.statSync(lf).size > 5e6) fs.truncateSync(lf, 0); } catch { }
 const WORLD_FILE = path.join(DATA, 'world.json');
@@ -114,7 +115,7 @@ const SIGNUPS_PER_HOUR = +process.env.SIGNUPS_PER_HOUR || 60;
 const cleanName = (s) => String(s || '').replace(/[<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
 
 const ipOf = (req) => (req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-function newClient(ws, ip) { const c = { ip, ws, p: null, view: [0, 0, 40, 40], msgs: 0, sentPlayers: 0 }; clients.add(c); return c; }
+function newClient(ws, ip) { const c = { ip, ws, p: null, view: [0, 0, 40, 40], msgs: 0, plAt: -1e9, mmAt: -1e9 }; clients.add(c); return c; }
 function dropClient(c) { if (!clients.delete(c)) return; if (c.p && ![...clients].some(o => o.p === c.p)) c.p.online = false; }
 function onMessage(c, m) {
   if (++c.msgs > 60) return; // flood guard (reset every second)
@@ -208,7 +209,7 @@ async function handle(c, m) {
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, wipeAt: game.wipeAt, home: p.home,
       players: playerList(),
     });
-    c.sentPlayers = 0;
+    c.plAt = c.mmAt = -1e9;
     return;
   }
   const p = c.p;
@@ -276,7 +277,7 @@ setInterval(() => {
     const t0 = performance.now();
     game.tick(TICK);
     if (tickN % 300 === 0) game.updateCities();
-    if (tickN % SEND_EVERY === 0) broadcast();
+    broadcast();
     const ms = performance.now() - t0;
     if (ms > 80) { slowTicks++; if (Date.now() - lastSlowLog > 60000) { lastSlowLog = Date.now(); console.warn(`slow ticks in last minute: ${slowTicks}, last ${ms.toFixed(0)} ms, entities ${game.ents.size}`); slowTicks = 0; } }
     if (Date.now() >= game.wipeAt) doWipe();
@@ -293,16 +294,16 @@ process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
 function broadcast() {
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
-  const sendPl = tickN % 50 === 0;
-  const pl = sendPl ? playerList() : null;
-  const sendMM = tickN % 30 === 0;
+  let pl = null;
   for (const c of clients) {
     const p = c.p;
     if (!p) continue;
-    if (c.http && tickN % (SEND_EVERY * 2) !== 0 && !sendPl) { c.evBuf = (c.evBuf || []).concat(ev); if (tc.length) c.tcBuf = (c.tcBuf || []).concat(tc); continue; } // polling clients: 2.5/s
+    if (tickN % (c.http ? HTTP_EVERY : SEND_EVERY) !== 0) { if (ev.length) c.evBuf = (c.evBuf || []).concat(ev); if (tc.length) c.tcBuf = (c.tcBuf || []).concat(tc); continue; }
+    const sendPl = tickN - (c.plAt || 0) >= 50, sendMM = tickN - (c.mmAt || 0) >= 30;
+    if (sendPl && !pl) pl = playerList();
     const [x0, y0, x1, y1] = c.view;
     const msg = {
-      t: 's', e: game.encodeView(p, c.view),
+      t: 's', ts: tickN, e: game.encodeView(p, c.view),
       r: [Math.floor(p.res.f), Math.floor(p.res.w), Math.floor(p.res.g), Math.floor(p.res.s)],
       pop: [p.pop, p.popCap], prot: Math.max(0, p.protUntil - Date.now()), dead: p.defeated ? 1 : 0, gl: Math.floor(p.res.g),
       dc: p.decayAt ? Math.max(0, p.decayAt - Date.now()) : 0, fb: p.freeBuilds || 0, tm: p.team || 0, cards: p.cards || [],
@@ -320,8 +321,8 @@ function broadcast() {
     if (p.notifyHunt) { msg.nh = p.notifyHunt; p.notifyHunt = null; }
     if (p.cardOffers && p.cardOffers.length) msg.co3 = p.cardOffers[0];
     if (p.invite && Date.now() - p.invite.at < 10 * 60e3) msg.inv = p.invite.from;
-    if (sendPl || !c.sentPlayers) { msg.pl = pl || playerList(); msg.co = game.cityOwner; c.sentPlayers = 1; }
-    if (sendMM || c.sentPlayers === 1) { msg.mm = game.minimap(p); c.sentPlayers = 2; }
+    if (sendPl) { msg.pl = pl; msg.co = game.cityOwner; c.plAt = tickN; }
+    if (sendMM) { msg.mm = game.minimap(p); c.mmAt = tickN; }
     send(c.ws, msg);
   }
 }

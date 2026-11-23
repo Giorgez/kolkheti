@@ -13,6 +13,9 @@ if (TOUCH) document.body.classList.add('touch');
 const MIN_Z = TOUCH ? 0.5 : 0.35;
 const cv = $('game');
 const R = new Renderer(cv);
+// graphics quality: weak phones start on Low (no smoke, swaying trees or wheat); the player can switch
+{ const weak = TOUCH && ((navigator.deviceMemory || 4) <= 3 || (navigator.hardwareConcurrency || 4) <= 4);
+  R.hi = (localStorage.getItem('kolkheti_gfx') || (weak ? 'lo' : 'hi')) === 'hi'; }
 R.maxChunks = TOUCH ? 70 : 140;
 const PASS = new Set([T.GRASS, T.HILL, T.SWAMP, T.SAND, T.FORD]);
 const RES_TILES = { [T.FOREST]: 'w', [T.GOLD]: 'g', [T.STONE]: 's', [T.BERRY]: 'f' };
@@ -25,7 +28,6 @@ const S = {
   fx: [], pings: [], lastHousedToast: 0, lastSnap: 0, view: '', tech: new Set(), researching: new Set(), lineStart: null,
   layers: JSON.parse(localStorage.getItem('kolkheti_layers') || '{"trees":true,"res":true,"blds":true,"units":true}'),
 };
-const SNAP_MS = 200;
 
 // ---------------- networking ----------------
 // WebSocket first; if the host's proxy blocks WebSockets, fall back to HTTP long-polling.
@@ -141,6 +143,10 @@ const colorOf = (o) => (S.players.get(o) || {}).color || '#888';
 function onSnap(m) {
   const now = performance.now();
   S.lastSnap = now;
+  // smoothed server clock: maps server tick -> local time, ignoring late (jittery) packets
+  const off = now - m.ts * 100;
+  S.clk = S.clk == null || Math.abs(off - S.clk) > 3000 ? off : off < S.clk ? S.clk + (off - S.clk) * 0.5 : S.clk + (off - S.clk) * 0.05;
+  const tSrv = m.ts * 100 + S.clk;
   S.res = m.r; S.pop = m.pop; S.prot = m.prot; S.glory = m.gl;
   S.decay = m.dc || 0; S.freeBuilds = m.fb || 0; S.team = m.tm || 0; S.cards = m.cards || [];
   if (m.co3 && !S.cardShown) showCards(m.co3);
@@ -158,10 +164,21 @@ function onSnap(m) {
     let e = S.ents.get(id);
     if (r[1] < 50) {
       const x = r[3] / 20, y = r[4] / 20;
-      if (!e) { e = { id, k: 'u', rx: x, ry: y, px: x, py: y, face: 1 }; S.ents.set(id, e); }
-      else { e.px = e.rx; e.py = e.ry; }
-      const sdx = iso(x, y)[0] - iso(e.px, e.py)[0];
-      if (Math.abs(sdx) > 0.01) e.face = sdx > 0 ? 1 : -1;
+      const mv = !!(r[7] & 1);
+      if (!e) { e = { id, k: 'u', rx: x, ry: y, vx: 0, vy: 0, ts: m.ts, tA: tSrv, face: 1 }; S.ents.set(id, e); }
+      else {
+        // dead reckoning: velocity from server time between the last two positions (immune to network jitter)
+        const dts = (m.ts - e.ts) * 0.1;
+        if (mv && dts > 0) {
+          let vx = (x - e.x) / dts, vy = (y - e.y) / dts; const sp = Math.hypot(vx, vy);
+          if (sp > 5) { vx = vy = 0; } // teleport / respawn: no velocity
+          e.vx = vx; e.vy = vy;
+        } else if (!mv) { e.vx = e.vy = 0; }
+        if (Math.hypot(x - e.rx, y - e.ry) > 4) { e.rx = x; e.ry = y; } // far off: snap
+        e.ts = m.ts; e.tA = tSrv;
+        const sdx = iso(e.vx, e.vy)[0] - iso(0, 0)[0];
+        if (Math.abs(sdx) > 0.01) e.face = sdx > 0 ? 1 : -1;
+      }
       Object.assign(e, { type: UNIT_TYPES[r[1]], owner: r[2], x, y, hp: r[5], st: r[6], moving: !!(r[7] & 1), working: !!(r[7] & 2), carry: ((r[7] >> 2) & 7) ? 'fwgs'[((r[7] >> 2) & 7) - 1] : null, task: r[7] >> 5, t: now });
     } else {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
@@ -663,6 +680,9 @@ function updateAudioBtns() {
 $('btn-sound').onclick = () => { initAudio(); setMuted(!audio.muted); localStorage.setItem('kolkheti_muted', audio.muted ? '1' : '0'); updateAudioBtns(); };
 $('btn-music').onclick = () => { initAudio(); setMusic(!music.on); localStorage.setItem('kolkheti_music', music.on ? '1' : '0'); updateAudioBtns(); };
 $('btn-rotate').onclick = () => rotateView(1);
+function updateGfxBtn() { const b = $('btn-gfx'); b.textContent = R.hi ? 'HD' : 'SD'; b.classList.toggle('lo', !R.hi); b.title = R.hi ? KA.gfxHi : KA.gfxLo; }
+$('btn-gfx').onclick = () => { R.hi = !R.hi; localStorage.setItem('kolkheti_gfx', R.hi ? 'hi' : 'lo'); updateGfxBtn(); sfx('click'); };
+updateGfxBtn();
 $('btn-map').onclick = () => openGeorgia();
 $('btn-logout').onclick = () => { localStorage.removeItem('kolkheti_token'); location.reload(); };
 
@@ -859,6 +879,7 @@ function draw(now) {
   const [tx0, ty0, tx1, ty1] = viewTiles(1);
   R.buildBudget = TOUCH ? 2 : 4;
   const far = S.cam.z < 0.55; // zoomed out: trees are baked into terrain chunks
+  R.far = far; R.mid = S.cam.z < 0.8;
   const tDraw = performance.now();
   // terrain chunks
   const cx0 = Math.max(0, Math.floor(tx0 / 16)), cy0 = Math.max(0, Math.floor(ty0 / 16)), cx1 = Math.min(Math.ceil(S.W / 16) - 1, Math.floor(tx1 / 16)), cy1 = Math.min(Math.ceil(S.H / 16) - 1, Math.floor(ty1 / 16));
@@ -901,10 +922,15 @@ function draw(now) {
     if (sx < wx0 - 40 || sx > wx1 + 40 || sy < wy0 - 10 || sy > wy1 + 80) continue;
     const o = R.resObject(x, y); if (o) { o.depth = depthOf(x + 0.5, y + 0.5); objs.push(o); }
   }
-  const tInterp = Math.min(1, (now - S.lastSnap) / SNAP_MS);
+  const fdt = Math.min(0.1, (now - (S.lastDraw || now)) / 1000); S.lastDraw = now;
+  const kc = 1 - Math.exp(-fdt * 8);
   for (const e of S.ents.values()) {
     if (e.k === 'u') {
-      e.rx = e.px + (e.x - e.px) * tInterp; e.ry = e.py + (e.y - e.py) * tInterp;
+      // predicted position = last server position + velocity * time since (capped), then glide toward it
+      const ahead = Math.max(-0.3, Math.min((now - e.tA) / 1000, 0.9));
+      const tx = e.x + e.vx * ahead, ty = e.y + e.vy * ahead;
+      e.rx += e.vx * fdt * (ahead < 0.9 ? 1 : 0) + (tx - e.rx) * kc;
+      e.ry += e.vy * fdt * (ahead < 0.9 ? 1 : 0) + (ty - e.ry) * kc;
       objs.push({ e, depth: depthOf(e.rx, e.ry) });
     } else objs.push({ e, depth: depthOf(e.x + e.size / 2, e.y + e.size / 2) + e.size - 1.2 });
   }
