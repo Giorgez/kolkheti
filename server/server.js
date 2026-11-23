@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '0.5';
+const VERSION = '0.6';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -232,6 +232,8 @@ async function handle(c, m) {
     case 'surrender': if (!p.defeated) game.cmdSurrender(p); break;
     case 'auto': reply(c, game.cmdAuto(p, m.ids, String(m.r))); break;
     case 'card': reply(c, game.cmdPickCard(p, m.i | 0)); break;
+    case 'stance': reply(c, game.cmdStance(p, m.ids, m.s)); break;
+    case 'insp': { const r = game.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
     case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
     case 'teamLeave': game.leaveTeam(p); reply(c, { ack: 'team' }); break;

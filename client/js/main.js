@@ -1,5 +1,5 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash } from './render.js';
 import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music } from './audio.js';
@@ -12,6 +12,7 @@ const TOUCH = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in wind
 if (TOUCH) document.body.classList.add('touch');
 const MIN_Z = TOUCH ? 0.5 : 0.35;
 const cv = $('game');
+const MILITARY_SET = new Set(MILITARY_TYPES);
 const R = new Renderer(cv);
 // graphics quality: weak phones start on Low (no smoke, swaying trees or wheat); the player can switch
 { const weak = TOUCH && ((navigator.deviceMemory || 4) <= 3 || (navigator.hardwareConcurrency || 4) <= 4);
@@ -109,6 +110,7 @@ function onMsg(m) {
       }
       break;
     case 'chat': addChat(m.from, m.color, m.text); break;
+    case 'insp': S.insp = m; updatePanel(true); break;
     case 'mkt': S.mkt = m; renderMarket(); break;
     case 'box': S.boxLeft = m.left; renderBoxes(); break;
     case 'boxResult': showBoxResult(m); break;
@@ -179,7 +181,7 @@ function onSnap(m) {
         const sdx = iso(e.vx, e.vy)[0] - iso(0, 0)[0];
         if (Math.abs(sdx) > 0.01) e.face = sdx > 0 ? 1 : -1;
       }
-      Object.assign(e, { type: UNIT_TYPES[r[1]], owner: r[2], x, y, hp: r[5], st: r[6], moving: !!(r[7] & 1), working: !!(r[7] & 2), carry: ((r[7] >> 2) & 7) ? 'fwgs'[((r[7] >> 2) & 7) - 1] : null, task: r[7] >> 5, t: now });
+      Object.assign(e, { type: UNIT_TYPES[r[1]], owner: r[2], x, y, hp: r[5], st: r[6], moving: !!(r[7] & 1), working: !!(r[7] & 2), carry: ((r[7] >> 2) & 7) ? 'fwgs'[((r[7] >> 2) & 7) - 1] : null, task: (r[7] >> 5) & 15, stance: (r[7] >> 9) & 3, t: now });
     } else {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
@@ -565,9 +567,29 @@ function updateTop() {
 }
 
 let panelKey = '';
+const srcName = (k) => k[0] === 't' ? (KA.techs[k.slice(2)] || [k])[0] : (KA.cards[k.slice(2)] || [k])[0];
+function statsHtml(st) {
+  const fmt = (v) => Math.round(v * 10) / 10;
+  const row = (key, a, unit = '', pct = false) => {
+    if (!a) return '';
+    const [base, bonus, src] = a, b = bonus ? `<i class="${bonus > 0 ? 'up' : 'dn'}">(${bonus > 0 ? '+' : ''}${fmt(bonus)}${pct ? '%' : ''})</i>` : '';
+    return `<div class="st" data-src='${JSON.stringify(src || [])}' data-n="${KA.st[key]}" title="${KA.st.srcTitle}"><span>${KA.st[key]}</span><b>${fmt(base)}${unit} ${b}</b></div>`;
+  };
+  let h = '<div class="stats">';
+  if (st.atk && st.atk[0]) h += row('atk', st.atk);
+  if (st.k === 'u') h += row('arm', st.arm);
+  h += row('rng', st.rng);
+  if (st.spd) h += row('spd', st.spd, '', true);
+  if (st.sight) h += `<div class="st"><span>${KA.st.sight}</span><b>${st.sight}</b></div>`;
+  if (st.heal) h += row('heal', [st.heal[0], 0, st.heal[2]], '/' + KA.st.perSec);
+  if (st.dmg && st.dmg[0]) h += `<div class="st" data-src='${JSON.stringify(st.dmg[1])}' data-n="${KA.st.dmg}"><span>${KA.st.dmg}</span><b><i class="up">${st.dmg[0]}%</i></b></div>`;
+  if (st.vs) for (const [c, n] of Object.entries(st.vs)) h += `<div class="st vs"><span>+${n} ${KA.cls[c]} ${KA.st.vs}</span></div>`;
+  if (st.bvs && st.bvs !== 1 && st.atk && st.atk[0]) h += `<div class="st vs"><span>${KA.st.bvs} ×${st.bvs}</span></div>`;
+  return h + '</div>';
+}
 function updatePanel(force) {
   const sel = [...S.sel].map(id => S.ents.get(id)).filter(Boolean);
-  const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}`).join('|') + S.res.join(',') + S.build;
+  const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}:${e.stance}`).join('|') + S.res.join(',') + S.build;
   if (!force && key === panelKey) return;
   panelKey = key;
   const info = $('info'), act = $('actions');
@@ -581,6 +603,7 @@ function updatePanel(force) {
     let h = `<div class="sel-head"><img src="${icon(e.type)}"><div><div class="sel-name">${name}</div>
       <div class="sel-owner"><i style="background:${p.color}"></i>${esc(p.name)}</div>
       <div class="bar"><b style="width:${e.hp}%"></b></div><small>${KA.hp}: ${Math.round(maxHp * e.hp / 100)}/${maxHp}</small></div></div>`;
+    if (S.insp && S.insp.id === e.id) h += statsHtml(S.insp);
     if (e.k === 'u') {
       h += `<div class="sel-state">${e.task === 8 && e.st === 0 ? KA.autoOn : (KA.states[e.st] || '')}${e.carry ? ` · ${KA.carrying} ${ico(e.carry)}` : ''}</div>`;
       h += `<div class="sel-desc">${KA.desc[e.type]}</div>`;
@@ -593,6 +616,7 @@ function updatePanel(force) {
       }
     }
     info.innerHTML = h;
+    info.querySelectorAll('[data-src]').forEach(el => el.onclick = () => { const l = JSON.parse(el.dataset.src); toast(`${el.dataset.n}: ${l.length ? l.map(srcName).join(', ') : KA.st.noSrc}`); });
     info.querySelectorAll('[data-cancel]').forEach(el => el.onclick = () => send({ t: 'cancel', id: e.id }));
   } else {
     const counts = {};
@@ -606,6 +630,14 @@ function updatePanel(force) {
     const box = document.createElement('div'); box.className = 'autobox'; box.title = KA.autoTitle;
     box.innerHTML = `<b>${KA.auto}</b><div class="autobtns">${'fwgs'.split('').map(r => `<button data-r="${r}"><img src="${art(r)}">${KA.autoNames[r]}</button>`).join('')}</div>`;
     box.querySelectorAll('button').forEach(b => b.onclick = () => { initAudio(); sfx('click'); send({ t: 'auto', ids: vs.map(v => v.id), r: b.dataset.r }); });
+    info.appendChild(box);
+  }
+  const sold = own.filter(e => e.k === 'u' && MILITARY_SET.has(e.type));
+  if (sold.length) {
+    const cur = sold.every(e => e.stance === sold[0].stance) ? sold[0].stance : -1;
+    const box = document.createElement('div'); box.className = 'stancebox';
+    box.innerHTML = KA.stances.map(([nm, tt], i) => `<button data-s="${i}" title="${tt}" class="${cur === i ? 'on' : ''}">${nm}</button>`).join('');
+    box.querySelectorAll('button').forEach(b => b.onclick = () => { initAudio(); sfx('click'); const s2 = +b.dataset.s; sold.forEach(e => e.stance = s2); send({ t: 'stance', ids: sold.map(e => e.id), s: s2 }); updatePanel(true); });
     info.appendChild(box);
   }
   let hot = 1;
@@ -856,6 +888,7 @@ function frame(now) {
     clampCam();
     if (now - lastView > 250) {
       lastView = now;
+      if (S.sel.size === 1) { const id = [...S.sel][0]; if (!S.insp || S.insp.id !== id || now - (S.inspAt || 0) > 2000) { if (!S.insp || S.insp.id !== id) S.insp = null; S.inspAt = now; send({ t: 'insp', id }); } }
       const v = viewTiles(4).map(Math.floor), k = v.join(',');
       if (k !== S.view) { S.view = k; send({ t: 'view', v }); }
       updateTop();

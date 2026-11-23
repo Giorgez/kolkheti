@@ -145,6 +145,38 @@ export class Game {
     return !this.isProt(a) && !this.isProt(b);
   }
   modsOf(p) { return techMods(p.tech || [], p.cards || []); }
+  // full stats of one entity with the sources of every bonus (for the info panel; enemies included)
+  // stances: 0 აგრესიული (chase up to 8 tiles, then return), 1 დაცვა (hold ground), 2 პასიური (never attack)
+  autoEngage(u, t) {
+    if (u.stance === 2) return;
+    const ax = u.x, ay = u.y; this.setAttack(u, t); u.autoAtk = true; u.ax = ax; u.ay = ay;
+  }
+  cmdStance(p, ids, s) {
+    s = s | 0; if (s < 0 || s > 2) return { err: 'bad' };
+    for (const id of ids || []) { const u = this.ents.get(id); if (u && u.k === 'u' && u.owner === p.id && (MILITARY.has(u.type) || u.type === 'scout')) { u.stance = s; if (s === 2 && u.st === ST.attack && u.autoAtk) { u.st = ST.idle; u.path = null; } } }
+    return { ack: 'stance' };
+  }
+  inspect(id) {
+    const e = this.ents.get(id); if (!e) return null;
+    const p = this.players.get(e.owner) || {}, m = p.mods || techMods([]), tech = p.tech || [], cards = p.cards || [];
+    const T = (...l) => l.filter(t => tech.includes(t)).map(t => 't:' + t), C = (...l) => l.filter(c => cards.includes(c)).map(c => 'c:' + c);
+    if (e.k === 'u') {
+      const d = UNITS[e.type], mil = MILITARY.has(e.type) && e.type !== 'ram';
+      const r = { id, k: 'u', hp: [Math.ceil(e.hp), d.hp], sight: d.sight, vs: d.bonus || null, bvs: d.bvs, cd: d.cd };
+      r.atk = [d.atk, mil ? m.atk : 0, mil ? [...T('atk1', 'atk2', 'atk3', 'royalsteel'), ...C('drill', 'sharpsteel')] : []];
+      r.arm = [d.armor || 0, MILITARY.has(e.type) ? m.armor : 0, MILITARY.has(e.type) ? [...T('arm1', 'arm2', 'arm3', 'banners'), ...C('veterans')] : []];
+      if (d.range > 2) r.rng = [d.range, d.cls === 'arch' ? m.range : 0, d.cls === 'arch' ? [...T('range'), ...C('fletcher')] : []];
+      const sm = e.type === 'villager' ? m.vspeed : MILITARY.has(e.type) ? m.milSpeed * (d.cls === 'cav' ? m.cavSpeed : 1) : 1;
+      r.spd = [d.speed, Math.round((sm - 1) * 100), e.type === 'villager' ? T('kalamani', 'wheelbarrow') : MILITARY.has(e.type) ? [...T('banners'), ...C('swift'), ...(d.cls === 'cav' ? C('riders') : [])] : []];
+      if (d.heal) r.heal = [d.heal, d.healB, m.heal > 1 ? T('balm') : []];
+      return r;
+    }
+    const d = BUILDINGS[e.type];
+    const r = { id, k: 'b', hp: [Math.ceil(e.hp), d.hp] };
+    if (d.atk) { r.atk = [d.atk, Math.round(d.atk * (m.towerAtk - 1) * 10) / 10, C('firearrows')]; r.rng = [d.range, 0, []]; }
+    r.dmg = [Math.round((m.bdmg - 1) * 100), [...T('masonry'), ...C('masons')]];
+    return r;
+  }
 
   // ---------- entities ----------
   bucketOf(e) {
@@ -334,7 +366,7 @@ export class Game {
     u.st = ST.gather; u.task = { farm: b.id, r: 'f' }; u.target = 0;
     this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
   }
-  setAttack(u, t) { if (!UNITS[u.type].atk || (UNITS[u.type].onlyBuildings && t.k !== 'b')) { this.setMove(u, t.k === 'b' ? t.x : t.x, t.k === 'b' ? t.y : t.y); return; } u.st = ST.attack; u.target = t.id; u.task = null; u.path = null; u.repath = 0; }
+  setAttack(u, t) { if (!UNITS[u.type].atk || (UNITS[u.type].onlyBuildings && t.k !== 'b')) { this.setMove(u, t.k === 'b' ? t.x : t.x, t.k === 'b' ? t.y : t.y); return; } u.st = ST.attack; u.target = t.id; u.task = null; u.path = null; u.repath = 0; u.autoAtk = false; }
   setHeal(u, t) { u.st = ST.heal; u.target = t.id; u.task = null; u.path = null; u.repath = 0; }
 
   canPlace(x, y, size) {
@@ -766,7 +798,8 @@ export class Game {
     // idle soldiers retaliate
     if (att && target.k === 'u' && att.k === 'u') {
       const td = UNITS[target.type];
-      if ((MILITARY.has(target.type) && target.st === ST.idle) || ((td.defends || td.hunts) && target.st !== ST.attack)) this.setAttack(target, att);
+      if (MILITARY.has(target.type) && target.st === ST.idle) { if (target.stance !== 2 && (target.stance !== 1 || this.distTo(target, att) <= Math.max(td.range, 1.3) + 0.3)) this.autoEngage(target, att); }
+      else if ((td.defends || td.hunts) && target.st !== ST.attack) this.setAttack(target, att);
       else if (target.type === 'deer') { // flee
         const a = Math.atan2(target.y - att.y, target.x - att.x); this.setMove(target, target.x + Math.cos(a) * 2.5, target.y + Math.sin(a) * 2.5);
       }
@@ -886,8 +919,11 @@ export class Game {
           u.scan -= dt;
           if (u.scan <= 0) {
             u.scan = 0.6;
-            const t = this.findEnemy(u.x, u.y, def.sight, u.owner);
-            if (t && !(def.onlyBuildings && t.k !== 'b')) this.setAttack(u, t);
+            if (u.stance !== 2) {
+              const hold = u.stance === 1, r = hold ? (def.range > 2 ? def.range + p.mods.range * (def.cls === 'arch' ? 1 : 0) : 1.3) : def.sight;
+              const t = this.findEnemy(u.x, u.y, r, u.owner);
+              if (t && !(def.onlyBuildings && t.k !== 'b')) this.autoEngage(u, t);
+            }
           }
         } else if (u.type === 'nun') {
           u.scan -= dt;
@@ -1007,6 +1043,7 @@ export class Game {
       case ST.attack: {
         const t = this.ents.get(u.target);
         if (!t || !this.hostile(u.owner, t.owner)) {
+          if (u.autoAtk && Math.hypot(u.x - u.ax, u.y - u.ay) > 1.5) { u.autoAtk = false; this.setMove(u, u.ax, u.ay); break; } // fight over: back to post
           u.st = ST.idle; u.path = null; u.scan = u.auto ? 0.2 : 0; break;
         }
         if (def.wild && Math.hypot(u.x - u.hx, u.y - u.hy) > 16) { this.setMove(u, u.hx + 0.5, u.hy + 0.5); break; } // don't chase forever
@@ -1024,6 +1061,11 @@ export class Game {
             this.damage(u, t, dmg, u.owner);
           }
           break;
+        }
+        // stance limits for fights the unit started on its own
+        if (u.autoAtk) {
+          if (u.stance === 1) { u.st = ST.idle; u.path = null; u.scan = 0.3; break; } // hold ground: never step out
+          if (Math.hypot(u.x - u.ax, u.y - u.ay) > 8) { this.setMove(u, u.ax, u.ay); u.autoAtk = false; break; } // chased 8 tiles: go back
         }
         // chase too far → give up (unless explicitly ordered on a building)
         if (t.k === 'u' && d > 25) { u.st = ST.idle; break; }
@@ -1155,7 +1197,7 @@ export class Game {
       if (e.k === 'u') {
         if (e.x < x0 - 1 || e.x > x1 + 1 || e.y < y0 - 1 || e.y > y1 + 1) return;
         out.push([e.id, UNIT_TYPES.indexOf(e.type), e.owner, Math.round(e.x * 20), Math.round(e.y * 20),
-          Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5)]);
+          Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5) | ((e.stance || 0) << 9)]);
       } else {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
