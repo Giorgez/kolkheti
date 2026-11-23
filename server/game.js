@@ -1,0 +1,1245 @@
+// Authoritative world simulation for კოლხეთი.
+import { W, H, T, PASSABLE, SPEED, RES_OF, CITIES, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
+import { findPath, stats as pathStats } from './pathfind.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET } from './defs.js';
+
+const BS = 16;                       // spatial bucket size (tiles)
+const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
+const MILITARY = new Set(MILITARY_TYPES);
+export const NATURE = -1, BANDITS = -2; // system players
+const WILD_TARGET = { deer: 140, boar: 50, wolf: 40, bear: 14, bandit: 30 };
+let errLogT = 0;
+const logErr = (e) => { if (Date.now() - errLogT > 60000) { errLogT = Date.now(); console.error('sim error', e && e.stack || e); } };
+const ST = { idle: 0, move: 1, gather: 2, ret: 3, build: 4, attack: 5, heal: 6 };
+
+export class Game {
+  constructor() {
+    this.players = new Map();          // id -> player
+    this.tokens = new Map();           // token -> id
+    this.ents = new Map();
+    this.nextId = 1;
+    this.nextPid = 1;
+    this.events = [];                  // positional events this tick
+    this.tileChanges = [];
+    this.pathQueue = [];
+    this.time = 0;
+    this.cityOwner = CITIES.map(() => 0);
+    this.teams = new Map(); this.nextTeam = 1;
+    this.market = { ...MARKET.base }; this.offers = []; this.nextOffer = 1;
+    this.addSystemPlayers();
+    this.newWorld(Math.floor(Math.random() * 1e9));
+  }
+
+  addSystemPlayers() {
+    for (const [id, name, color] of [[NATURE, 'ბუნება', '#8a7a5a'], [BANDITS, 'ყაჩაღები', '#3a3a3a']]) {
+      if (this.players.has(id)) continue;
+      this.players.set(id, { id, name, color, sys: true, res: { f: 0, w: 0, g: 0, s: 0 }, pop: 0, popCap: 1e9, nb: 0, kills: 0, glory: 0, protUntil: 0, defeated: false, tech: [], cards: [], mods: techMods([]) });
+    }
+  }
+
+  // ---------- world setup ----------
+  newWorld(seed) {
+    this.seed = seed;
+    const { tiles, res } = generateMap(seed);
+    this.tiles = tiles; this.res = res;
+    this.occ = new Int32Array(W * H);
+    this.gateOwner = new Int32Array(W * H);
+    this.walkCache = new Map();
+    this.buckets = Array.from({ length: BW * BH }, () => new Set());
+    this.ents.clear();
+    this.cityOwner = CITIES.map(() => 0);
+    this.rnd = mulberry32(seed ^ 0x5eed);
+  }
+
+  walk = (i) => PASSABLE[this.tiles[i]] === 1 && this.occ[i] === 0;
+  // per-player walkability: your own gates are open for you
+  walkFor(owner) {
+    let f = this.walkCache.get(owner);
+    if (!f) {
+      const p = this.players.get(owner), team = p && p.team ? this.teams.get(p.team) : null;
+      const mates = team ? new Set(team.members) : new Set([owner]);
+      f = (i) => PASSABLE[this.tiles[i]] === 1 && (this.occ[i] === 0 || (this.gateOwner[i] !== 0 && mates.has(this.gateOwner[i])));
+      this.walkCache.set(owner, f);
+    }
+    return f;
+  }
+
+  // ---------- players ----------
+  findByName(name) { const n = name.toLowerCase(); for (const p of this.players.values()) if (!p.sys && p.name.toLowerCase() === n) return p; return null; }
+
+  addPlayer(name, token) {
+    const id = this.nextPid++;
+    const p = {
+      id, name, token, color: COLORS[(id - 1) % COLORS.length],
+      res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0,
+      kills: 0, glory: 0, protUntil: 0, defeated: true, online: false,
+      lastAttackWarn: 0, home: null, tech: [], cards: [], mods: techMods([]), team: 0, tcKills: 0, tcCount: 0,
+    };
+    this.players.set(id, p);
+    this.tokens.set(token, id);
+    return p;
+  }
+
+  spawnPlayer(p) {
+    const spot = this.findSpawn();
+    if (!spot) return false;
+    const [sx, sy] = spot;
+    p.res = { ...RULES.startRes }; p.tech = []; p.researching = []; p.cards = []; p.cardOffers = []; p.mods = techMods([]); p.decayAt = 0; p.freeBuilds = 0;
+    p.protUntil = Date.now() + RULES.protectionMin * 60e3;
+    p.defeated = false;
+    // guarantee fair starting resources
+    const r = this.rnd;
+    const near = (dx, dy, type, n) => placeCluster(this.tiles, sx + dx, sy + dy, type, n, r);
+    near(-5, 2, T.BERRY, 7); near(6, -4, T.GOLD, 6); near(-4, -6, T.STONE, 5);
+    if (!this.countNear(sx, sy, 10, T.FOREST)) for (let k = 0; k < 4; k++) near(7, 5 + k, T.FOREST, 8);
+    for (let y = sy - 9; y <= sy + 9; y++) for (let x = sx - 9; x <= sx + 9; x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const i = y * W + x;
+      if (RES_AMOUNT[this.tiles[i]] && this.res[i] === 0) { this.res[i] = RES_AMOUNT[this.tiles[i]]; this.tileChanges.push([i, this.tiles[i]]); }
+    }
+    const tc = this.createBuilding(p, 'tc', sx - 1, sy - 1, true);
+    for (let k = 0; k < RULES.startVillagers; k++) this.spawnUnitNear(tc, 'villager');
+    p.home = [sx, sy];
+    return true;
+  }
+
+  countNear(cx, cy, r, type) {
+    let n = 0;
+    for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++)
+      if (x >= 0 && y >= 0 && x < W && y < H && this.tiles[y * W + x] === type) n++;
+    return n;
+  }
+
+  findSpawn() {
+    const tcs = [...this.ents.values()].filter(e => e.k === 'b' || (e.k === 'u' && e.owner === BANDITS));
+    for (const spacing of [30, 24, 18, 13, 10]) {
+      for (let tries = 0; tries < 900; tries++) {
+        const x = 8 + Math.floor(Math.random() * (W - 16)), y = 8 + Math.floor(Math.random() * (H - 16));
+        let ok = true;
+        const ar = spacing > 12 ? 4 : 3;
+        for (let dy = -ar; dy <= ar && ok; dy++) for (let dx = -ar; dx <= ar && ok; dx++) {
+          const i = (y + dy) * W + x + dx;
+          const t = this.tiles[i];
+          if (!(t === T.GRASS || t === T.HILL || t === T.SAND) || this.occ[i]) ok = false;
+        }
+        if (!ok) continue;
+        for (const b of tcs) if (Math.hypot(b.x - x, b.y - y) < spacing) { ok = false; break; }
+        if (!ok) continue;
+        if (spacing >= 18 && this.countNear(x, y, 14, T.FOREST) < 15) continue;
+        return [x, y];
+      }
+    }
+    return null;
+  }
+
+  isProt(pid) { const p = this.players.get(pid); return !!p && !p.sys && p.protUntil > Date.now(); }
+  allies(a, b) {
+    if (a === b) return true;
+    if (a < 0 && b < 0) return true; // animals and bandits leave each other alone
+    const pa = this.players.get(a), pb = this.players.get(b);
+    return !!(pa && pb && pa.team && pa.team === pb.team);
+  }
+  hostile(a, b) {
+    if (this.allies(a, b)) return false;
+    if (b < 0) return true; // hunting animals / fighting bandits is always allowed
+    return !this.isProt(a) && !this.isProt(b);
+  }
+  modsOf(p) { return techMods(p.tech || [], p.cards || []); }
+
+  // ---------- entities ----------
+  bucketOf(e) {
+    const cx = e.k === 'b' ? e.x + e.size / 2 : e.x, cy = e.k === 'b' ? e.y + e.size / 2 : e.y;
+    return Math.min(BH - 1, Math.max(0, (cy / BS) | 0)) * BW + Math.min(BW - 1, Math.max(0, (cx / BS) | 0));
+  }
+  addEnt(e) { this.ents.set(e.id, e); e.bk = this.bucketOf(e); this.buckets[e.bk].add(e.id); }
+  rebucket(e) { const b = this.bucketOf(e); if (b !== e.bk) { this.buckets[e.bk].delete(e.id); e.bk = b; this.buckets[b].add(e.id); } }
+
+  query(x0, y0, x1, y1, fn) {
+    const bx0 = Math.max(0, ((x0 - 2) / BS) | 0), by0 = Math.max(0, ((y0 - 2) / BS) | 0);
+    const bx1 = Math.min(BW - 1, ((x1 + 2) / BS) | 0), by1 = Math.min(BH - 1, ((y1 + 2) / BS) | 0);
+    for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++)
+      for (const id of this.buckets[by * BW + bx]) fn(this.ents.get(id));
+  }
+
+  createUnit(p, type, x, y) {
+    const u = { id: this.nextId++, k: 'u', type, owner: p.id, x, y, hp: UNITS[type].hp, st: ST.idle, path: null, pi: 0, cd: 0, carry: null, carryN: 0, task: null, target: 0, gt: 0, scan: Math.random() * 0.5, repath: 0, auto: null };
+    if (UNITS[type].wild) { u.hx = x; u.hy = y; u.wander = 3 + Math.random() * 10; }
+    this.addEnt(u); p.pop++;
+    return u;
+  }
+
+  createBuilding(p, type, x, y, done = false) {
+    const d = BUILDINGS[type];
+    const b = { id: this.nextId++, k: 'b', type, owner: p.id, x, y, size: d.size, hp: done ? d.hp : 1, progress: done ? 1 : 0, q: [], cd: 0, rally: null, housed: false };
+    for (let yy = y; yy < y + d.size; yy++) for (let xx = x; xx < x + d.size; xx++) { this.occ[yy * W + xx] = b.id; if (d.gate) this.gateOwner[yy * W + xx] = p.id; }
+    this.addEnt(b); p.nb++; this.bset(p).add(b.id);
+    if (done) this.onBuilt(b);
+    return b;
+  }
+
+  onBuilt(b) {
+    const p = this.players.get(b.owner);
+    this.recalcPop(p);
+    if (b.type === 'tc') { this.countTC(p); if (p.tcCount > 0 && p.decayAt) { p.decayAt = 0; p.notify = { e: 'decayStop' }; } }
+  }
+  countTC(p) { let n = 0; for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === 'tc' && e.progress >= 1) n++; } p.tcCount = n; return n; }
+
+  bset(p) { if (!p._b) Object.defineProperty(p, '_b', { value: new Set(), writable: true, enumerable: false, configurable: true }); return p._b; }
+
+  recalcPop(p) {
+    let cap = 0;
+    for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.progress >= 1) cap += BUILDINGS[e.type].pop || 0; }
+    p.popCap = Math.min(RULES.maxPop, cap);
+  }
+
+  removeEnt(e, killerOwner = 0) {
+    if (!this.ents.has(e.id)) return;
+    this.ents.delete(e.id);
+    this.buckets[e.bk].delete(e.id);
+    const p = this.players.get(e.owner);
+    if (e.k === 'b') {
+      for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) if (this.occ[y * W + x] === e.id) { this.occ[y * W + x] = 0; this.gateOwner[y * W + x] = 0; }
+      for (const it of e.q) if (it.tech) p.researching = (p.researching || []).filter(t => t !== it.tech);
+      p.nb--; this.bset(p).delete(e.id); this.recalcPop(p);
+      this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2 });
+    } else {
+      p.pop--;
+      this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type });
+    }
+    const k = killerOwner && killerOwner !== e.owner ? this.players.get(killerOwner) : null;
+    if (k) {
+      k.kills++;
+      const d = e.k === 'u' ? UNITS[e.type] : null;
+      if (d && d.food && !k.sys) { k.res.f += d.food; k.notifyHunt = d.food; }     // hunting
+      if (d && d.loot && !k.sys) { k.res.g += d.loot; }                            // bandit loot
+      if (e.k === 'b' && e.type === 'tc' && e.progress >= 1 && !k.sys && !p.sys) { // enemy town hall destroyed
+        k.tcKills = (k.tcKills || 0) + 1;
+        k.res.g += 100;
+        (k.cardOffers = k.cardOffers || []).push(this.rollCards());
+      }
+    }
+    if (e.k === 'b' && e.type === 'tc') this.countTC(p);
+    if (!p.sys && p.nb <= 0 && p.pop <= 0 && !p.defeated) { p.defeated = true; p.decayAt = 0; }
+  }
+
+  rollCards() {
+    const pick = () => {
+      let r = Math.random() * 100, rar = 'c';
+      for (const [k, w] of Object.entries(RARITY_WEIGHT)) { if (r < w) { rar = k; break; } r -= w; }
+      const pool = CARD_LIST.filter(c => CARDS[c].r === rar);
+      return pool[Math.floor(Math.random() * pool.length)];
+    };
+    const out = [];
+    for (let i = 0; out.length < 3 && i < 30; i++) { const c = pick(); if (!out.includes(c)) out.push(c); }
+    return out;
+  }
+
+  cmdPickCard(p, i) {
+    const offer = (p.cardOffers || [])[0];
+    if (!offer || !(i >= 0 && i < offer.length)) return;
+    const card = offer[i]; p.cardOffers.shift();
+    if (CARDS[card].once) { if (card === 'shield') this.protect(p, 15); }
+    else { p.cards.push(card); p.mods = this.modsOf(p); }
+    return { ack: 'card' };
+  }
+
+  spawnUnitNear(b, type) {
+    const p = this.players.get(b.owner);
+    const spot = this.freeTileNear(b.x, b.y, b.x + b.size - 1, b.y + b.size - 1);
+    if (!spot) return null;
+    const u = this.createUnit(p, type, spot[0] + 0.3 + Math.random() * 0.4, spot[1] + 0.3 + Math.random() * 0.4);
+    if (b.rally) this.cmdRally(u, b.rally);
+    return u;
+  }
+
+  freeTileNear(x0, y0, x1, y1) {
+    for (let r = 1; r < 12; r++) {
+      const cands = [];
+      for (let y = y0 - r; y <= y1 + r; y++) for (let x = x0 - r; x <= x1 + r; x++) {
+        if (x > x0 - r && x < x1 + r && y > y0 - r && y < y1 + r) continue;
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        if (this.walk(y * W + x)) cands.push([x, y]);
+      }
+      if (cands.length) return cands[Math.floor(Math.random() * cands.length)];
+    }
+    return null;
+  }
+
+  // ---------- commands (from network) ----------
+  ownUnits(p, ids) {
+    const out = [];
+    if (!Array.isArray(ids)) return out;
+    for (const id of ids.slice(0, 200)) { const e = this.ents.get(id); if (e && e.k === 'u' && e.owner === p.id) out.push(e); }
+    return out;
+  }
+
+  // smart right-click
+  cmdRightClick(p, ids, x, y, targetId) {
+    const units = this.ownUnits(p, ids);
+    if (!units.length) return;
+    const tx = Math.floor(x), ty = Math.floor(y);
+    if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
+    const target = targetId ? this.ents.get(targetId) : null;
+    for (const u of units) { u.auto = null; u.bad = null; }
+    if (target && !this.allies(p.id, target.owner)) {
+      if (this.isProt(target.owner)) return { msg: 'protected' };
+      if (target.owner > 0) p.protUntil = 0; // attacking a player ends your own protection
+      for (const u of units) this.setAttack(u, target);
+      return { ack: 'attack' };
+    }
+    if (target && target.owner === p.id) {
+      const nuns = units.filter(u => u.type === 'nun');
+      for (const u of nuns) this.setHeal(u, target);
+      if (target.k === 'u') { for (const u of units) if (u.type !== 'nun') this.setMove(u, target.x, target.y); return { ack: 'move' }; }
+      for (const u of units) {
+        if (u.type === 'nun') continue;
+        if (u.type !== 'villager') { this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5); continue; }
+        if (target.progress < 1 || target.hp < BUILDINGS[target.type].hp) { u.st = ST.build; u.target = target.id; u.task = null; this.reqPathRect(u, target.x, target.y, target.x + target.size - 1, target.y + target.size - 1, 1); }
+        else if (BUILDINGS[target.type].farm) { this.setGatherFarm(u, target); }
+        else if (BUILDINGS[target.type].drop && u.carryN > 0) { u.st = ST.ret; u.dropId = target.id; u.path = null; }
+        else this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5);
+      }
+      return { ack: 'move' };
+    }
+    const t = this.tiles[ty * W + tx];
+    if (RES_OF[t]) {
+      let any = false;
+      for (const u of units) {
+        if (u.type === 'villager') { this.setGather(u, tx, ty); any = true; }
+        else this.setMove(u, tx + 0.5, ty + 0.5);
+      }
+      return { ack: any ? 'gather' : 'move' };
+    }
+    // formation move
+    const n = units.length, cols = Math.ceil(Math.sqrt(n));
+    units.forEach((u, k) => {
+      const ox = (k % cols) - (cols - 1) / 2, oy = Math.floor(k / cols) - (cols - 1) / 2;
+      this.setMove(u, x + ox * 0.9, y + oy * 0.9);
+    });
+    return { ack: 'move' };
+  }
+
+  cmdRally(u, [x, y]) { this.setMove(u, x, y); }
+
+  setMove(u, x, y) {
+    x = Math.max(0, Math.min(W - 0.01, x)); y = Math.max(0, Math.min(H - 0.01, y));
+    u.st = ST.move; u.task = null; u.target = 0; u.dest = [x, y];
+    this.reqPathRect(u, Math.floor(x), Math.floor(y), Math.floor(x), Math.floor(y), 0);
+  }
+  setGather(u, tx, ty) {
+    u.st = ST.gather; u.task = { tx, ty, farm: 0, r: RES_OF[this.tiles[ty * W + tx]] }; u.target = 0;
+    this.reqPathRect(u, tx, ty, tx, ty, 1);
+  }
+  setGatherFarm(u, b) {
+    u.st = ST.gather; u.task = { farm: b.id, r: 'f' }; u.target = 0;
+    this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
+  }
+  setAttack(u, t) { if (!UNITS[u.type].atk || (UNITS[u.type].onlyBuildings && t.k !== 'b')) { this.setMove(u, t.k === 'b' ? t.x : t.x, t.k === 'b' ? t.y : t.y); return; } u.st = ST.attack; u.target = t.id; u.task = null; u.path = null; u.repath = 0; }
+  setHeal(u, t) { u.st = ST.heal; u.target = t.id; u.task = null; u.path = null; u.repath = 0; }
+
+  canPlace(x, y, size) {
+    if (x < 0 || y < 0 || x + size > W || y + size > H) return false;
+    for (let yy = y; yy < y + size; yy++) for (let xx = x; xx < x + size; xx++) {
+      const i = yy * W + xx, t = this.tiles[i];
+      if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP) || this.occ[i]) return false;
+    }
+    return true;
+  }
+
+  countType(p, type) { let n = 0; for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === type) n++; } return n; }
+
+  placeAt(p, type, x, y, free = false) {
+    const d = BUILDINGS[type];
+    if (!free) this.pay(p, d.cost);
+    const b = this.createBuilding(p, type, x, y, false);
+    this.query(x, y, x + d.size, y + d.size, (e) => {
+      if (e.k === 'u' && e.x >= x && e.x < x + d.size && e.y >= y && e.y < y + d.size) {
+        const s = this.freeTileNear(x, y, x + d.size - 1, y + d.size - 1);
+        if (s) { e.x = s[0] + 0.5; e.y = s[1] + 0.5; e.path = null; this.rebucket(e); }
+      }
+    });
+    return b;
+  }
+
+  cmdBuild(p, ids, type, x, y) {
+    const d = BUILDINGS[type];
+    if (!d) return;
+    const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
+    if (!units.length) return { err: 'needVillager' };
+    x = Math.floor(x); y = Math.floor(y);
+    if (d.gate) { // a gate may be placed on top of your own fence/wall: it replaces that segment
+      const i = y * W + x, o = this.ents.get(this.occ[i]);
+      if (o && o.owner === p.id && (o.type === 'fence' || o.type === 'wall')) {
+        if (!this.canAfford(p, d.cost)) return { err: 'noRes' };
+        this.removeEnt(o);
+      }
+    }
+    if (type === 'tc' && this.countType(p, 'tc') >= RULES.maxTC) return { err: 'tcLimit' };
+    if (d.limit && this.countType(p, type) >= d.limit) return { err: 'onlyOne' };
+    if (d.needs && !this.hasDone(p, d.needs)) return { err: 'needPalace' };
+    if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
+    if (!units.some(u => Math.hypot(u.x - x, u.y - y) < RULES.buildRadius)) return { err: 'tooFar' };
+    if (p.nb >= RULES.maxBuildings) return { err: 'bldLimit' };
+    const free = p.freeBuilds > 0 && !d.wall;
+    if (!free && !this.canAfford(p, d.cost)) return { err: 'noRes' };
+    if (free) p.freeBuilds--;
+    const b = this.placeAt(p, type, x, y, free);
+    for (const u of units) this.setBuild(u, b);
+    return { ack: 'build' };
+  }
+
+  // fences & walls placed as a line of 1x1 segments
+  cmdBuildLine(p, ids, type, tiles) {
+    const d = BUILDINGS[type];
+    if (!d || !d.wall || !Array.isArray(tiles) || !tiles.length) return;
+    const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
+    if (!units.length) return { err: 'needVillager' };
+    tiles = tiles.slice(0, RULES.maxWallLine).map(t => [Math.floor(+t[0]), Math.floor(+t[1])]).filter(t => Number.isFinite(t[0]) && Number.isFinite(t[1]));
+    const [fx, fy] = tiles[0];
+    if (!units.some(u => Math.hypot(u.x - fx, u.y - fy) < RULES.buildRadius)) return { err: 'tooFar' };
+    const placed = [];
+    let poor = false;
+    for (const [x, y] of tiles) {
+      if (Math.abs(x - fx) > RULES.maxWallLine || Math.abs(y - fy) > RULES.maxWallLine) continue;
+      if (!this.canPlace(x, y, 1)) continue;
+      if (!this.canAfford(p, d.cost)) { poor = true; break; }
+      if (p.nb >= RULES.maxBuildings) break;
+      placed.push(this.placeAt(p, type, x, y));
+    }
+    if (!placed.length) return { err: poor ? 'noRes' : 'badPlace' };
+    units.forEach((u, k) => this.setBuild(u, placed[Math.min(placed.length - 1, Math.floor(k * placed.length / units.length))]));
+    return poor ? { err: 'noRes', ack: 'build' } : { ack: 'build' };
+  }
+
+  setBuild(u, b) { if (u.st === ST.gather && u.task) u.prevTask = u.task; u.st = ST.build; u.target = b.id; u.task = null; this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1); }
+
+  cmdResearch(p, bid, tech) {
+    const b = this.ents.get(bid);
+    const t = TECHS[tech];
+    if (!t || !b || b.k !== 'b' || b.owner !== p.id || b.progress < 1 || TECH_AT[tech] !== b.type) return;
+    p.researching = p.researching || [];
+    if (p.tech.includes(tech) || p.researching.includes(tech)) return;
+    if (t.req && !p.tech.includes(t.req)) return { err: 'needTech' };
+    if (b.q.length >= RULES.maxQueue) return { err: 'queueFull' };
+    if (!this.canAfford(p, t.cost)) return { err: 'noRes' };
+    this.pay(p, t.cost);
+    p.researching.push(tech);
+    b.q.push({ tech, t: t.time });
+    return { ack: 'research' };
+  }
+
+  cmdSurrender(p) {
+    this.wipeOut(p);
+    p.protUntil = 0;
+    this.events.push({ e: 'surrender', x: p.home ? p.home[0] : 0, y: p.home ? p.home[1] : 0 });
+  }
+
+  wipeOut(p) {
+    for (const id of [...this.bset(p)]) { const e = this.ents.get(id); if (e) this.removeEnt(e); }
+    for (const e of [...this.ents.values()]) if (e.owner === p.id) this.removeEnt(e);
+    p.defeated = true; p.decayAt = 0;
+  }
+
+  // ---------- villager auto-work ----------
+  cmdAuto(p, ids, r) {
+    if (!'fwgs'.includes(r) || r.length !== 1) return;
+    let n = 0;
+    for (const u of this.ownUnits(p, ids)) if (u.type === 'villager') { u.auto = r; u.bad = null; this.autoJob(u); n++; }
+    return n ? { ack: 'gather' } : { err: 'needVillager' };
+  }
+
+  // find work for a villager set to auto-gather resource r
+  autoJob(u) {
+    const r = u.auto; if (!r) return false;
+    const p = this.players.get(u.owner);
+    const drop = this.nearestDrop(u) || u;
+    const dx = drop.k === 'b' ? drop.x + drop.size / 2 : u.x, dy = drop.k === 'b' ? drop.y + drop.size / 2 : u.y;
+    if (r === 'f') {
+      // 1) a farm with fewer than 2 workers  2) berries  3) hunt deer  4) build a new farm
+      let best = null, bd = 1e9;
+      for (const id of this.bset(p)) {
+        const f = this.ents.get(id);
+        if (!f || !BUILDINGS[f.type].farm || f.progress < 1) continue;
+        const d = Math.hypot(f.x - u.x, f.y - u.y); if (d > 30) continue;
+        let w = 0; this.query(f.x - 3, f.y - 3, f.x + 5, f.y + 5, (o) => { if (o.k === 'u' && o !== u && o.task && o.task.farm === f.id) w++; });
+        if (w < 2 && d < bd) { bd = d; best = f; }
+      }
+      if (best) { this.setGatherFarm(u, best); return true; }
+      const n = this.nearestRes(dx, dy, 14, 'f', u.bad);
+      if (n) { this.setGather(u, n[0], n[1]); return true; }
+      let deer = null; bd = 12;
+      this.query(dx - 12, dy - 12, dx + 12, dy + 12, (o) => { if (o.k === 'u' && (o.type === 'deer') && Math.hypot(o.x - dx, o.y - dy) < bd) { bd = Math.hypot(o.x - dx, o.y - dy); deer = o; } });
+      if (deer) { u.st = ST.attack; u.target = deer.id; u.path = null; u.repath = 0; return true; }
+      if (drop.k === 'b' && p.res.w >= BUILDINGS.farm.cost.w) {
+        const spot = this.findBuildSpot(drop, 2, 9);
+        if (spot) { const f = this.placeAt(p, 'farm', spot[0], spot[1]); this.setBuild(u, f); return true; }
+      }
+      return false;
+    }
+    const n = this.nearestRes(dx, dy, 20, r, u.bad);
+    if (n) { this.setGather(u, n[0], n[1]); return true; }
+    return false;
+  }
+
+  findBuildSpot(b, size, r) {
+    const cx = b.x + b.size / 2, cy = b.y + b.size / 2;
+    for (let rad = b.size; rad <= r; rad++) for (let k = 0; k < 24; k++) {
+      const a = Math.random() * Math.PI * 2, x = Math.round(cx + Math.cos(a) * rad - size / 2), y = Math.round(cy + Math.sin(a) * rad - size / 2);
+      if (!this.canPlace(x, y, size)) continue;
+      let ok = true; // keep a free ring so villagers are not walled in
+      for (let yy = y - 1; yy <= y + size && ok; yy++) for (let xx = x - 1; xx <= x + size && ok; xx++) { const i = yy * W + xx; if (xx < 0 || yy < 0 || xx >= W || yy >= H || this.occ[i]) ok = false; }
+      if (ok) return [x, y];
+    }
+    return null;
+  }
+
+  // ---------- teams ----------
+  team(p) { return p.team ? this.teams.get(p.team) : null; }
+  cmdInvite(p, name) {
+    if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
+    const q = this.findByName(String(name || '').trim());
+    if (!q || q === p) return { err: 'noPlayer' };
+    let t = this.team(p);
+    if (t && t.members.length >= RULES.teamMax) return { err: 'teamFull' };
+    if (q.team && q.team === p.team) return { err: 'alreadyTeam' };
+    if (!t) { t = { id: this.nextTeam++, members: [p.id] }; this.teams.set(t.id, t); p.team = t.id; this.walkCache.clear(); }
+    q.invite = { tid: t.id, from: p.name, at: Date.now() };
+    q.notify = { e: 'teamInvite', from: p.name };
+    return { ack: 'invite' };
+  }
+  cmdTeamAccept(p) {
+    if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
+    const inv = p.invite; p.invite = null;
+    const t = inv && this.teams.get(inv.tid);
+    if (!t || Date.now() - inv.at > 10 * 60e3) return { err: 'noInvite' };
+    if (t.members.length >= RULES.teamMax) return { err: 'teamFull' };
+    this.leaveTeam(p);
+    t.members.push(p.id); p.team = t.id; this.walkCache.clear();
+    for (const id of t.members) { const m = this.players.get(id); if (m && m !== p) m.notify = { e: 'teamJoin', name: p.name }; }
+    return { ack: 'team' };
+  }
+  leaveTeam(p) {
+    const t = this.team(p); if (!t) return;
+    t.members = t.members.filter(id => id !== p.id); p.team = 0;
+    if (t.members.length <= 1) { for (const id of t.members) { const m = this.players.get(id); if (m) m.team = 0; } this.teams.delete(t.id); }
+    this.walkCache.clear();
+  }
+
+  // ---------- market ----------
+  hasDone(p, type) { for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === type && e.progress >= 1) return true; } return false; }
+  protect(p, min) { p.protUntil = Math.max(Date.now(), p.protUntil || 0) + min * 60e3; }
+  hasMarket(p) { for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === 'market' && e.progress >= 1) return true; } return false; }
+  cmdMarket(p, m) {
+    if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
+    if (!this.hasMarket(p)) return { err: 'needMarket' };
+    const r = String(m.r || ''); if (!['f', 'w', 's'].includes(r)) return;
+    if (m.op === 'buy') {
+      const price = Math.round(this.market[r]);
+      if (p.res.g < price) return { err: 'noRes' };
+      p.res.g -= price; p.res[r] += 100;
+      this.market[r] = Math.min(MARKET.max, this.market[r] * (1 + MARKET.step));
+    } else if (m.op === 'sell') {
+      if (p.res[r] < 100) return { err: 'noRes' };
+      p.res[r] -= 100; p.res.g += Math.round(this.market[r] * MARKET.sellCut);
+      this.market[r] = Math.max(MARKET.min, this.market[r] * (1 - MARKET.step));
+    } else return;
+    return { ack: 'trade' };
+  }
+  cmdOffer(p, m) {
+    if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
+    if (!this.hasMarket(p)) return { err: 'needMarket' };
+    const gr = String(m.gr), wr = String(m.wr), gn = Math.floor(+m.gn), wn = Math.floor(+m.wn);
+    if (!'fwgs'.includes(gr) || !'fwgs'.includes(wr) || gr === wr || gr.length !== 1 || wr.length !== 1) return;
+    if (!(gn >= 10 && gn <= 5000 && wn >= 10 && wn <= 5000)) return { err: 'badOffer' };
+    if (this.offers.filter(o => o.from === p.id).length >= 3) return { err: 'tooManyOffers' };
+    if (p.res[gr] < gn) return { err: 'noRes' };
+    p.res[gr] -= gn; // held until accepted or cancelled
+    this.offers.push({ id: this.nextOffer++, from: p.id, gr, gn, wr, wn, at: Date.now() });
+    return { ack: 'offer' };
+  }
+  cmdAcceptOffer(p, id) {
+    const o = this.offers.find(o => o.id === id);
+    if (!o || o.from === p.id) return;
+    if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
+    if (!this.hasMarket(p)) return { err: 'needMarket' };
+    if (p.res[o.wr] < o.wn) return { err: 'noRes' };
+    const seller = this.players.get(o.from);
+    p.res[o.wr] -= o.wn; p.res[o.gr] += o.gn;
+    if (seller) { seller.res[o.wr] += o.wn; seller.notify = { e: 'offerTaken', by: p.name }; }
+    this.offers = this.offers.filter(x => x !== o);
+    return { ack: 'trade' };
+  }
+  cmdCancelOffer(p, id) {
+    const o = this.offers.find(o => o.id === id && o.from === p.id);
+    if (!o) return;
+    p.res[o.gr] += o.gn; this.offers = this.offers.filter(x => x !== o);
+    return { ack: 'trade' };
+  }
+  marketView() {
+    return { prices: { f: Math.round(this.market.f), w: Math.round(this.market.w), s: Math.round(this.market.s) }, cut: MARKET.sellCut,
+      offers: this.offers.map(o => ({ id: o.id, from: (this.players.get(o.from) || {}).name || '?', mine: o.from, gr: o.gr, gn: o.gn, wr: o.wr, wn: o.wn })) };
+  }
+
+  // ---------- reward boxes ----------
+  cmdBoxOpen(p) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (p.boxDay !== day) { p.boxDay = day; p.boxCount = 0; }
+    if (p.boxPending) return { box: p.boxPending.length, left: RULES.boxesPerDay - p.boxCount };
+    if (p.boxCount >= RULES.boxesPerDay) return { err: 'noBoxes' };
+    const roll = () => { let r = Math.random() * BOX_REWARDS.reduce((a, b) => a + b.w, 0); for (const b of BOX_REWARDS) { if (r < b.w) return b; r -= b.w; } return BOX_REWARDS[0]; };
+    p.boxPending = [roll(), roll(), roll()].map(b => ({ ...b }));
+    p.boxCount++;
+    return { box: 3, left: RULES.boxesPerDay - p.boxCount };
+  }
+  cmdBoxPick(p, i) {
+    const box = p.boxPending; if (!box || !(i >= 0 && i < 3)) return;
+    p.boxPending = null;
+    const r = box[i];
+    const tc = [...this.bset(p)].map(id => this.ents.get(id)).find(e => e && e.type === 'tc' && e.progress >= 1);
+    if ((r.k === 'villagers' || r.k === 'soldiers') && !tc) { p.res.f += 300; p.res.g += 100; }
+    else if (r.k === 'villagers') for (let k = 0; k < r.n; k++) this.spawnUnitNear(tc, 'villager');
+    else if (r.k === 'soldiers') for (let k = 0; k < r.n; k++) this.spawnUnitNear(tc, ['swordsman', 'spearman', 'archer'][k % 3]);
+    else if (r.k === 'building') p.freeBuilds = (p.freeBuilds || 0) + r.n;
+    else if (r.k === 'res') for (const [k, v] of Object.entries(r.res)) p.res[k] += v;
+    else if (r.k === 'shield') this.protect(p, r.n);
+    return { boxResult: { picked: i, all: box.map(b => ({ k: b.k, n: b.n, res: b.res })) } };
+  }
+
+  cmdTrain(p, bid, type) {
+    const b = this.ents.get(bid);
+    if (!b || b.k !== 'b' || b.owner !== p.id || b.progress < 1) return;
+    const d = BUILDINGS[b.type];
+    if (!d.trains || !d.trains.includes(type)) return;
+    if (b.q.length >= RULES.maxQueue) return { err: 'queueFull' };
+    const c = UNITS[type].cost;
+    if (!this.canAfford(p, c)) return { err: 'noRes' };
+    this.pay(p, c);
+    b.q.push({ type, t: UNITS[type].time });
+    return { ack: 'train' };
+  }
+
+  cmdCancel(p, bid) {
+    const b = this.ents.get(bid);
+    if (!b || b.k !== 'b' || b.owner !== p.id || !b.q.length) return;
+    const it = b.q.pop();
+    if (it.tech) { p.researching = (p.researching || []).filter(t => t !== it.tech); for (const [k, v] of Object.entries(TECHS[it.tech].cost)) p.res[k] += v; return; }
+    for (const [k, v] of Object.entries(UNITS[it.type].cost)) p.res[k] += v;
+  }
+
+  cmdSetRally(p, bid, x, y) {
+    const b = this.ents.get(bid);
+    if (!b || b.k !== 'b' || b.owner !== p.id) return;
+    b.rally = [Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y))];
+  }
+
+  cmdStop(p, ids) { for (const u of this.ownUnits(p, ids)) { u.st = ST.idle; u.path = null; u.task = null; u.target = 0; } }
+
+  cmdDelete(p, id) {
+    const e = this.ents.get(id);
+    if (e && e.owner === p.id) this.removeEnt(e);
+  }
+
+  canAfford(p, c) { for (const k in c) if ((p.res[k] || 0) < c[k]) return false; return true; }
+  pay(p, c) { for (const k in c) p.res[k] -= c[k]; }
+
+  // ---------- pathing ----------
+  reqPathRect(u, x0, y0, x1, y1, range) {
+    u.goal = [x0, y0, x1, y1, range];
+    u.path = null; u.pi = 0;
+    if (!u.inQ) { u.inQ = true; this.pathQueue.push(u.id); }
+  }
+
+  // A* work is budgeted per tick; units with the same goal starting close together share one search
+  processPaths(nodeBudget) {
+    const cache = new Map();
+    while (nodeBudget > 0 && this.pathQueue.length) {
+      const u = this.ents.get(this.pathQueue.shift());
+      if (!u) continue;
+      u.inQ = false;
+      if (!u.goal) continue;
+      const [x0, y0, x1, y1, r] = u.goal;
+      const sx = Math.floor(u.x), sy = Math.floor(u.y);
+      const key = u.goal.join(',') + '|' + (sx >> 2) + ',' + (sy >> 2) + '|' + u.owner;
+      let p = cache.get(key);
+      if (p === undefined) {
+        const limit = u.type === 'villager' && (u.failN || 0) > 0 ? 12000 : 5000;
+        p = findPath(sx, sy, x0, y0, x1, y1, r, this.walkFor(u.owner), limit);
+        nodeBudget -= pathStats.expanded + 50;
+        cache.set(key, p);
+      }
+      u.path = p ? p.slice() : []; u.pi = 0;
+      if (u.st === ST.move && u.dest && p && p.length) {
+        const last = p[p.length - 1];
+        if (last[0] === Math.floor(u.dest[0]) && last[1] === Math.floor(u.dest[1])) u.finalPos = u.dest; else u.finalPos = null;
+      } else u.finalPos = null;
+    }
+  }
+
+  // returns true when path finished
+  follow(u, dt) {
+    if (!u.path) return false; // waiting for path
+    const def = UNITS[u.type];
+    const walk = this.walkFor(u.owner);
+    const pm = this.players.get(u.owner).mods;
+    const vs = u.type === 'villager' ? pm.vspeed : MILITARY.has(u.type) ? pm.milSpeed * (def.cls === 'cav' ? pm.cavSpeed : 1) : 1;
+    let move = def.speed * vs * SPEED[this.tiles[Math.floor(u.y) * W + Math.floor(u.x)]] * dt;
+    while (move > 0 && u.pi <= u.path.length) {
+      let tx, ty;
+      if (u.pi < u.path.length) {
+        const [px, py] = u.path[u.pi];
+        if (!walk(py * W + px)) { // blocked by a new building — repath
+          const g = u.goal; this.reqPathRect(u, g[0], g[1], g[2], g[3], g[4]); return false;
+        }
+        tx = px + 0.5; ty = py + 0.5;
+      } else if (u.finalPos) { [tx, ty] = u.finalPos; } else { u.pi++; break; }
+      const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
+      if (d <= move) { u.x = tx; u.y = ty; move -= d; u.pi++; }
+      else { u.x += dx / d * move; u.y += dy / d * move; move = 0; }
+      u.moving = true;
+    }
+    this.rebucket(u);
+    return u.pi > u.path.length || (u.pi >= u.path.length && !u.finalPos);
+  }
+
+  distTo(u, t) {
+    if (t.k === 'u') return Math.hypot(t.x - u.x, t.y - u.y);
+    const dx = Math.max(t.x - u.x, 0, u.x - (t.x + t.size)), dy = Math.max(t.y - u.y, 0, u.y - (t.y + t.size));
+    return Math.hypot(dx, dy);
+  }
+
+  nearestDrop(u, exclude = 0) {
+    let best = null, bd = 1e9;
+    const anyDrop = this.players.get(u.owner).mods.anydrop;
+    for (const id of this.bset(this.players.get(u.owner))) {
+      const e = this.ents.get(id);
+      if (!e || e.progress < 1) continue;
+      const bd0 = BUILDINGS[e.type];
+      if (!bd0.drop && !(anyDrop && !bd0.wall && !bd0.farm)) continue;
+      if (exclude && exclude === e.id) continue;
+      const d = this.distTo(u, e);
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+
+  nearestRes(x, y, r, type, bad = null) {
+    let best = null, bd = 1e9;
+    const cx = Math.floor(x), cy = Math.floor(y);
+    for (let yy = cy - r; yy <= cy + r; yy++) for (let xx = cx - r; xx <= cx + r; xx++) {
+      if (xx < 1 || yy < 1 || xx >= W - 1 || yy >= H - 1) continue;
+      const i = yy * W + xx;
+      if (RES_OF[this.tiles[i]] !== type) continue;
+      if (bad && bad.has(i)) continue;
+      // must have a walkable neighbour, otherwise nobody can reach it (deep inside a forest)
+      if (!(this.walk(i - 1) || this.walk(i + 1) || this.walk(i - W) || this.walk(i + W) || this.walk(i - W - 1) || this.walk(i - W + 1) || this.walk(i + W - 1) || this.walk(i + W + 1))) continue;
+      const d = (xx - cx) ** 2 + (yy - cy) ** 2;
+      if (d < bd) { bd = d; best = [xx, yy]; }
+    }
+    return best;
+  }
+
+  findEnemy(x, y, r, owner, unitsOnly = false) {
+    let best = null, bd = r;
+    this.query(x - r, y - r, x + r, y + r, (e) => {
+      if (!this.hostile(owner, e.owner)) return;
+      if (unitsOnly && e.k !== 'u') return;
+      if (e.k === 'u' && UNITS[e.type].wild && !UNITS[e.type].hunts) return; // don't auto-chase deer & boars
+      const d = e.k === 'u' ? Math.hypot(e.x - x, e.y - y) : Math.hypot(e.x + e.size / 2 - x, e.y + e.size / 2 - y) - e.size / 2;
+      if (d < bd) { bd = d; best = e; }
+    });
+    return best;
+  }
+
+  damage(att, target, amount, attackerOwner) {
+    const tp = this.players.get(target.owner);
+    if (target.k === 'u') {
+      const td = UNITS[target.type];
+      if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
+      amount = Math.max(1, amount - (td.armor || 0) - (MILITARY.has(target.type) ? tp.mods.armor : 0));
+    } else if (target.k === 'b') amount *= tp.mods.bdmg;
+    target.hp -= amount;
+    if (!tp.sys && (target.k === 'b' || target.type === 'villager')) {
+      const p = tp;
+      if (p && Date.now() - p.lastAttackWarn > 15000) { p.lastAttackWarn = Date.now(); p.notify = { e: 'underAttack', x: target.x, y: target.y }; }
+    }
+    if (target.hp <= 0) { this.removeEnt(target, attackerOwner); return; }
+    // idle soldiers retaliate
+    if (att && target.k === 'u' && att.k === 'u') {
+      const td = UNITS[target.type];
+      if ((MILITARY.has(target.type) && target.st === ST.idle) || ((td.defends || td.hunts) && target.st !== ST.attack)) this.setAttack(target, att);
+      else if (target.type === 'deer') { // flee
+        const a = Math.atan2(target.y - att.y, target.x - att.x); this.setMove(target, target.x + Math.cos(a) * 2.5, target.y + Math.sin(a) * 2.5);
+      }
+    }
+  }
+
+  // ---------- simulation ----------
+  tick(dt) {
+    this.time += dt;
+    this.processPaths(60000);
+    for (const e of [...this.ents.values()]) {
+      if (!this.ents.has(e.id)) continue;
+      try { if (e.k === 'u') this.updateUnit(e, dt); else this.updateBuilding(e, dt); }
+      catch (err) { logErr(err); if (e.k === 'u') { e.st = ST.idle; e.path = null; } }
+    }
+    this.separate();
+    this.secT = (this.secT || 0) + dt;
+    if (this.secT >= 1) { this.secT = 0; try { this.everySecond(); } catch (err) { logErr(err); } }
+  }
+
+  // slow updates: decay of bases without a town hall, card income, wild life, market prices
+  everySecond() {
+    const now = Date.now();
+    for (const p of this.players.values()) {
+      if (p.sys || p.defeated) continue;
+      if (p.mods.tithe && p.tcCount) p.res.g += 0.5 * p.mods.tithe * p.tcCount;
+      if (p.tcCount === 0 && p.nb + p.pop > 0) {
+        if (!p.decayAt) { p.decayAt = now + RULES.decayMin * 60e3; p.notify = { e: 'decay' }; }
+        else if (now >= p.decayAt) { this.wipeOut(p); p.notify = { e: 'fallen' }; continue; }
+        for (const id of this.bset(p)) { const b = this.ents.get(id); if (b) b.hp -= BUILDINGS[b.type].hp / (RULES.decayMin * 60) * 0.9; }
+        for (const id of [...this.bset(p)]) { const b = this.ents.get(id); if (b && b.hp <= 0) this.removeEnt(b); }
+      }
+    }
+    if (this.time - (this.wildT || -99) > 5) { this.wildT = this.time; this.updateWild(); }
+    for (const r of ['f', 'w', 's']) this.market[r] += (MARKET.base[r] - this.market[r]) * 0.002;
+    const cut = now - 2 * 3600e3;
+    for (const o of this.offers) if (o.at < cut) { const q = this.players.get(o.from); if (q) q.res[o.gr] += o.gn; }
+    this.offers = this.offers.filter(o => o.at >= cut);
+  }
+
+  // keep the land populated with animals and bandit camps, far from towns
+  updateWild() {
+    const count = {};
+    for (const e of this.ents.values()) if (e.k === 'u' && e.owner < 0) count[e.type] = (count[e.type] || 0) + 1;
+    for (const [type, target] of Object.entries(WILD_TARGET)) {
+      const missing = target - (count[type] || 0);
+      for (let k = 0; k < Math.min(missing, type === 'bandit' ? 4 : 3); k++) {
+        const spot = this.wildSpot(); if (!spot) break;
+        const owner = this.players.get(type === 'bandit' ? BANDITS : NATURE);
+        const group = type === 'bandit' ? 4 : type === 'wolf' ? 3 : type === 'deer' ? 3 : 1;
+        for (let g = 0; g < group; g++) {
+          const u = this.createUnit(owner, type, spot[0] + 0.5 + (g % 2) * 0.6, spot[1] + 0.5 + (g >> 1) * 0.6);
+          u.hx = spot[0]; u.hy = spot[1];
+        }
+        if (type === 'bandit' || type === 'wolf' || type === 'deer') k += group - 1;
+      }
+    }
+  }
+  wildSpot() {
+    for (let tries = 0; tries < 40; tries++) {
+      const x = 3 + Math.floor(Math.random() * (W - 6)), y = 3 + Math.floor(Math.random() * (H - 6));
+      if (!this.walk(y * W + x)) continue;
+      let near = false;
+      this.query(x - 14, y - 14, x + 14, y + 14, (e) => { if (e.owner > 0) near = true; });
+      if (!near) return [x, y];
+    }
+    return null;
+  }
+
+  updateBuilding(b, dt) {
+    const d = BUILDINGS[b.type];
+    if (b.progress < 1) return;
+    if (b.q.length) {
+      const p = this.players.get(b.owner);
+      if (!b.q[0].tech && p.pop >= p.popCap) { b.housed = true; }
+      else {
+        b.housed = false;
+        b.q[0].t -= dt;
+        if (b.q[0].t <= 0 && b.q[0].tech) {
+          const it = b.q.shift();
+          p.researching = (p.researching || []).filter(t => t !== it.tech);
+          if (!p.tech.includes(it.tech)) p.tech.push(it.tech);
+          p.mods = this.modsOf(p);
+          p.notifyTech = it.tech;
+        } else if (b.q[0].t <= 0) {
+          const it = b.q.shift();
+          const u = this.spawnUnitNear(b, it.type);
+          if (u) p.notifyTrained = it.type;
+        }
+      }
+    } else b.housed = false;
+    if (d.atk) {
+      b.cd -= dt;
+      if (b.cd <= 0) {
+        const cx = b.x + b.size / 2, cy = b.y + b.size / 2;
+        const bm = this.players.get(b.owner).mods;
+        const t = this.findEnemy(cx, cy, d.range + bm.range, b.owner, true);
+        if (t) {
+          b.cd = d.cd;
+          this.events.push({ e: 'arrow', x: cx, y: cy, x2: t.x, y2: t.y, f: bm.towerAtk > 1 ? 1 : 0 });
+          this.damage(null, t, d.atk * bm.towerAtk, b.owner);
+        } else b.cd = 0.5;
+      }
+    }
+  }
+
+  updateUnit(u, dt) {
+    const def = UNITS[u.type];
+    u.cd = Math.max(0, u.cd - dt);
+    u.moving = false;
+    const p = this.players.get(u.owner);
+    switch (u.st) {
+      case ST.idle: {
+        if (def.wild) { this.wildIdle(u, dt, def); break; }
+        if (u.auto) { u.scan -= dt; if (u.scan <= 0) { u.scan = 1.5; this.autoJob(u); } break; }
+        if (MILITARY.has(u.type)) {
+          u.scan -= dt;
+          if (u.scan <= 0) {
+            u.scan = 0.6;
+            const t = this.findEnemy(u.x, u.y, def.sight, u.owner);
+            if (t && !(def.onlyBuildings && t.k !== 'b')) this.setAttack(u, t);
+          }
+        } else if (u.type === 'nun') {
+          u.scan -= dt;
+          if (u.scan <= 0) { u.scan = 0.8; const t = this.findHurt(u); if (t) this.setHeal(u, t); }
+        }
+        break;
+      }
+      case ST.move: {
+        if (this.follow(u, dt)) { u.st = ST.idle; u.path = null; if (u.auto) u.scan = 0.2; }
+        break;
+      }
+      case ST.gather: {
+        const task = u.task;
+        if (!task) { u.st = ST.idle; break; }
+        if (u.carry && u.carry !== task.r) { u.carry = null; u.carryN = 0; }
+        if (u.carryN >= RULES.carryMax + p.mods.carry) { u.st = ST.ret; u.path = null; u.dropId = 0; break; }
+        let rect;
+        if (task.farm) {
+          const f = this.ents.get(task.farm);
+          if (!f || f.progress < 1) { u.st = ST.idle; break; }
+          rect = [f.x, f.y, f.x + f.size - 1, f.y + f.size - 1];
+        } else {
+          const i = task.ty * W + task.tx;
+          if (RES_OF[this.tiles[i]] !== task.r) {
+            const n = this.nearestRes(u.x, u.y, 12, task.r, u.bad);
+            if (!n) { if (u.carryN > 0) { u.st = ST.ret; u.path = null; u.dropId = 0; } else { u.st = ST.idle; u.scan = 0.3; if (!u.auto) u.auto = task.r === 'f' ? null : task.r; } break; }
+            task.tx = n[0]; task.ty = n[1];
+            this.reqPathRect(u, n[0], n[1], n[0], n[1], 1);
+            break;
+          }
+          rect = [task.tx, task.ty, task.tx, task.ty];
+        }
+        const rdist = () => Math.hypot(Math.max(rect[0] - u.x, 0, u.x - (rect[2] + 1)), Math.max(rect[1] - u.y, 0, u.y - (rect[3] + 1)));
+        if (rdist() > 0.75) {
+          if (!u.path) { if (!u.inQ) this.reqPathRect(u, rect[0], rect[1], rect[2], rect[3], 1); break; }
+          if (this.follow(u, dt) && rdist() > 0.75) {
+            u.path = null; u.failN = (u.failN || 0) + 1;
+            if (u.failN > 2) { // can't reach this spot: remember it and pick another one of the same kind
+              u.failN = 0;
+              if (!task.farm) {
+                (u.bad = u.bad || new Set()).add(task.ty * W + task.tx);
+                if (u.bad.size > 40) u.bad = new Set([task.ty * W + task.tx]);
+                const n = this.nearestRes(u.x, u.y, 12, task.r, u.bad);
+                if (n) { task.tx = n[0]; task.ty = n[1]; this.reqPathRect(u, n[0], n[1], n[0], n[1], 1); }
+                else { u.st = ST.idle; u.scan = 0.5; }
+              } else { u.st = ST.idle; u.scan = 0.5; }
+            }
+          }
+          break;
+        }
+        u.failN = 0;
+        u.gt += dt;
+        let gt = task.farm ? RULES.farmGatherTime * p.mods.farm : RULES.gatherTime[task.r] * (task.r === 'w' ? p.mods.wood : (task.r === 'g' || task.r === 's') ? p.mods.mine : 1);
+        if (task.farm) { if (u.blessT === undefined || this.time - u.blessT > 2) { u.blessT = this.time; u.blessed = this.priestNear(u); } if (u.blessed) gt /= p.mods.auraBoost; }
+        u.working = true;
+        if (u.gt >= gt) {
+          u.gt = 0;
+          if (!task.farm) {
+            const i = task.ty * W + task.tx;
+            this.res[i]--;
+            if (this.res[i] <= 0) {
+              const old = this.tiles[i];
+              this.tiles[i] = (old === T.FOREST || old === T.BERRY) ? T.GRASS : (old === T.GOLD || old === T.STONE) ? T.HILL : T.GRASS;
+              this.tileChanges.push([i, this.tiles[i]]);
+            }
+          }
+          u.carry = task.r; u.carryN++;
+        }
+        break;
+      }
+      case ST.ret: {
+        let d = u.dropId && this.ents.get(u.dropId);
+        if (!d || d.owner !== u.owner) { d = this.nearestDrop(u); u.dropId = d ? d.id : 0; u.path = null; }
+        if (!d) { u.st = ST.idle; break; }
+        if (this.distTo(u, d) <= 0.8) {
+          p.res[u.carry] += u.carryN; u.carryN = 0; u.carry = null; u.path = null; u.dropId = 0;
+          u.retFail = 0;
+          if (u.task) { u.st = ST.gather; const t = u.task; if (t.farm) { const f = this.ents.get(t.farm); if (f) this.reqPathRect(u, f.x, f.y, f.x + f.size - 1, f.y + f.size - 1, 1); } else this.reqPathRect(u, t.tx, t.ty, t.tx, t.ty, 1); }
+          else u.st = ST.idle;
+          break;
+        }
+        if (!u.path && !u.inQ) this.reqPathRect(u, d.x, d.y, d.x + d.size - 1, d.y + d.size - 1, 1);
+        else if (u.path && this.follow(u, dt) && this.distTo(u, d) > 0.8) {
+          u.path = null; u.retFail = (u.retFail || 0) + 1;
+          if (u.retFail > 2) { u.retFail = 0; const other = this.nearestDrop(u, d.id); u.dropId = other ? other.id : 0; if (!other) { u.st = ST.idle; u.scan = 2; } }
+        }
+        break;
+      }
+      case ST.build: {
+        const b = this.ents.get(u.target);
+        const bd = b && BUILDINGS[b.type];
+        if (!b || b.owner !== u.owner || (b.progress >= 1 && b.hp >= bd.hp)) {
+          const next = (!b || bd.wall) ? this.nextUnfinished(u) : null;
+          if (next) this.setBuild(u, next);
+          else if (b && bd.farm && b.progress >= 1) this.setGatherFarm(u, b);
+          else if (u.prevTask) { const t = u.prevTask; u.prevTask = null; u.st = ST.gather; u.task = t; if (t.farm) { const f = this.ents.get(t.farm); if (f) this.reqPathRect(u, f.x, f.y, f.x + f.size - 1, f.y + f.size - 1, 1); else u.st = ST.idle; } else this.reqPathRect(u, t.tx, t.ty, t.tx, t.ty, 1); }
+          else if (u.auto) { u.st = ST.idle; u.scan = 0; }
+          else if (b && bd.drop) { const n = this.nearestRes(u.x, u.y, 10, 'w'); if (n) this.setGather(u, n[0], n[1]); else u.st = ST.idle; }
+          else u.st = ST.idle;
+          break;
+        }
+        if (this.distTo(u, b) > 0.8) {
+          if (!u.path && !u.inQ) this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
+          else if (u.path && this.follow(u, dt) && this.distTo(u, b) > 0.8) u.path = null;
+          break;
+        }
+        u.working = true;
+        if (b.progress < 1) {
+          b.progress = Math.min(1, b.progress + dt * p.mods.build / bd.time);
+          b.hp = Math.min(bd.hp, b.hp + bd.hp * dt / bd.time);
+          if (b.progress >= 1) { this.onBuilt(b); p.notifyBuilt = b.type; }
+        } else { // repair
+          b.hp = Math.min(bd.hp, b.hp + bd.hp * dt / (bd.time * 2));
+        }
+        break;
+      }
+      case ST.attack: {
+        const t = this.ents.get(u.target);
+        if (!t || !this.hostile(u.owner, t.owner)) {
+          u.st = ST.idle; u.path = null; u.scan = u.auto ? 0.2 : 0; break;
+        }
+        if (def.wild && Math.hypot(u.x - u.hx, u.y - u.hy) > 16) { this.setMove(u, u.hx + 0.5, u.hy + 0.5); break; } // don't chase forever
+        const d = this.distTo(u, t);
+        const rng = def.range + (def.cls === 'arch' ? p.mods.range : 0);
+        if (d <= rng + (t.k === 'b' ? 0.3 : 0.2)) {
+          u.path = null; u.working = true;
+          if (u.cd <= 0) {
+            u.cd = def.cd;
+            const a = def.atk + (MILITARY.has(u.type) && u.type !== 'ram' ? p.mods.atk : 0);
+            const dmg = t.k === 'b' ? a * def.bvs : a;
+            if (def.range > 2) this.events.push({ e: u.type === 'slinger' ? 'stone' : 'arrow', x: u.x, y: u.y, x2: t.k === 'b' ? t.x + t.size / 2 : t.x, y2: t.k === 'b' ? t.y + t.size / 2 : t.y });
+            else if (u.type === 'ram') this.events.push({ e: 'ram', x: t.k === 'b' ? t.x + t.size / 2 : t.x, y: t.k === 'b' ? t.y + t.size / 2 : t.y });
+            else this.events.push({ e: 'hit', x: u.x, y: u.y });
+            this.damage(u, t, dmg, u.owner);
+          }
+          break;
+        }
+        // chase too far → give up (unless explicitly ordered on a building)
+        if (t.k === 'u' && d > 25) { u.st = ST.idle; break; }
+        if (u.type === 'villager' && t.k === 'u' && d > 14) { u.st = ST.idle; u.scan = 0.2; break; }
+        u.repath -= dt;
+        if ((!u.path && !u.inQ) || u.repath <= 0) {
+          u.repath = 1.2;
+          const r = Math.max(1, Math.ceil(rng) - 1);
+          if (t.k === 'u') this.reqPathRect(u, Math.floor(t.x), Math.floor(t.y), Math.floor(t.x), Math.floor(t.y), r);
+          else this.reqPathRect(u, t.x, t.y, t.x + t.size - 1, t.y + t.size - 1, r);
+        } else if (u.path) this.follow(u, dt);
+        break;
+      }
+      case ST.heal: {
+        const t = this.ents.get(u.target);
+        const maxHp = t && (t.k === 'u' ? UNITS[t.type].hp : BUILDINGS[t.type].hp);
+        if (!t || t.owner !== u.owner || t.hp >= maxHp || (t.k === 'b' && t.progress < 1)) {
+          u.st = ST.idle; u.path = null; u.scan = 0.3; break;
+        }
+        const d = this.distTo(u, t);
+        if (d <= def.range) {
+          u.path = null; u.working = true;
+          t.hp = Math.min(maxHp, t.hp + (t.k === 'u' ? def.heal : def.healB) * p.mods.heal * dt);
+          u.cd -= 0; if (u.cd <= 0) { u.cd = 1; this.events.push({ e: 'heal', x: t.k === 'u' ? t.x : t.x + t.size / 2, y: t.k === 'u' ? t.y : t.y + t.size / 2 }); }
+          break;
+        }
+        if (d > 20) { u.st = ST.idle; break; }
+        u.repath -= dt;
+        if ((!u.path && !u.inQ) || u.repath <= 0) {
+          u.repath = 1.2;
+          if (t.k === 'u') this.reqPathRect(u, Math.floor(t.x), Math.floor(t.y), Math.floor(t.x), Math.floor(t.y), 2);
+          else this.reqPathRect(u, t.x, t.y, t.x + t.size - 1, t.y + t.size - 1, 2);
+        } else if (u.path) this.follow(u, dt);
+        break;
+      }
+    }
+    if (u.st !== ST.gather && u.st !== ST.build && u.st !== ST.attack && u.st !== ST.heal) u.working = false;
+    if (p.mods.regen && MILITARY.has(u.type) && u.hp < def.hp) u.hp = Math.min(def.hp, u.hp + dt * p.mods.regen);
+  }
+
+  wildIdle(u, dt, def) {
+    u.scan -= dt;
+    if (def.hunts && u.scan <= 0) {
+      u.scan = 1;
+      const t = this.findEnemy(u.x, u.y, def.sight, u.owner, u.type !== 'bandit');
+      if (t && t.owner > 0) { this.setAttack(u, t); return; }
+    }
+    u.wander -= dt;
+    if (u.wander <= 0) {
+      u.wander = 8 + Math.random() * 14;
+      for (let k = 0; k < 6; k++) {
+        const x = Math.floor(u.hx + (Math.random() - 0.5) * 12), y = Math.floor(u.hy + (Math.random() - 0.5) * 12);
+        if (x > 0 && y > 0 && x < W && y < H && this.walk(y * W + x)) { this.setMove(u, x + 0.5, y + 0.5); break; }
+      }
+    }
+  }
+
+  findHurt(u) {
+    const r = UNITS[u.type].sight;
+    let best = null, bd = 1e9;
+    this.query(u.x - r, u.y - r, u.x + r, u.y + r, (e) => {
+      if (e.owner !== u.owner || e.id === u.id) return;
+      const max = e.k === 'u' ? UNITS[e.type].hp : BUILDINGS[e.type].hp;
+      if (e.hp >= max || (e.k === 'b' && e.progress < 1)) return;
+      const d = this.distTo(u, e);
+      if (d < r && d < bd) { bd = d; best = e; }
+    });
+    return best;
+  }
+
+  priestNear(u) {
+    const r = this.players.get(u.owner).mods.aura;
+    let found = false;
+    this.query(u.x - r, u.y - r, u.x + r, u.y + r, (e) => {
+      if (!found && e.k === 'u' && e.type === 'priest' && e.owner === u.owner && Math.hypot(e.x - u.x, e.y - u.y) <= r) found = true;
+    });
+    return found;
+  }
+
+  nextUnfinished(u) {
+    let best = null, bd = 7;
+    this.query(u.x - 7, u.y - 7, u.x + 7, u.y + 7, (e) => {
+      if (e.k !== 'b' || e.owner !== u.owner || e.progress >= 1) return;
+      const d = this.distTo(u, e);
+      if (d < bd) { bd = d; best = e; }
+    });
+    return best;
+  }
+
+  // light push-apart so stacked units spread out
+  separate() {
+    for (const bucket of this.buckets) {
+      if (bucket.size < 2) continue;
+      const us = [];
+      for (const id of bucket) { const e = this.ents.get(id); if (e && e.k === 'u') us.push(e); }
+      if (us.length < 2 || us.length > 80) continue;
+      for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) {
+        const a = us[i], b = us[j];
+        const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+        if (d2 > 0.16 || d2 === 0) continue;
+        const d = Math.sqrt(d2), push = (0.4 - d) * 0.25;
+        const nx = dx / d * push, ny = dy / d * push;
+        if (!a.moving && this.walk(Math.floor(a.y - ny) * W + Math.floor(a.x - nx))) { a.x -= nx; a.y -= ny; }
+        if (!b.moving && this.walk(Math.floor(b.y + ny) * W + Math.floor(b.x + nx))) { b.x += nx; b.y += ny; }
+      }
+    }
+  }
+
+  // every 30s: whoever has most buildings near a historic city controls it
+  updateCities() {
+    CITIES.forEach((c, ci) => {
+      const cnt = new Map();
+      const r = RULES.cityRadius;
+      this.query(c.x - r, c.y - r, c.x + r, c.y + r, (e) => {
+        if (e.k === 'b' && e.progress >= 1 && Math.hypot(e.x - c.x, e.y - c.y) <= r) cnt.set(e.owner, (cnt.get(e.owner) || 0) + 1);
+      });
+      let best = 0, bn = 0;
+      for (const [o, n] of cnt) if (n > bn) { bn = n; best = o; }
+      this.cityOwner[ci] = best;
+      if (best > 0) this.players.get(best).res.g += 15;
+    });
+  }
+
+  // ---------- encoding for clients ----------
+  encodeView(p, v) {
+    const out = [];
+    const [x0, y0, x1, y1] = v;
+    this.query(x0, y0, x1, y1, (e) => {
+      if (e.k === 'u') {
+        if (e.x < x0 - 1 || e.x > x1 + 1 || e.y < y0 - 1 || e.y > y1 + 1) return;
+        out.push([e.id, UNIT_TYPES.indexOf(e.type), e.owner, Math.round(e.x * 20), Math.round(e.y * 20),
+          Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5)]);
+      } else {
+        if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
+        const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
+          Math.round(e.hp / BUILDINGS[e.type].hp * 100), Math.round(e.progress * 100)];
+        if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
+          e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0);
+        out.push(rec);
+      }
+    });
+    return out;
+  }
+
+  taskCode(u) {
+    if (!u.working) return 0;
+    if (u.st === ST.gather && u.task) return u.task.farm ? 1 : 'fwgs'.indexOf(u.task.r) + 1;
+    if (u.st === ST.build) return 5;
+    if (u.st === ST.heal) return 6;
+    if (u.st === ST.attack) return 7;
+    if (u.auto) return 8;
+    return 0;
+  }
+
+  minimap(p) {
+    const b = [], u = [];
+    for (const e of this.ents.values()) {
+      if (e.k === 'b') { if (!BUILDINGS[e.type].wall) b.push(e.x, e.y, e.owner); }
+      else if (e.owner === p.id) u.push(Math.round(e.x), Math.round(e.y));
+    }
+    return { b, u };
+  }
+
+  // ---------- persistence ----------
+  serialize() {
+    return {
+      v: 2, seed: this.seed, nextId: this.nextId, nextPid: this.nextPid, wipeAt: this.wipeAt,
+      teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
+      tiles: Buffer.from(this.tiles).toString('base64'),
+      res: Buffer.from(new Uint8Array(this.res.buffer)).toString('base64'),
+      players: [...this.players.values()].filter(p => !p.sys).map(({ notify, notifyBuilt, notifyTrained, notifyTech, notifyHunt, online, mods, ...p }) => p),
+      ents: [...this.ents.values()].map(({ bk, inQ, path, pi, bad, ...e }) => e),
+    };
+  }
+
+  load(s) {
+    this.seed = s.seed; this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt;
+    this.tiles = new Uint8Array(Buffer.from(s.tiles, 'base64'));
+    const rb = Buffer.from(s.res, 'base64');
+    this.res = new Uint16Array(rb.buffer.slice(rb.byteOffset, rb.byteOffset + rb.length));
+    this.occ = new Int32Array(W * H);
+    this.buckets = Array.from({ length: BW * BH }, () => new Set());
+    this.ents.clear(); this.players.clear(); this.tokens.clear();
+    this.rnd = mulberry32(this.seed ^ 0x5eed);
+    this.gateOwner = new Int32Array(W * H); this.walkCache = new Map();
+    this.teams = new Map((s.teams || []).map(t => [t.id, t])); this.nextTeam = s.nextTeam || 1;
+    this.market = s.market || { ...MARKET.base }; this.offers = s.offers || []; this.nextOffer = s.nextOffer || 1;
+    this.addSystemPlayers();
+    for (const p of s.players) {
+      p.online = false; p.tech = p.tech || []; p.cards = p.cards || []; p.mods = this.modsOf(p);
+      p.team = p.team && this.teams.has(p.team) ? p.team : 0; p.tcKills = p.tcKills || 0;
+      this.players.set(p.id, p); this.tokens.set(p.token, p.id);
+    }
+    for (const e of s.ents) {
+      if (e.k === 'b') for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) { this.occ[y * W + x] = e.id; if (BUILDINGS[e.type].gate) this.gateOwner[y * W + x] = e.owner; }
+      e.path = null; e.inQ = false;
+      if (e.k === 'u' && e.goal) { this.addEnt(e); this.reqPathRect(e, ...e.goal); continue; }
+      this.addEnt(e);
+      if (e.k === 'b') this.bset(this.players.get(e.owner)).add(e.id);
+    }
+    for (const p of this.players.values()) if (!p.sys) this.countTC(p);
+  }
+
+  // weekly wipe: keep accounts, reset world
+  wipe() {
+    const ranking = [...this.players.values()].filter(p => !p.sys).sort((a, b) => b.res.g - a.res.g).slice(0, 10)
+      .map((p, i) => ({ place: i + 1, name: p.name, glory: Math.floor(p.res.g), kills: p.tcKills || 0, color: p.color }));
+    this.newWorld(Math.floor(Math.random() * 1e9));
+    this.pathQueue = [];
+    this.offers = []; this.market = { ...MARKET.base };
+    for (const p of this.players.values()) {
+      if (p.sys) { p.pop = 0; this.bset(p).clear(); continue; }
+      Object.assign(p, { res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null }); this.bset(p).clear();
+    }
+    return ranking;
+  }
+}
+
+export { ST };

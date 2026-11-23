@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#2b1d12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="კოლხეთი">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>კოლხეთი</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;600;800&family=Noto+Serif+Georgian:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- შესვლა -->
+<div id="login" class="overlay">
+  <canvas id="login-map"></canvas>
+  <div class="login-wrap">
+    <div class="card login-card">
+      <img class="login-logo" src="icons/icon-192.png" alt="">
+      <h1 id="title"></h1>
+      <p id="subtitle"></p>
+      <div id="continue-box" class="hidden">
+        <button id="continue" class="primary wide"></button>
+        <button id="other" class="link"></button>
+      </div>
+      <div id="form-box">
+        <input id="name" maxlength="16" autocomplete="username">
+        <input id="pass" type="password" maxlength="64" autocomplete="current-password">
+        <button id="play" class="primary wide"></button>
+        <p id="account-note" class="muted small"></p>
+      </div>
+      <div id="login-status"></div>
+      <div id="server-info" class="muted small"></div>
+    </div>
+    <div class="card side-card">
+      <div id="hof"></div>
+      <h3 id="news-title"></h3>
+      <ul id="news"></ul>
+      <p id="tips" class="muted small"></p>
+    </div>
+  </div>
+  <div id="login-map-label"></div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div class="res"><span id="ri-f"></span><b id="r-f">0</b></div>
+    <div class="res"><span id="ri-w"></span><b id="r-w">0</b></div>
+    <div class="res"><span id="ri-g"></span><b id="r-g">0</b></div>
+    <div class="res"><span id="ri-s"></span><b id="r-s">0</b></div>
+    <div class="res"><span id="ri-pop"></span><b id="r-pop">0/0</b></div>
+    <div class="res"><span id="ri-glory"></span><b id="r-glory">0</b></div>
+    <div class="spacer"></div>
+    <div id="prot" class="pill hidden"><span id="ri-shield"></span> <span id="prot-l"></span> <b id="prot-t"></b></div>
+    <div class="pill"><span id="ri-hour"></span> <span id="wipe-l"></span> <b id="wipe-t"></b></div>
+    <div id="freeb" class="pill hidden"></div>
+    <button id="btn-gift" class="icon-btn hot"></button>
+    <button id="btn-team" class="icon-btn"></button>
+    <button id="btn-donate" class="icon-btn"></button>
+    <button id="btn-surrender" class="surrender-btn"></button>
+    <button id="btn-rotate" class="icon-btn"></button>
+    <button id="btn-map" class="icon-btn"></button>
+    <button id="btn-chat" class="icon-btn touch-only"></button>
+    <button id="btn-board" class="icon-btn"></button>
+    <button id="btn-help" class="icon-btn"></button>
+    <button id="btn-music" class="icon-btn"></button>
+    <button id="btn-sound" class="icon-btn"></button>
+    <button id="btn-full" class="icon-btn touch-only"></button>
+    <button id="btn-logout" class="icon-btn"></button>
+  </div>
+
+  <div id="decay" class="hidden"></div>
+  <div id="chat">
+    <button id="chat-x" class="chat-x"></button>
+    <div id="chat-log"></div>
+    <input id="chat-input" maxlength="140" autocomplete="off">
+  </div>
+
+  <div id="toasts"></div>
+
+  <button id="panel-toggle"></button>
+  <div id="panel">
+    <div id="mm-wrap">
+      <canvas id="minimap" width="300" height="210"></canvas>
+      <div id="mm-layers"></div>
+    </div>
+    <div id="info"></div>
+    <div id="actions"></div>
+  </div>
+
+  <div id="board" class="overlay hidden">
+    <div class="card">
+      <button class="close">✕</button>
+      <h2 id="board-title"></h2>
+      <div class="scroll"><table><thead id="board-head"></thead><tbody id="board-body"></tbody></table></div>
+    </div>
+  </div>
+  <div id="help" class="overlay hidden">
+    <div class="card">
+      <button class="close">✕</button>
+      <h2 id="help-title"></h2>
+      <table id="help-list"></table>
+    </div>
+  </div>
+  <div id="georgia" class="overlay hidden">
+    <div class="card map-card">
+      <button class="close">✕</button>
+      <h2 id="georgia-title"></h2>
+      <canvas id="georgia-map"></canvas>
+      <p id="georgia-note" class="muted"></p>
+    </div>
+  </div>
+  <div id="market" class="overlay hidden">
+    <div class="card wide-card">
+      <button class="close">✕</button>
+      <h2 id="market-title"></h2>
+      <div id="market-prices" class="mk-grid"></div>
+      <h3 id="offers-title"></h3>
+      <div id="offers"></div>
+      <div id="offer-form" class="offer-form"></div>
+    </div>
+  </div>
+  <div id="teamdlg" class="overlay hidden">
+    <div class="card">
+      <button class="close">✕</button>
+      <h2 id="team-title"></h2>
+      <div id="team-body"></div>
+    </div>
+  </div>
+  <div id="boxdlg" class="overlay hidden">
+    <div class="card wide-card center">
+      <button class="close">✕</button>
+      <h2 id="box-title"></h2>
+      <div id="box-body"></div>
+    </div>
+  </div>
+  <div id="carddlg" class="overlay hidden">
+    <div class="card wide-card center">
+      <h2 id="card-title"></h2>
+      <div id="card-body" class="cards-row"></div>
+    </div>
+  </div>
+  <div id="donate" class="overlay hidden">
+    <div class="card center" style="max-width:460px">
+      <button class="close">✕</button>
+      <h2 id="donate-title"></h2>
+      <p id="donate-text"></p>
+      <div class="acc"><b id="donate-acc"></b> <span id="donate-name"></span> <button id="donate-copy" class="secondary small-btn"></button></div>
+      <p id="donate-note" class="muted"></p>
+    </div>
+  </div>
+  <div id="surrender" class="overlay hidden">
+    <div class="card">
+      <h2 id="surrender-title"></h2>
+      <p id="surrender-text"></p>
+      <div class="row center"><button id="surrender-yes" class="primary"></button><button id="surrender-no" class="secondary"></button></div>
+    </div>
+  </div>
+  <div id="defeat" class="overlay hidden">
+    <div class="card">
+      <h2 id="defeat-title"></h2>
+      <p id="defeat-sub"></p>
+      <button id="respawn" class="primary"></button>
+    </div>
+  </div>
+</div>
+
+<div id="rotate"><div><div class="rot-icon">📱↻</div><p id="rotate-text"></p><button id="rotate-ok" class="secondary"></button></div></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

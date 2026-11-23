@@ -1,0 +1,144 @@
+// Shared game definitions — served to the browser too (/defs.js).
+// Balance numbers live here; change them and restart the server.
+
+// cls: civ | inf | arch | cav | siege | animal ; bonus: extra damage vs a class ; armor: base damage reduction
+export const UNITS = {
+  villager: { cls: 'civ', hp: 25, atk: 3, range: 0.9, cd: 1.5, speed: 1.7, sight: 5, cost: { f: 50 }, time: 12, bvs: 1, bonus: { animal: 3 } },
+  swordsman: { cls: 'inf', hp: 60, atk: 8, range: 0.9, cd: 1.4, speed: 1.5, sight: 6, cost: { f: 60, g: 20 }, time: 16, bvs: 1.3 },
+  archer: { cls: 'arch', hp: 35, atk: 5, range: 5, cd: 1.8, speed: 1.6, sight: 7, cost: { w: 25, g: 45 }, time: 16, bvs: 0.3 },
+  horseman: { cls: 'cav', hp: 90, atk: 7, range: 0.9, cd: 1.6, speed: 2.5, sight: 7, cost: { f: 80, g: 40 }, time: 20, bvs: 1, bonus: { arch: 4 } },
+  nun: { cls: 'civ', hp: 30, atk: 0, range: 3.5, cd: 1, speed: 1.5, sight: 7, cost: { f: 40, g: 60 }, time: 18, bvs: 0, heal: 3, healB: 8 },
+  priest: { cls: 'civ', hp: 35, atk: 0, range: 0, cd: 1, speed: 1.4, sight: 6, cost: { f: 60, g: 90 }, time: 25, bvs: 0, aura: 6 },
+  spearman: { cls: 'inf', hp: 55, atk: 5, range: 1.1, cd: 1.5, speed: 1.5, sight: 6, cost: { f: 35, w: 25 }, time: 14, bvs: 0.8, bonus: { cav: 12 } },
+  slinger: { cls: 'arch', hp: 35, atk: 4, range: 4, cd: 1.4, speed: 1.65, sight: 7, cost: { f: 30, s: 25 }, time: 14, bvs: 0.5, bonus: { inf: 3 } },
+  khevsur: { cls: 'inf', hp: 115, atk: 11, range: 0.9, cd: 1.3, speed: 1.45, sight: 6, cost: { f: 90, g: 60 }, time: 24, bvs: 1.2, armor: 2 },
+  aznauri: { cls: 'cav', hp: 150, atk: 12, range: 0.9, cd: 1.6, speed: 2.3, sight: 7, cost: { f: 120, g: 90 }, time: 30, bvs: 1, armor: 2, bonus: { arch: 4 } },
+  ram: { cls: 'siege', hp: 220, atk: 45, range: 0.9, cd: 3, speed: 0.9, sight: 4, cost: { w: 160, g: 60 }, time: 30, bvs: 1, armor: 4, onlyBuildings: true },
+  // wild animals & bandits (owned by the "nature" / "bandits" system players)
+  deer: { cls: 'animal', hp: 20, atk: 0, range: 0.9, cd: 1.5, speed: 1.35, sight: 5, food: 80, wild: true },
+  boar: { cls: 'animal', hp: 45, atk: 5, range: 0.9, cd: 1.4, speed: 1.7, sight: 3, food: 120, wild: true, defends: true },
+  wolf: { cls: 'animal', hp: 40, atk: 5, range: 0.9, cd: 1.2, speed: 2.2, sight: 6, food: 0, wild: true, hunts: true },
+  bear: { cls: 'animal', hp: 140, atk: 12, range: 0.9, cd: 1.6, speed: 1.6, sight: 4, food: 200, wild: true, hunts: true },
+  bandit: { cls: 'inf', hp: 60, atk: 7, range: 0.9, cd: 1.4, speed: 1.6, sight: 7, loot: 25, wild: true, hunts: true },
+};
+export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
+export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram'];
+
+export const BUILDINGS = {
+  tc: { size: 3, hp: 2400, cost: { w: 275, s: 100 }, time: 90, pop: 5, drop: true, trains: ['villager'], atk: 7, range: 6, cd: 2,
+    researches: ['axe', 'pick', 'plough', 'basket', 'kalamani', 'masonry'] },
+  house: { size: 2, hp: 300, cost: { w: 30 }, time: 15, pop: 5 },
+  camp: { size: 2, hp: 400, cost: { w: 100 }, time: 25, drop: true },
+  farm: { size: 2, hp: 150, cost: { w: 60 }, time: 12, farm: true },
+  fence: { size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true },
+  wall: { size: 1, hp: 700, cost: { s: 5 }, time: 7, wall: true },
+  gate: { size: 1, hp: 1000, cost: { s: 30 }, time: 20, wall: true, gate: true },
+  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'] },
+  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'] },
+  market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace' },
+  palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow'] },
+  fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram'], atk: 9, range: 7, cd: 1.5 },
+  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range'] },
+  church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
+  tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2 },
+};
+
+// Upgrades. req = must be researched first.
+export const TECHS = {
+  axe: { cost: { f: 75, w: 50 }, time: 25 },            // +25% wood
+  pick: { cost: { f: 75, w: 75 }, time: 25 },           // +25% gold & stone
+  plough: { cost: { f: 100, w: 75 }, time: 25 },        // +25% farm food
+  basket: { cost: { f: 100, w: 50 }, time: 25 },        // +5 carry
+  kalamani: { cost: { f: 100 }, time: 20 },             // +15% villager speed
+  masonry: { cost: { w: 100, s: 100 }, time: 35 },      // buildings take 20% less damage
+  atk1: { cost: { f: 100, g: 50 }, time: 30 },          // +1 attack (soldiers)
+  atk2: { cost: { f: 200, g: 100 }, time: 40, req: 'atk1' },
+  atk3: { cost: { f: 300, g: 200 }, time: 50, req: 'atk2' }, // +2
+  arm1: { cost: { f: 100, w: 50 }, time: 30 },          // +1 armor (soldiers)
+  arm2: { cost: { f: 200, g: 100 }, time: 40, req: 'arm1' },
+  arm3: { cost: { f: 300, g: 200 }, time: 50, req: 'arm2' },
+  range: { cost: { w: 150, g: 100 }, time: 35 },        // +1 archer & tower range
+  prayer: { cost: { g: 150 }, time: 30 },               // priest aura bigger & stronger
+  balm: { cost: { f: 100, g: 100 }, time: 30 },         // nuns heal 2x
+  banners: { cost: { f: 300, g: 200 }, time: 45 },       // palace: soldiers +1 armor, +5% speed
+  royalsteel: { cost: { f: 300, g: 300 }, time: 50 },    // palace: soldiers +1 attack
+  irrigation: { cost: { w: 250, g: 150 }, time: 40 },    // palace: farms +15%
+  wheelbarrow: { cost: { f: 200, w: 200 }, time: 40 },   // palace: villagers +3 carry, +10% speed
+};
+export const TECH_LIST = Object.keys(TECHS);
+export const TECH_AT = {};
+for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
+
+export const BUILD_MENU = ['house', 'farm', 'camp', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'church', 'tower', 'fortress', 'palace', 'market', 'tc'];
+
+export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
+export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index
+export const RES_KEYS = ['f', 'w', 'g', 's'];
+
+export const RULES = {
+  startRes: { f: 200, w: 250, g: 100, s: 150 },
+  startVillagers: 4,
+  carryMax: 10,
+  gatherTime: { w: 0.8, f: 0.7, g: 1.0, s: 1.0 },
+  farmGatherTime: 1.1,
+  maxPop: 200,
+  protectionMin: 15,      // new players can't be attacked for 15 minutes
+  maxQueue: 5,
+  buildRadius: 14,        // must build within N tiles of one of your units
+  maxTC: 3,               // town hall limit (stops one player taking over the map)
+  maxBuildings: 300,      // per player, incl. walls
+  decayMin: 30,           // base crumbles N minutes after its last town hall falls
+  boxesPerDay: 3,
+  teamMax: 3,
+  cityRadius: 7,          // buildings within N tiles control a city
+  maxWallLine: 40,
+};
+
+// upgrade cards, won by destroying an enemy town hall. r: c=common, r=rare, e=epic, l=legendary
+export const CARDS = {
+  swift: { r: 'c' }, harvest: { r: 'c' }, masons: { r: 'c' }, fletcher: { r: 'c' }, drill: { r: 'c' },
+  anydrop: { r: 'r' }, veterans: { r: 'r' }, quickbuild: { r: 'r' }, riders: { r: 'r' },
+  shield: { r: 'r', once: true }, firearrows: { r: 'e' }, tithe: { r: 'e' }, sharpsteel: { r: 'e' },
+  fleece: { r: 'l' }, tamar: { r: 'l' },
+};
+export const CARD_LIST = Object.keys(CARDS);
+export const RARITY_WEIGHT = { c: 60, r: 28, e: 10, l: 2 };
+
+// derived modifiers from researched techs and won cards
+export function techMods(tech, cards = []) {
+  const has = (t) => tech.includes(t);
+  const c = (k) => cards.filter(x => x === k).length;
+  return {
+    atk: (has('atk1') ? 1 : 0) + (has('atk2') ? 1 : 0) + (has('atk3') ? 2 : 0) + c('drill') + 2 * c('sharpsteel') + (has('royalsteel') ? 1 : 0),
+    armor: (has('arm1') ? 1 : 0) + (has('arm2') ? 1 : 0) + (has('arm3') ? 1 : 0) + c('veterans') + (has('banners') ? 1 : 0),
+    range: (has('range') ? 1 : 0) + 0.5 * c('fletcher'),
+    wood: (has('axe') ? 0.8 : 1) / (1 + 0.05 * c('harvest') + 0.25 * c('fleece')),
+    mine: (has('pick') ? 0.8 : 1) / (1 + 0.05 * c('harvest') + 0.25 * c('fleece')),
+    farm: (has('plough') ? 0.8 : 1) / (1 + 0.05 * c('harvest') + 0.25 * c('fleece') + (has('irrigation') ? 0.15 : 0)),
+    carry: (has('basket') ? 5 : 0) + (has('wheelbarrow') ? 3 : 0),
+    vspeed: (has('kalamani') ? 1.15 : 1) * (has('wheelbarrow') ? 1.1 : 1),
+    milSpeed: 1 + 0.05 * c('swift') + (has('banners') ? 0.05 : 0),
+    cavSpeed: 1 + 0.15 * c('riders'),
+    bdmg: (has('masonry') ? 0.8 : 1) * Math.pow(0.9, c('masons')),
+    build: 1 + 0.25 * c('quickbuild'),
+    towerAtk: 1 + 0.6 * c('firearrows'),
+    tithe: c('tithe'),
+    anydrop: c('anydrop') > 0,
+    regen: c('tamar'),
+    aura: has('prayer') ? 9 : 6,
+    auraBoost: has('prayer') ? 1.8 : 1.5,
+    heal: has('balm') ? 2 : 1,
+  };
+}
+
+// box rewards (picked from 3 mystery boxes)
+export const BOX_REWARDS = [
+  { k: 'villagers', n: 5, w: 30 }, { k: 'soldiers', n: 10, w: 20 }, { k: 'building', n: 1, w: 20 },
+  { k: 'res', res: { f: 300, w: 300, g: 150, s: 150 }, w: 30 }, { k: 'shield', n: 15, w: 15 },
+];
+
+// market: gold price for 100 units, shared by all players, moves with trading
+export const MARKET = { base: { f: 30, w: 30, s: 40 }, sellCut: 0.7, step: 0.03, min: 8, max: 300 };
+
+export const COLORS = ['#d33c3c', '#2f6fd6', '#e0b424', '#2fae5a', '#9b4fd1', '#e07a24', '#1fb8c4', '#e05aa8',
+  '#7a5230', '#f0f0f0', '#4a4a4a', '#9acd32', '#ff8c69', '#5b8db8', '#c0a060', '#8b0000'];

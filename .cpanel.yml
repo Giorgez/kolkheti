@@ -1,0 +1,9 @@
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home/tamashebi/kolkheti
+    - /bin/mkdir -p $DEPLOYPATH/server $DEPLOYPATH/client $DEPLOYPATH/tmp
+    - /bin/cp -R server/. $DEPLOYPATH/server/
+    - /bin/cp -R client/. $DEPLOYPATH/client/
+    - /bin/cp app.js $DEPLOYPATH/app.js
+    - /bin/touch $DEPLOYPATH/tmp/restart.txt

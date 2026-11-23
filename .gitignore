@@ -1,0 +1,5 @@
+# game saves and accounts live only on the server
+server/data/
+# root-level dev installs (server/node_modules/ws is committed on purpose)
+/node_modules/
+*.log

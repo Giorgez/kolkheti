@@ -1,0 +1,377 @@
+// კოლხეთი — game server. Serves the browser client and runs the always-online world.
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
+import { Game } from './game.js';
+import { TECH_LIST } from './defs.js';
+import { W, H, CITIES } from './map.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = +process.env.PORT || 8080;
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+const CLIENT = path.join(__dirname, '..', 'client');
+const VERSION = '0.5';
+let wssPort = 0;
+let mapCache = null;
+const TICK = 0.1;            // simulation step (s)
+const SEND_EVERY = 2;        // snapshot every 2 ticks = 5/s
+fs.mkdirSync(DATA, { recursive: true });
+try { const lf = path.join(__dirname, 'game.log'); if (fs.statSync(lf).size > 5e6) fs.truncateSync(lf, 0); } catch { }
+const WORLD_FILE = path.join(DATA, 'world.json');
+const HOF_FILE = path.join(DATA, 'halloffame.json');
+
+// next Monday 00:00 Georgia time (UTC+4) = Sunday 20:00 UTC
+function nextWipe(from = Date.now()) {
+  if (process.env.WIPE_MINUTES) return from + +process.env.WIPE_MINUTES * 60e3; // testing
+  const d = new Date(from);
+  d.setUTCHours(20, 0, 0, 0);
+  let add = (7 - d.getUTCDay()) % 7;
+  if (add === 0 && d.getTime() <= from) add = 7;
+  return d.getTime() + add * 86400e3;
+}
+
+import { RULES } from './defs.js';
+if (process.env.DEV_RICH) RULES.startRes = { f: 9999, w: 9999, g: 9999, s: 9999 }; // testing only
+const game = new Game();
+if (fs.existsSync(WORLD_FILE)) {
+  try { game.load(JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8'))); console.log('world loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
+  catch (e) { console.error('could not load world, starting fresh', e); }
+}
+if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
+
+function save() {
+  const tmp = WORLD_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(game.serialize()));
+  fs.renameSync(tmp, WORLD_FILE);
+}
+
+function doWipe() {
+  const ranking = game.wipe();
+  let hof = [];
+  try { hof = JSON.parse(fs.readFileSync(HOF_FILE, 'utf8')); } catch { }
+  hof.unshift({ endedAt: Date.now(), ranking });
+  fs.writeFileSync(HOF_FILE, JSON.stringify(hof.slice(0, 52), null, 1));
+  game.wipeAt = nextWipe();
+  for (const c of clients) { send(c.ws, { t: 'wipe' }); c.ws.close(4000, 'wipe'); }
+  save();
+  console.log('WORLD WIPED. Winner:', ranking[0]?.name);
+}
+
+// ---------- HTTP (static client) ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  let p = decodeURIComponent(url.pathname);
+  if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
+  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, mem: Math.round(process.memoryUsage().rss / 1048576) });
+  if (p === '/map.json') {
+    if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES }) };
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
+  }
+  if (p === '/halloffame.json') { let h = '[]'; try { h = fs.readFileSync(HOF_FILE, 'utf8'); } catch { } res.writeHead(200, { 'Content-Type': MIME['.json'] }); return res.end(h); }
+  if (p === '/admin/wipe') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) { res.writeHead(403); return res.end('no'); }
+    doWipe(); return json(res, { ok: true });
+  }
+  let file;
+  if (p === '/defs.js') file = path.join(__dirname, 'defs.js');
+  else { if (p === '/') p = '/index.html'; file = path.join(CLIENT, path.normalize(p).replace(/^(\.\.[\/\\])+/, '')); }
+  if (!file.startsWith(CLIENT) && !file.endsWith('defs.js')) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+});
+function json(res, o) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); }
+
+// ---------- WebSocket ----------
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+const clients = new Set();
+const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
+// async scrypt: never blocks the game loop
+const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(pw, salt, 32, (e, k) => e ? rej(e) : res(k)));
+async function hashPass(pw) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + (await scrypt(pw, salt)).toString('hex'); }
+async function checkPass(pw, stored) {
+  const [salt, h] = stored.split(':');
+  const a = await scrypt(pw, salt), b = Buffer.from(h, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// limits per IP (schools/youth hubs share one IP, so only failures & sign-ups count)
+const fails = new Map(), signups = new Map();
+function bump(map, ip, windowMs) {
+  const now = Date.now(), a = map.get(ip) || [0, now];
+  if (now - a[1] > windowMs) { a[0] = 0; a[1] = now; }
+  a[0]++; map.set(ip, a); return a[0];
+}
+const peek = (map, ip, windowMs) => { const a = map.get(ip); return a && Date.now() - a[1] <= windowMs ? a[0] : 0; };
+const SIGNUPS_PER_HOUR = +process.env.SIGNUPS_PER_HOUR || 60;
+const cleanName = (s) => String(s || '').replace(/[<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+
+const ipOf = (req) => (req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+function newClient(ws, ip) { const c = { ip, ws, p: null, view: [0, 0, 40, 40], msgs: 0, sentPlayers: 0 }; clients.add(c); return c; }
+function dropClient(c) { if (!clients.delete(c)) return; if (c.p && ![...clients].some(o => o.p === c.p)) c.p.online = false; }
+function onMessage(c, m) {
+  if (++c.msgs > 60) return; // flood guard (reset every second)
+  handle(c, m).catch(e => console.error('handler error', e));
+}
+wss.on('connection', (ws, req) => {
+  const c = newClient(ws, ipOf(req));
+  ws.on('message', (raw) => { let m; try { m = JSON.parse(raw); } catch { return; } onMessage(c, m); });
+  ws.on('close', () => dropClient(c));
+});
+
+// ---------- HTTP long-polling transport (for hosts whose proxy blocks WebSockets, e.g. Apache+Passenger) ----------
+const sessions = new Map(); // sid -> { c, q, waiter, seen, closed }
+function wake(sess) {
+  if (!sess.waiter) return;
+  const res = sess.waiter; sess.waiter = null; clearTimeout(sess.timer);
+  const body = '{"c":' + (sess.closed || 0) + ',"m":[' + sess.q.join(',') + ']}';
+  sess.q = [];
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(body);
+}
+function openSession(req) {
+  const sid = crypto.randomBytes(16).toString('hex');
+  const sess = { q: [], waiter: null, seen: Date.now(), closed: 0 };
+  const fake = {
+    readyState: 1,
+    send(str) { if (sess.q.length > 80) sess.q.splice(0, 40); sess.q.push(str); if (sess.waiter && !sess.pending) { sess.pending = true; setTimeout(() => { sess.pending = false; wake(sess); }, 40); } },
+    close(code) { fake.readyState = 3; sess.closed = code || 1000; dropClient(sess.c); wake(sess); setTimeout(() => sessions.delete(sid), 5000); },
+  };
+  sess.c = newClient(fake, ipOf(req)); sess.c.http = true;
+  sessions.set(sid, sess);
+  return sid;
+}
+function readBody(req, max = 32768) {
+  return new Promise((resolve) => {
+    let d = ''; req.on('data', (ch) => { d += ch; if (d.length > max) { req.destroy(); resolve(null); } }); req.on('end', () => resolve(d)); req.on('error', () => resolve(null));
+  });
+}
+async function httpApi(p, url, req, res) {
+  if (p === '/api/open') return json(res, { sid: openSession(req) });
+  const sess = sessions.get(url.searchParams.get('sid') || '');
+  if (!sess) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"c":4002,"m":[]}'); }
+  sess.seen = Date.now();
+  if (p === '/api/send') {
+    const body = await readBody(req); let arr; try { arr = JSON.parse(body); } catch { arr = null; }
+    if (Array.isArray(arr)) for (const m of arr.slice(0, 40)) if (m && typeof m === 'object') onMessage(sess.c, m);
+    return json(res, { ok: 1 });
+  }
+  if (p === '/api/poll') {
+    if (sess.waiter) wake(sess);
+    sess.waiter = res;
+    if (sess.q.length || sess.closed) return wake(sess);
+    sess.timer = setTimeout(() => wake(sess), 20000);
+    req.on('close', () => { if (sess.waiter === res) { sess.waiter = null; clearTimeout(sess.timer); } });
+    return;
+  }
+  res.writeHead(404); res.end();
+}
+setInterval(() => { // drop sessions whose browser went away
+  const now = Date.now();
+  for (const [sid, s] of sessions) if (!s.waiter && now - s.seen > 30000) { s.c.ws.close(1001); sessions.delete(sid); }
+}, 10000);
+
+async function handle(c, m) {
+  if (m.t === 'join') {
+    let p = m.token && game.tokens.has(String(m.token)) ? game.players.get(game.tokens.get(String(m.token))) : null;
+    if (!p) {
+      // name + password login; a new name creates an account
+      if (peek(fails, c.ip, 60e3) >= 10) return send(c.ws, { t: 'err', e: 'tooMany' });
+      const name = cleanName(m.name), pass = String(m.pass || '');
+      if (name.length < 2) return send(c.ws, { t: 'err', e: 'badName' });
+      if (pass.length < 4 || pass.length > 64) return send(c.ws, { t: 'err', e: 'shortPass' });
+      p = game.findByName(name);
+      if (p) {
+        if (p.pass && !(await checkPass(pass, p.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); }
+        if (!p.pass) p.pass = await hashPass(pass); // older account without password: claim it
+      } else {
+        if (game.players.size >= MAX_PLAYERS) return send(c.ws, { t: 'err', e: 'full' });
+        if (bump(signups, c.ip, 3600e3) > SIGNUPS_PER_HOUR) return send(c.ws, { t: 'err', e: 'tooMany' });
+        const ph = await hashPass(pass);
+        if (game.findByName(name)) return send(c.ws, { t: 'err', e: 'badPass' });
+        p = game.addPlayer(name, crypto.randomBytes(18).toString('base64url'));
+        p.pass = ph;
+        save();
+      }
+    }
+    for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
+    c.p = p; p.online = true;
+    if (p.defeated && !game.spawnPlayer(p)) return send(c.ws, { t: 'err', e: 'full' });
+    send(c.ws, {
+      t: 'init', you: p.id, token: p.token, name: p.name, W, H,
+      map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, wipeAt: game.wipeAt, home: p.home,
+      players: playerList(),
+    });
+    c.sentPlayers = 0;
+    return;
+  }
+  const p = c.p;
+  if (!p) return;
+  switch (m.t) {
+    case 'view': {
+      const v = (m.v || []).map(Number);
+      if (v.length === 4 && v.every(Number.isFinite)) {
+        c.view = [Math.max(0, v[0]), Math.max(0, v[1]), Math.min(W, v[2]), Math.min(H, v[3])];
+        if (c.view[2] - c.view[0] > 140) c.view[2] = c.view[0] + 140;
+        if (c.view[3] - c.view[1] > 140) c.view[3] = c.view[1] + 140;
+      }
+      break;
+    }
+    case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0)); break;
+    case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
+    case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type))); break;
+    case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
+    case 'research': reply(c, game.cmdResearch(p, m.id | 0, String(m.tech))); break;
+    case 'surrender': if (!p.defeated) game.cmdSurrender(p); break;
+    case 'auto': reply(c, game.cmdAuto(p, m.ids, String(m.r))); break;
+    case 'card': reply(c, game.cmdPickCard(p, m.i | 0)); break;
+    case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
+    case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
+    case 'teamLeave': game.leaveTeam(p); reply(c, { ack: 'team' }); break;
+    case 'trade': { const r = game.cmdMarket(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
+    case 'offer': { const r = game.cmdOffer(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
+    case 'acceptOffer': { const r = game.cmdAcceptOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
+    case 'cancelOffer': { const r = game.cmdCancelOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
+    case 'mkt': send(c.ws, { t: 'mkt', ...game.marketView() }); break;
+    case 'boxOpen': { const r = game.cmdBoxOpen(p); if (r.err) reply(c, r); else send(c.ws, { t: 'box', ...r }); break; }
+    case 'boxPick': { const r = game.cmdBoxPick(p, m.i | 0); if (r) send(c.ws, { t: 'boxResult', ...r.boxResult }); break; }
+    case 'cancel': game.cmdCancel(p, m.id | 0); break;
+    case 'rally': game.cmdSetRally(p, m.id | 0, +m.x, +m.y); break;
+    case 'stop': game.cmdStop(p, m.ids); break;
+    case 'del': game.cmdDelete(p, m.id | 0); break;
+    case 'respawn': if (p.defeated) { if (game.spawnPlayer(p)) send(c.ws, { t: 'home', home: p.home }); } break;
+    case 'chat': {
+      const text = String(m.text || '').slice(0, 140).trim();
+      if (!text || Date.now() - (c.lastChat || 0) < 1000) break;
+      c.lastChat = Date.now();
+      for (const o of clients) send(o.ws, { t: 'chat', from: p.name, color: p.color, text });
+      break;
+    }
+  }
+}
+function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
+
+function playerList() {
+  const cities = new Map();
+  game.cityOwner.forEach(o => { if (o) cities.set(o, (cities.get(o) || 0) + 1); });
+  // leaderboard: glory = gold held, cities = town halls, wins = enemy town halls destroyed
+  return [...game.players.values()].sort((a, b) => b.res.g - a.res.g).slice(0, 100)
+    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0]);
+}
+
+// ---------- main loop ----------
+let tickN = 0, slowTicks = 0, lastSlowLog = 0;
+let last = performance.now(), acc = 0;
+setInterval(() => {
+  const now = performance.now();
+  acc += Math.min(1, (now - last) / 1000); last = now;
+  while (acc >= TICK) {
+    acc -= TICK; tickN++;
+    const t0 = performance.now();
+    game.tick(TICK);
+    if (tickN % 300 === 0) game.updateCities();
+    if (tickN % SEND_EVERY === 0) broadcast();
+    const ms = performance.now() - t0;
+    if (ms > 80) { slowTicks++; if (Date.now() - lastSlowLog > 60000) { lastSlowLog = Date.now(); console.warn(`slow ticks in last minute: ${slowTicks}, last ${ms.toFixed(0)} ms, entities ${game.ents.size}`); slowTicks = 0; } }
+    if (Date.now() >= game.wipeAt) doWipe();
+  }
+}, 25);
+setInterval(() => { for (const c of clients) c.msgs = 0; }, 1000);
+setInterval(save, 60e3);
+// protect the whole server: if memory runs away, save and restart cleanly instead of dragging the VPS down
+const MEM_LIMIT = (+process.env.MEM_LIMIT_MB || 700) * 1048576;
+setInterval(() => { const m = process.memoryUsage().rss; if (m > MEM_LIMIT) { console.error('memory limit reached', Math.round(m / 1048576), 'MB, restarting'); shutdown(); } }, 10000);
+process.on('uncaughtException', (e) => { console.error('uncaught', e && e.stack || e); });
+process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
+
+function broadcast() {
+  const ev = game.events; game.events = [];
+  const tc = game.tileChanges; game.tileChanges = [];
+  const sendPl = tickN % 50 === 0;
+  const pl = sendPl ? playerList() : null;
+  const sendMM = tickN % 30 === 0;
+  for (const c of clients) {
+    const p = c.p;
+    if (!p) continue;
+    if (c.http && tickN % (SEND_EVERY * 2) !== 0 && !sendPl) { c.evBuf = (c.evBuf || []).concat(ev); if (tc.length) c.tcBuf = (c.tcBuf || []).concat(tc); continue; } // polling clients: 2.5/s
+    const [x0, y0, x1, y1] = c.view;
+    const msg = {
+      t: 's', e: game.encodeView(p, c.view),
+      r: [Math.floor(p.res.f), Math.floor(p.res.w), Math.floor(p.res.g), Math.floor(p.res.s)],
+      pop: [p.pop, p.popCap], prot: Math.max(0, p.protUntil - Date.now()), dead: p.defeated ? 1 : 0, gl: Math.floor(p.res.g),
+      dc: p.decayAt ? Math.max(0, p.decayAt - Date.now()) : 0, fb: p.freeBuilds || 0, tm: p.team || 0, cards: p.cards || [],
+      tk: [...p.tech, ...(p.researching || []).map(t => '~' + t)].map(t => t[0] === '~' ? -1 - TECH_LIST.indexOf(t.slice(1)) : TECH_LIST.indexOf(t)),
+    };
+    const allEv = c.evBuf ? c.evBuf.concat(ev) : ev; c.evBuf = null;
+    const myEv = allEv.filter(e => e.x >= x0 - 2 && e.x <= x1 + 2 && e.y >= y0 - 2 && e.y <= y1 + 2);
+    if (myEv.length) msg.ev = myEv;
+    const allTc = c.tcBuf ? c.tcBuf.concat(tc) : tc; c.tcBuf = null;
+    if (allTc.length) msg.tc = allTc;
+    if (p.notify) { msg.n = p.notify; p.notify = null; }
+    if (p.notifyBuilt) { msg.nb = p.notifyBuilt; p.notifyBuilt = null; }
+    if (p.notifyTrained) { msg.nt = p.notifyTrained; p.notifyTrained = null; }
+    if (p.notifyTech) { msg.nr = p.notifyTech; p.notifyTech = null; }
+    if (p.notifyHunt) { msg.nh = p.notifyHunt; p.notifyHunt = null; }
+    if (p.cardOffers && p.cardOffers.length) msg.co3 = p.cardOffers[0];
+    if (p.invite && Date.now() - p.invite.at < 10 * 60e3) msg.inv = p.invite.from;
+    if (sendPl || !c.sentPlayers) { msg.pl = pl || playerList(); msg.co = game.cityOwner; c.sentPlayers = 1; }
+    if (sendMM || c.sentPlayers === 1) { msg.mm = game.minimap(p); c.sentPlayers = 2; }
+    send(c.ws, msg);
+  }
+}
+
+function shutdown() { console.log('saving…'); try { save(); } catch (e) { console.error(e); } process.exit(0); }
+process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
+// when running as the background game process (cPanel), restart automatically after an update:
+// if any server file changes on disk, save the world and exit; the next web request starts the new version.
+if (process.env.HOST) {
+  const files = ['server.js', 'game.js', 'defs.js', 'map.js', 'pathfind.js'].map(f => path.join(__dirname, f));
+  const stamp = () => files.map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join(',');
+  const start = stamp();
+  setInterval(() => { if (stamp() !== start) { console.log('update detected, restarting'); shutdown(); } }, 15000);
+}
+
+// ---------- optional direct WSS port ----------
+// On cPanel, Apache can't pass WebSockets and every polling player holds an Apache worker.
+// If WSS_PORT is set (default 8443 when running on cPanel) and the port is open in the firewall,
+// browsers connect straight to this process with the domain's own AutoSSL certificate.
+async function startWss() {
+  const port = +process.env.WSS_PORT || (process.env.HOST ? 8443 : 0);
+  if (!port) return;
+  const home = process.env.HOME || path.join(__dirname, '..', '..');
+  const pick = () => {
+    const certDir = path.join(home, 'ssl', 'certs'), keyDir = path.join(home, 'ssl', 'keys');
+    let certs = [], keys = [];
+    try { certs = fs.readdirSync(certDir).filter(f => f.endsWith('.crt')).map(f => path.join(certDir, f)); keys = fs.readdirSync(keyDir).filter(f => f.endsWith('.key')).map(f => path.join(keyDir, f)); } catch { return null; }
+    let best = null;
+    for (const cf of certs) {
+      try {
+        const pem = fs.readFileSync(cf, 'utf8'), x = new crypto.X509Certificate(pem);
+        if (new Date(x.validTo) < new Date()) continue;
+        for (const kf of keys) {
+          const kp = fs.readFileSync(kf, 'utf8');
+          if (x.checkPrivateKey(crypto.createPrivateKey(kp)) && (!best || new Date(x.validTo) > best.until)) best = { cert: pem, key: kp, until: new Date(x.validTo) };
+        }
+      } catch { }
+    }
+    return best;
+  };
+  const tls = pick();
+  if (!tls) { console.log('WSS: no certificate found, using normal connection only'); return; }
+  const https = await import('https');
+  const s2 = https.createServer({ cert: tls.cert, key: tls.key }, (req, res) => { res.writeHead(200, { 'Access-Control-Allow-Origin': '*' }); res.end('ok'); });
+  const w2 = new WebSocketServer({ server: s2, path: '/ws', maxPayload: 16 * 1024 });
+  w2.on('connection', (ws, req) => wss.emit('connection', ws, req));
+  s2.on('error', (e) => console.log('WSS port unavailable:', e.code));
+  s2.listen(port, () => { wssPort = port; console.log('WSS listening on', port); });
+  setInterval(() => { const t = pick(); if (t) s2.setSecureContext({ cert: t.cert, key: t.key }); }, 12 * 3600e3);
+}
+startWss().catch(e => console.log('WSS error', e.message));
+
+server.listen(PORT, process.env.HOST || undefined, () => console.log(`კოლხეთი running on http://localhost:${PORT}  (next wipe ${new Date(game.wipeAt).toISOString()})`));

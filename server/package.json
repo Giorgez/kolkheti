@@ -1,0 +1,17 @@
+{
+  "name": "kolkheti",
+  "version": "1.0.0",
+  "description": "Kolkheti - online RTS on a map of West Georgia",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "ws": "^8.23.0"
+  },
+  "type": "module"
+}
