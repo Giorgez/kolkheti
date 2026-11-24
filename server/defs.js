@@ -21,6 +21,7 @@ export const UNITS = {
   bear: { cls: 'animal', hp: 140, atk: 12, range: 0.9, cd: 1.6, speed: 1.6, sight: 4, food: 200, wild: true, hunts: true },
   bandit: { cls: 'inf', hp: 60, atk: 7, range: 0.9, cd: 1.4, speed: 1.6, sight: 7, loot: 25, wild: true, hunts: true },
   scout: { cls: 'cav', hp: 45, atk: 0, range: 0.9, cd: 1.5, speed: 2.9, sight: 18, cost: { f: 60, g: 30 }, time: 18, bvs: 0 },
+  goldram: { cls: 'animal', hp: 140, atk: 0, range: 0.9, cd: 1.5, speed: 2.2, sight: 8, food: 0, wild: true },
 };
 export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
 export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram'];
@@ -52,6 +53,16 @@ export const BUILDINGS = {
   d_hay: { size: 1, hp: 100, cost: { g: 500 }, deco: true }, d_cross: { size: 1, hp: 300, cost: { g: 1200 }, deco: true },
   d_tree: { size: 1, hp: 200, cost: { g: 1200 }, deco: true }, d_horse: { size: 1, hp: 400, cost: { g: 1500 }, deco: true },
   d_david: { size: 1, hp: 500, cost: { g: 2000 }, deco: true }, d_tamar: { size: 1, hp: 500, cost: { g: 2000 }, deco: true },
+};
+// events, started by the admin. top 3 by score get a gift box, an upgrade card offer and a title for the week
+export const EVENTS = { bandits: { min: 60 }, fleece: { min: 60 }, festival: { min: 60 }, fair: { min: 60 } };
+// cosmetics: bought with real money (bank transfer, approved by the admin); owned forever, survive wipes
+export const SHOP = {
+  skin_svan: { k: 'skin', gel: 6 }, skin_royal: { k: 'skin', gel: 10 }, skin_colchis: { k: 'skin', gel: 6 },
+  ban_lion: { k: 'banner', gel: 3 }, ban_eagle: { k: 'banner', gel: 3 }, ban_borjgali: { k: 'banner', gel: 4 }, ban_vine: { k: 'banner', gel: 2 },
+  col_gold: { k: 'color', gel: 5, c: '#d4af37' }, col_silver: { k: 'color', gel: 4, c: '#c4ccd4' }, col_black: { k: 'color', gel: 5, c: '#26222a' },
+  fr_wood: { k: 'frame', gel: 2 }, fr_gold: { k: 'frame', gel: 4 }, fr_royal: { k: 'frame', gel: 6 },
+  pass: { k: 'pass', gel: 5, days: 7 }, // season pass: +1 gift box a day + pass banner and frame for a week
 };
 export const DECOS = Object.keys(BUILDINGS).filter(k => BUILDINGS[k].deco);
 

@@ -337,3 +337,19 @@ body.panel-hidden #panel-toggle { bottom: 0; }
 .formbox { margin-top: 6px; } .formbox b { font-size: 12px; color: #e8dcc0; } .formbox div { display: flex; gap: 4px; margin-top: 3px; }
 .formbox button { flex: 1; padding: 3px 2px; font-size: 11px; background: rgba(0,0,0,.3); color: #e8dcc0; border: 1px solid #8a6238; border-radius: 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
 .formbox button img { width: 22px; height: 22px; } .formbox button.on { background: #8a6238; color: #fff; border-color: #e8c070; }
+
+#event-hud { position: fixed; top: 46px; right: 10px; z-index: 7; width: 220px; background: rgba(40,28,14,.92); color: #f4ead0; border: 2px solid #e8c070; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+#event-hud b { color: #ffd870; } #event-hud span { float: right; font-weight: 700; } #event-hud ol { margin: 4px 0 0 18px; padding: 0; } #event-hud .muted { font-size: 11.5px; margin: 2px 0 4px; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.shop-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; border: 1px solid #c8a878; border-radius: 8px; background: rgba(255,250,235,.6); text-align: center; font-size: 12.5px; }
+.shop-item img { width: 64px; height: 64px; } .shop-item.equipped { border: 2px solid #3a8a3a; background: rgba(220,255,220,.5); }
+.shop-item button { width: 100%; padding: 4px; font-size: 12px; } .shop-item button.on { background: #3a8a3a; color: #fff; }
+.vip { background: #fff3c0; border: 1px solid #e8c060; border-radius: 6px; padding: 6px 10px; font-weight: 600; }
+.pay code { background: #fff; padding: 3px 6px; border-radius: 4px; border: 1px solid #c8a878; font-size: 13px; }
+.nm.fr_wood { border: 2px solid #8a5a30; border-radius: 4px; padding: 0 4px; }
+.nm.fr_gold { border: 2px solid #e8c060; border-radius: 4px; padding: 0 4px; box-shadow: 0 0 6px #e8c060; }
+.nm.fr_royal { border: 2px solid #9a4ad8; border-radius: 4px; padding: 0 4px; background: rgba(154,74,216,.18); box-shadow: 0 0 6px #e8c060; }
+.nm.fr_pass { border: 2px solid #7ab8ff; border-radius: 4px; padding: 0 4px; background: rgba(122,184,255,.15); }
+em.ttl { font-style: normal; font-size: 11px; background: #8a5a20; color: #ffe8a0; border-radius: 3px; padding: 0 4px; white-space: nowrap; }
+
+#shop .card, #admin .card { max-height: 86vh; overflow-y: auto; }

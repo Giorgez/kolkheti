@@ -3,7 +3,7 @@
 export const HW = 32, HH = 16;                // half tile width / height in world px
 export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11 };
 export const WALLS = new Set(['fence', 'wall', 'gate']);
-const BIG = new Set(['horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf']);
+const BIG = new Set(['horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout']);
 
 // ---- view rotation (0..3 quarter turns) ----
 export const VIEW = { r: 0, W: 320, H: 280 };
@@ -736,11 +736,20 @@ export class Renderer {
     g.fillStyle = '#d8b850'; g.beginPath(); g.arc(x, y - h - 1, 1.6, 0, 7); g.fill();
     if (this._anch) this._anch.push({ k: 'flag', x, y: y - h, color }); else this.cloth(g, x, y - h, color, 0);
   }
-  cloth(g, x, y, color, t) { // team banner, waving
+  cloth(g, x, y, color, t, banner) { // team banner, waving
     const w1 = Math.sin(t * 4 + x * 0.1) * 1.6, w2 = Math.sin(t * 4 + 1.3 + x * 0.1) * 2.2;
     g.fillStyle = color; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 7, y + w1, x + 15, y + 2 + w2); g.lineTo(x + 15, y + 10 + w2); g.quadraticCurveTo(x + 7, y + 8 + w1, x, y + 9); g.closePath(); g.fill();
     g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.moveTo(x + 7, y + 0.5 + w1); g.quadraticCurveTo(x + 11, y + 1 + w2, x + 15, y + 2 + w2); g.lineTo(x + 15, y + 10 + w2); g.quadraticCurveTo(x + 11, y + 9 + w2, x + 7, y + 8.5 + w1); g.closePath(); g.fill();
-    g.fillStyle = 'rgba(255,240,200,0.85)'; g.fillRect(x + 6, y + 3.5 + w1, 1.2, 3); g.fillRect(x + 5, y + 4.5 + w1, 3.2, 1.1);
+    this.emblem(g, x + 7, y + 5 + w1, banner);
+  }
+  emblem(g, x, y, banner) { // banner designs from the shop
+    const gold = '#f0d060', w = 'rgba(255,240,200,0.92)';
+    if (banner === 'ban_lion') { g.fillStyle = gold; g.beginPath(); g.ellipse(x, y + 0.5, 3, 1.6, 0, 0, 7); g.fill(); g.beginPath(); g.arc(x + 2.6, y - 1, 1.6, 0, 7); g.fill(); g.fillRect(x - 2.6, y + 1, 0.8, 2); g.fillRect(x + 1.6, y + 1, 0.8, 2); g.fillRect(x - 3.6, y - 1.6, 0.8, 2); }
+    else if (banner === 'ban_eagle') { g.fillStyle = gold; g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x, y + 1); g.lineTo(x + 4, y - 2); g.lineTo(x + 1.2, y + 3); g.lineTo(x - 1.2, y + 3); g.closePath(); g.fill(); g.beginPath(); g.arc(x - 1, y - 1.6, 0.9, 0, 7); g.arc(x + 1, y - 1.6, 0.9, 0, 7); g.fill(); }
+    else if (banner === 'ban_borjgali') { g.strokeStyle = gold; g.lineWidth = 0.9; g.beginPath(); for (let k = 0; k < 7; k++) { const a = k / 7 * 6.28; g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * 2.6 - Math.sin(a) * 1.6, y + Math.sin(a) * 2.6 + Math.cos(a) * 1.6, x + Math.cos(a + 0.6) * 3.4, y + Math.sin(a + 0.6) * 3.4); } g.stroke(); }
+    else if (banner === 'ban_vine') { g.fillStyle = '#7a3a8a'; for (const [ox, oy] of [[0, 0], [-1.2, -1.2], [1.2, -1.2], [-0.6, 1.2], [0.6, 1.2], [0, 2.3]]) { g.beginPath(); g.arc(x + ox, y + oy - 0.5, 0.85, 0, 7); g.fill(); } g.fillStyle = '#6fc04a'; g.beginPath(); g.ellipse(x + 2, y - 2.4, 1.6, 0.9, -0.5, 0, 7); g.fill(); }
+    else if (banner === 'ban_pass') { g.fillStyle = gold; g.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? 1.4 : 3.2, a = -1.57 + k * 0.628; g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } g.closePath(); g.fill(); }
+    else { g.fillStyle = w; g.fillRect(x - 1, y - 1.5, 1.2, 3); g.fillRect(x - 2, y - 0.5, 3.2, 1.1); }
   }
   smoke(x, y) { if (this._anch) this._anch.push({ k: 'smoke', x, y }); }
   flame(g, x, y, sz) { if (this._anch) this._anch.push({ k: 'flame', x, y, sz }); else this.fire(g, x, y, sz, 0); }
@@ -999,6 +1008,17 @@ export class Renderer {
         g.fillStyle = color; g.fillRect(-3, -27, 6, 4);
         return true;
       }
+      case 'goldram': { // ოქროს საწმისი: golden ram with curled horns, glittering
+        const leg2 = (x, ph) => { g.strokeStyle = '#8a6a20'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, -6); g.lineTo(x + Math.sin(t * 12 + ph) * (u.moving ? 2.4 : 0), 0); g.stroke(); };
+        leg2(-6, 0); leg2(-2, 2); leg2(4, 1); leg2(7, 3);
+        g.fillStyle = '#e8b830'; for (const [ox, oy, r] of [[-6, -10, 4], [-2, -12, 4.5], [3, -11, 4.5], [6, -9, 3.5], [-3, -8, 4], [2, -8, 4]]) { g.beginPath(); g.arc(ox, oy, r, 0, 7); g.fill(); }
+        g.fillStyle = '#ffe070'; for (const [ox, oy] of [[-4, -12], [1, -13], [5, -10]]) { g.beginPath(); g.arc(ox, oy, 1.6, 0, 7); g.fill(); }
+        g.fillStyle = '#c89820'; g.beginPath(); g.ellipse(10, -12, 3.4, 2.6, 0.3, 0, 7); g.fill(); // head
+        g.strokeStyle = '#a07818'; g.lineWidth = 1.6; g.beginPath(); g.arc(9, -15, 2.6, 2.6, 7.4); g.stroke(); // curled horn
+        g.fillStyle = '#20160e'; g.fillRect(11, -13, 1, 1);
+        if (Math.sin(t * 6) > 0.3) { g.fillStyle = '#fff8c0'; g.fillRect(-2 + Math.sin(t * 9) * 6, -17, 1.5, 1.5); g.fillRect(4 + Math.cos(t * 7) * 4, -15, 1.2, 1.2); }
+        return true;
+      }
       case 'deer': {
         g.strokeStyle = '#6a4a2a'; g.lineWidth = 1.6; leg(-6); leg(-3, 2); leg(5, 1); leg(8, 3);
         g.fillStyle = '#a87a4a'; g.beginPath(); g.ellipse(1, -12, 9, 4, 0, 0, 7); g.fill();
@@ -1070,9 +1090,9 @@ export class Renderer {
     const s = this.unitSprite(u, color);
     g.drawImage(s.cv, sx - s.ax, sy - s.ay);
   }
-  drawBuildingFast(g, b, color, sel) {
-    const s = b.size, prog = b.progress >= 100 ? 100 : Math.floor(b.progress / 10) * 10;
-    const key = b.type + color + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '');
+  drawBuildingFast(g, b, color, sel, look) {
+    const s = b.size, prog = b.progress >= 100 ? 100 : Math.floor(b.progress / 10) * 10, skin = look && look.skin || '', banner = look && look.banner || '';
+    const key = b.type + color + skin + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '');
     let c = this.spriteCache.get(key);
     if (!c) {
       const w = s * 64 + 80, h = s * 32 + 190, [cx, cy] = iso(s / 2, s / 2);
@@ -1080,6 +1100,7 @@ export class Renderer {
       const gg = cv.getContext('2d'); const ax = w / 2, ay = h - s * 16 - 24;
       gg.translate(ax - cx, ay - cy);
       this._anch = [];
+      if (skin && SKIN_FILTER[skin]) gg.filter = SKIN_FILTER[skin];
       this.drawBuilding(gg, { ...b, x: 0, y: 0, progress: prog, up: b.up }, color, false);
       const anch = this._anch.map(a => ({ ...a, x: a.x - cx, y: a.y - cy })); this._anch = null;
       c = { cv, ax, ay, anch };
@@ -1089,14 +1110,14 @@ export class Renderer {
     const [bx, by] = iso(b.x + s / 2, b.y + s / 2);
     if (sel) this.drawBuilding(g, { ...b, type: '_sel' }, color, true);
     g.drawImage(c.cv, bx - c.ax, by - c.ay);
-    this.buildingFx(g, b, c, bx, by);
+    this.buildingFx(g, b, c, bx, by, banner);
   }
   // per-frame life on top of the cached building: banners, smoke, forge glow, wheat, fire when damaged
-  buildingFx(g, b, c, bx, by) {
+  buildingFx(g, b, c, bx, by, banner) {
     const t = this.time + (b.id % 7) * 0.9, hi = this.hi && !this.far;
     for (const a of c.anch) {
       const x = bx + a.x, y = by + a.y;
-      if (a.k === 'flag') this.cloth(g, x, y, a.color, t);
+      if (a.k === 'flag') this.cloth(g, x, y, a.color, t, banner);
       else if (a.k === 'geoflag') this.geoFlag(g, x, y, t);
       else if (a.k === 'flame') { g.fillStyle = 'rgba(255,170,60,0.18)'; g.beginPath(); g.ellipse(x, y - 4, 22 * a.sz, 11 * a.sz, 0, 0, 7); g.fill(); this.fire(g, x, y, a.sz, t); }
       else if (a.k === 'smoke' && hi) {
@@ -1138,6 +1159,7 @@ export class Renderer {
 }
 
 function shade2(c, k) { return c[0] === '#' ? shade(c, k) : c; }
+export const SKIN_FILTER = { skin_svan: 'saturate(0.35) brightness(0.93) contrast(1.12)', skin_royal: 'brightness(1.1) saturate(1.4) sepia(0.12)', skin_colchis: 'sepia(0.55) saturate(1.35) hue-rotate(-12deg) brightness(0.96)' };
 export function shade(hex, k) {
   const n = parseInt(hex.slice(1), 16);
   return `rgb(${((n >> 16) & 255) * k | 0},${((n >> 8) & 255) * k | 0},${(n & 255) * k | 0})`;

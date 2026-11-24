@@ -1,7 +1,7 @@
 // Authoritative world simulation for კოლხეთი.
 import { W, H, T, PASSABLE, SPEED, RES_OF, CITIES, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
 import { findPath, stats as pathStats } from './pathfind.js';
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET } from './defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP } from './defs.js';
 
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
@@ -158,6 +158,79 @@ export class Game {
   }
   modsOf(p) { return techMods(p.tech || [], p.cards || []); }
   // full stats of one entity with the sources of every bonus (for the info panel; enemies included)
+  // ---------- events (started by the admin) ----------
+  evOn(k) { return this.event && this.event.k === k && this.event.until > Date.now(); }
+  evScore(p, n) { if (this.event && this.event.until > Date.now() && p && !p.sys) this.event.scores[p.id] = (this.event.scores[p.id] || 0) + n; }
+  startEvent(k, min) {
+    if (!EVENTS[k]) return { err: 'bad' };
+    if (this.event) this.endEvent(true);
+    this.event = { k, until: Date.now() + (min || EVENTS[k].min) * 60e3, scores: {}, wave: 0 };
+    let where = null;
+    if (k === 'fleece') { // the golden ram appears somewhere wild; everyone is told the nearest city
+      const spot = this.wildSpot() || [Math.floor(W / 2), Math.floor(H / 2)];
+      const ram = this.createUnit(this.players.get(NATURE), 'goldram', spot[0] + 0.5, spot[1] + 0.5); ram.hx = spot[0]; ram.hy = spot[1];
+      this.event.ram = ram.id;
+      let best = null, bd = 1e9; CITIES.forEach((c, i) => { const d = Math.hypot(c.x - spot[0], c.y - spot[1]); if (d < bd) { bd = d; best = i; } });
+      where = best;
+    }
+    if (k === 'bandits') this.banditWave();
+    this.eventNews = { e: 'start', k, until: this.event.until, where };
+    return { ack: 'event' };
+  }
+  banditWave() { // a band of 5 bandits marches on every active town
+    this.event.wave++;
+    const band = this.players.get(BANDITS);
+    for (const p of this.players.values()) {
+      if (p.sys || p.defeated || !p.home || !p.online) continue;
+      let x = -1, y = -1;
+      for (let tries = 0; tries < 20; tries++) {
+        const a = Math.random() * 6.28, r = 12 + Math.random() * 6, tx = Math.floor(p.home[0] + Math.cos(a) * r), ty = Math.floor(p.home[1] + Math.sin(a) * r);
+        if (tx >= 2 && ty >= 2 && tx < W - 2 && ty < H - 2 && this.walk(ty * W + tx)) { x = tx; y = ty; break; }
+      }
+      if (x < 0) continue;
+      const tc = [...this.bset(p)].map(id => this.ents.get(id)).find(b => b && b.type === 'tc');
+      for (let k = 0; k < 5; k++) { const u = this.createUnit(band, 'bandit', x + 0.5 + (k % 3) * 0.6, y + 0.5 + Math.floor(k / 3) * 0.6); u.hx = x; u.hy = y; u.raid = 1; if (tc) this.setAttack(u, tc); }
+    }
+  }
+  endEvent(silent = false) {
+    const ev = this.event; if (!ev) return; this.event = null;
+    if (ev.ram && this.ents.has(ev.ram)) this.removeEnt(this.ents.get(ev.ram));
+    const top = Object.entries(ev.scores).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, ev.k === 'fleece' ? 1 : 3);
+    const winners = [];
+    for (const [id] of top) {
+      const p = this.players.get(+id); if (!p) continue;
+      p.bonusBoxes = (p.bonusBoxes || 0) + 1;
+      (p.cardOffers = p.cardOffers || []).push(this.rollCards());
+      this.giveTitle(p, 'ev_' + ev.k);
+      winners.push(p.name);
+    }
+    if (!silent) this.eventNews = { e: 'end', k: ev.k, winners };
+  }
+  giveTitle(p, t) { p.titles = (p.titles || []).filter(x => x.until > Date.now() && x.t !== t); p.titles.push({ t, until: this.wipeAt || Date.now() + 7 * 864e5 }); }
+  titleOf(p) { const l = (p.titles || []).filter(x => x.until > Date.now()); if (!l.length) return ''; const s1 = l.find(x => x.t[0] === 's'); return (s1 || l[l.length - 1]).t; }
+  // ---------- cosmetics shop ----------
+  passOn(p) { return (p.vipUntil || 0) > Date.now(); }
+  cmdEquip(p, kind, item) {
+    if (!['skin', 'banner', 'color', 'frame'].includes(kind)) return { err: 'bad' };
+    if (item) {
+      const passItem = item === 'ban_pass' || item === 'fr_pass';
+      if (passItem ? !this.passOn(p) : !(p.owned || []).includes(item) || !SHOP[item] || SHOP[item].k !== kind) return { err: 'notOwned' };
+    }
+    p.look = p.look || {}; p.look[kind] = item || null;
+    if (kind === 'color') { p.baseColor = p.baseColor || p.color; p.color = item ? SHOP[item].c : p.baseColor; }
+    return { ack: 'equip' };
+  }
+  cmdShopReq(p, item) { if (!SHOP[item]) return { err: 'bad' }; p.shopReq = { item, at: Date.now() }; return { ack: 'shopReq' }; }
+  grantItem(p, item) {
+    if (!SHOP[item]) return false;
+    if (item === 'pass') p.vipUntil = Math.max(Date.now(), p.vipUntil || 0) + SHOP.pass.days * 864e5;
+    else { p.owned = p.owned || []; if (!p.owned.includes(item)) p.owned.push(item); }
+    if (p.shopReq && p.shopReq.item === item) p.shopReq = null;
+    p.notify = { e: 'granted', item };
+    return true;
+  }
+  lookOf(p) { const l = p.look || {}; const pass = this.passOn(p); return [l.skin || '', l.banner === 'ban_pass' && !pass ? '' : (l.banner || ''), l.frame === 'fr_pass' && !pass ? '' : (l.frame || '')].join('|'); }
+
   // ---------- fog of war ----------
   // vision is shared by a team; recomputed for online players only, every 0.5 s
   gid(p) { return p.team ? 't' + p.team : 'p' + p.id; }
@@ -359,7 +432,8 @@ export class Game {
       k.kills++;
       const d = e.k === 'u' ? UNITS[e.type] : null;
       if (d && d.food && !k.sys) { k.res.f += d.food; k.notifyHunt = d.food; }     // hunting
-      if (d && d.loot && !k.sys) { k.res.g += d.loot; }                            // bandit loot
+      if (d && d.loot && !k.sys) { k.res.g += d.loot; if (this.evOn('bandits')) this.evScore(k, 1); } // bandit loot
+      if (e.type === 'goldram' && !k.sys && this.evOn('fleece')) { this.evScore(k, 1); k.res.g += 500; this.endEvent(); }
       if (e.k === 'b' && e.type === 'tc' && e.progress >= 1 && !k.sys && !p.sys) { // enemy town hall destroyed
         k.tcKills = (k.tcKills || 0) + 1;
         k.res.g += 100;
@@ -711,13 +785,13 @@ export class Game {
     if (!this.hasMarket(p)) return { err: 'needMarket' };
     const r = String(m.r || ''); if (!['f', 'w', 's'].includes(r)) return;
     if (m.op === 'buy') {
-      const price = Math.round(this.market[r]);
+      const price = Math.round(this.market[r] * (this.evOn('fair') ? 0.5 : 1));
       if (p.res.g < price) return { err: 'noRes' };
-      p.res.g -= price; p.res[r] += 100;
+      p.res.g -= price; p.res[r] += 100; if (this.evOn('fair')) this.evScore(p, price);
       this.market[r] = Math.min(MARKET.max, this.market[r] * (1 + MARKET.step));
     } else if (m.op === 'sell') {
       if (p.res[r] < 100) return { err: 'noRes' };
-      p.res[r] -= 100; p.res.g += Math.round(this.market[r] * MARKET.sellCut);
+      p.res[r] -= 100; p.res.g += Math.round(this.market[r] * MARKET.sellCut); if (this.evOn('fair')) this.evScore(p, Math.round(this.market[r] * MARKET.sellCut));
       this.market[r] = Math.max(MARKET.min, this.market[r] * (1 - MARKET.step));
     } else return;
     return { ack: 'trade' };
@@ -753,7 +827,8 @@ export class Game {
     return { ack: 'trade' };
   }
   marketView() {
-    return { prices: { f: Math.round(this.market.f), w: Math.round(this.market.w), s: Math.round(this.market.s) }, cut: MARKET.sellCut,
+    const fk = this.evOn('fair') ? 0.5 : 1;
+    return { prices: { f: Math.round(this.market.f * fk), w: Math.round(this.market.w * fk), s: Math.round(this.market.s * fk) }, cut: MARKET.sellCut / fk,
       offers: this.offers.map(o => ({ id: o.id, from: (this.players.get(o.from) || {}).name || '?', mine: o.from, gr: o.gr, gn: o.gn, wr: o.wr, wn: o.wn })) };
   }
 
@@ -761,12 +836,13 @@ export class Game {
   cmdBoxOpen(p) {
     const day = new Date().toISOString().slice(0, 10);
     if (p.boxDay !== day) { p.boxDay = day; p.boxCount = 0; }
-    if (p.boxPending) return { box: p.boxPending.length, left: RULES.boxesPerDay - p.boxCount };
-    if (p.boxCount >= RULES.boxesPerDay) return { err: 'noBoxes' };
+    const perDay = RULES.boxesPerDay + (this.passOn(p) ? 1 : 0);
+    if (p.boxPending) return { box: p.boxPending.length, left: perDay - p.boxCount + (p.bonusBoxes || 0) };
+    if (p.boxCount >= perDay) { if ((p.bonusBoxes || 0) > 0) { p.bonusBoxes--; p.boxCount--; } else return { err: 'noBoxes' }; }
     const roll = () => { let r = Math.random() * BOX_REWARDS.reduce((a, b) => a + b.w, 0); for (const b of BOX_REWARDS) { if (r < b.w) return b; r -= b.w; } return BOX_REWARDS[0]; };
     p.boxPending = [roll(), roll(), roll()].map(b => ({ ...b }));
     p.boxCount++;
-    return { box: 3, left: RULES.boxesPerDay - p.boxCount };
+    return { box: 3, left: perDay - p.boxCount + (p.bonusBoxes || 0) };
   }
   cmdBoxPick(p, i) {
     const box = p.boxPending; if (!box || !(i >= 0 && i < 3)) return;
@@ -966,7 +1042,7 @@ export class Game {
       const td = UNITS[target.type];
       if (MILITARY.has(target.type) && target.st === ST.idle) { if (target.stance !== 2 && (target.stance !== 1 || this.distTo(target, att) <= Math.max(td.range, 1.3) + 0.3)) this.autoEngage(target, att); }
       else if ((td.defends || td.hunts) && target.st !== ST.attack) this.setAttack(target, att);
-      else if (target.type === 'deer') { // flee
+      else if (target.type === 'deer' || target.type === 'goldram') { // flee
         const a = Math.atan2(target.y - att.y, target.x - att.x); this.setMove(target, target.x + Math.cos(a) * 2.5, target.y + Math.sin(a) * 2.5);
       }
     }
@@ -992,9 +1068,15 @@ export class Game {
       this.rocks = this.rocks.filter(r => r.t > 0);
     }
     this.secT = (this.secT || 0) + dt;
-    if (this.secT >= 1) { this.secT = 0; try { this.everySecond(); } catch (err) { logErr(err); } }
+    if (this.secT >= 1) { this.secT = 0; try { this.everySecond(); this.eventTick(); } catch (err) { logErr(err); } }
   }
 
+  eventTick() {
+    const ev = this.event; if (!ev) return;
+    if (ev.until <= Date.now()) { this.endEvent(); return; }
+    if (ev.k === 'bandits' && (Date.now() - (ev.waveAt || Date.now())) > 5 * 60e3) { ev.waveAt = Date.now(); this.banditWave(); }
+    if (ev.k === 'bandits' && !ev.waveAt) ev.waveAt = Date.now();
+  }
   // slow updates: decay of bases without a town hall, card income, wild life, market prices
   everySecond() {
     const now = Date.now();
@@ -1127,8 +1209,9 @@ export class Game {
           if (!mb || mb.progress < 1 || mb.owner !== u.owner) { u.st = ST.idle; u.task = null; break; }
           const md = Math.hypot(Math.max(mb.x - u.x, 0, u.x - (mb.x + mb.size)), Math.max(mb.y - u.y, 0, u.y - (mb.y + mb.size)));
           if (md > 0.75) { if (!u.path) { if (!u.inQ) this.reqPathRect(u, mb.x, mb.y, mb.x + mb.size - 1, mb.y + mb.size - 1, 1); break; } this.follow(u, dt); break; }
-          u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine);
-          if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; }
+          const fest = this.evOn('festival') ? 2 : 1;
+          u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine) * fest;
+          if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; if (fest > 1) this.evScore(p, 3); }
           break;
         }
         if (u.carry && u.carry !== task.r) { u.carry = null; u.carryN = 0; }
@@ -1170,7 +1253,7 @@ export class Game {
         u.failN = 0;
         u.gt += dt;
         let gt = task.farm ? RULES.farmGatherTime * p.mods.farm : RULES.gatherTime[task.r] * (task.r === 'w' ? p.mods.wood : (task.r === 'g' || task.r === 's') ? p.mods.mine : 1);
-        if (task.farm) { if (u.blessT === undefined || this.time - u.blessT > 2) { u.blessT = this.time; u.blessed = this.priestNear(u); } if (u.blessed) gt /= p.mods.auraBoost; }
+        if (task.farm) { if (u.blessT === undefined || this.time - u.blessT > 2) { u.blessT = this.time; u.blessed = this.priestNear(u); } if (u.blessed) gt /= p.mods.auraBoost; if (this.evOn('festival')) gt /= 2; }
         u.working = true;
         if (u.gt >= gt) {
           u.gt = 0;
@@ -1184,6 +1267,7 @@ export class Game {
             }
           }
           u.carry = task.r; u.carryN++;
+          if (task.farm && this.evOn('festival')) this.evScore(p, 1);
         }
         break;
       }
@@ -1470,7 +1554,8 @@ export class Game {
 
   // weekly wipe: keep accounts, reset world
   wipe() {
-    const ranking = [...this.players.values()].filter(p => !p.sys).sort((a, b) => b.res.g - a.res.g).slice(0, 10)
+    this.event = null;
+    const ranking = [...this.players.values()].filter(p => !p.sys && !p.admin).sort((a, b) => b.res.g - a.res.g).slice(0, 10)
       .map((p, i) => ({ place: i + 1, name: p.name, glory: Math.floor(p.res.g), kills: p.tcKills || 0, color: p.color }));
     this.newWorld(Math.floor(Math.random() * 1e9));
     this.pathQueue = [];

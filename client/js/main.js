@@ -1,7 +1,7 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS } from '/defs.js';
 import { KA } from './ka.js';
-import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash } from './render.js';
+import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
 import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood } from './audio.js';
 import { icon as art, ico, TIER } from './icons.js';
 import { drawGeorgia } from './georgia.js';
@@ -111,7 +111,10 @@ function onMsg(m) {
         if (selectedOwn().some(e => e.type === 'horseman')) sfx('horse');
       }
       break;
-    case 'chat': addChat(m.from, m.color, m.text); break;
+    case 'chat': addChat(m.from, m.color, m.text, m.pid); break;
+    case 'me': S.shop = m; renderShop(); break;
+    case 'event': onEventNews(m); break;
+    case 'reqs': renderReqs(m.list); break;
     case 'insp': S.insp = m; updatePanel(true); break;
     case 'ann': showAnn(m.text); break;
     case 'seeAll': S.seeAll = !!m.v; updateFog(); toast(S.seeAll ? KA.adm.seeOn : KA.adm.seeOff); break;
@@ -129,7 +132,7 @@ function onInit(m) {
   S.W = m.W; S.H = m.H; S.cities = m.cities; S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
-  S.seeAll = !!m.all; S.admin = !!m.adm; $('btn-admin').classList.toggle('hidden', !S.admin); S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
+  S.seeAll = !!m.all; S.admin = !!m.adm; S.evt = m.evt ? [m.evt[0], m.evt[1], 0, []] : null; S.evtAt = performance.now(); setTimeout(updateEventHud, 100); $('btn-admin').classList.toggle('hidden', !S.admin); S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
   if (m.ex) { const b = Uint8Array.from(atob(m.ex), c => c.charCodeAt(0)); for (let i = 0; i < S.explored.length; i++) S.explored[i] = (b[i >> 3] >> (i & 7)) & 1; }
   fogCv = document.createElement('canvas'); fogCv.width = S.W; fogCv.height = S.H; fogImg = fogCv.getContext('2d').createImageData(S.W, S.H); S.rv = [];
   if (localStorage.getItem('kolkheti_music') !== '0') setMusic(true);
@@ -145,9 +148,10 @@ function onInit(m) {
 
 function setPlayers(list) {
   S.players.clear();
-  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm] of list) S.players.set(id, { id, name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm });
+  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm, title, lk] of list) { const [skin, banner, frame] = String(lk || '||').split('|'); S.players.set(id, { id, name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm, title, look: { skin, banner, frame } }); }
 }
 const colorOf = (o) => (S.players.get(o) || {}).color || '#888';
+const nameHtml = (p) => `<span class="nm ${p.look && p.look.frame ? p.look.frame : ''}">${esc(p.name)}</span>${p.title ? ` <em class="ttl">${KA.titles[p.title] || ''}</em>` : ''}`;
 
 function onSnap(m) {
   const now = performance.now();
@@ -201,6 +205,7 @@ function onSnap(m) {
   for (const id of [...S.ents.keys()]) if (!seen.has(id)) { S.ents.delete(id); S.sel.delete(id); }
   if (m.ev) for (const ev of m.ev) onEvent(ev);
   if (m.rv) S.rv = m.rv;
+  if (m.evt) { S.evt = m.evt; S.evtAt = performance.now(); updateEventHud(); }
   if (m.nb) { if (!WALLS.has(m.nb)) { sfx(m.nb === 'church' ? 'bell' : 'built'); voice('built'); toast(`${KA.blds[m.nb]} ${KA.built}`); } else sfx('place'); }
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); }
   if (m.nr) { sfx('research'); voice('research'); toast(m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`); }
@@ -213,6 +218,7 @@ function onSnap(m) {
     else if (n.e === 'teamJoin') { toast(`${KA.teamJoined} ${n.name}`); sfx('bell'); }
     else if (n.e === 'offerTaken') { toast(`${KA.marketTitle}: ${n.by} ✓`); sfx('research'); }
   }
+  if (m.n && m.n.e === 'granted') { sfx('research'); toast(KA.shop.granted.replace('{item}', KA.shop.items[m.n.item] || m.n.item)); send({ t: 'me' }); }
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
   if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
@@ -557,9 +563,10 @@ function toast(text, kind = '') {
   setTimeout(() => d.classList.add('out'), 2600); setTimeout(() => d.remove(), 3200);
   while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
 }
-function addChat(from, color, text) {
+function addChat(from, color, text, pid) {
   const d = document.createElement('div');
-  const n = document.createElement('b'); n.textContent = from + ': '; n.style.color = color;
+  const n = document.createElement('b'); n.style.color = color; const pp = pid && S.players.get(pid);
+  if (pp) { n.innerHTML = nameHtml(pp) + ': '; } else n.textContent = from + ': ';
   d.appendChild(n); d.appendChild(document.createTextNode(text));
   $('chat-log').appendChild(d);
   while ($('chat-log').children.length > 30) $('chat-log').firstChild.remove();
@@ -732,11 +739,11 @@ function icon(type) {
 }
 
 // leaderboard / help / login
-function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate']) $(id).classList.add('hidden'); }
+function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop']) $(id).classList.add('hidden'); }
 $('btn-board').onclick = () => {
   const rows = [...S.players.values()].sort((a, b) => b.glory - a.glory);
   const myTeam = S.team;
-  $('board-body').innerHTML = rows.filter(p => !p.sys && !p.adm).map((p, i) => `<tr class="${p.id === S.me ? 'me' : ''}"><td>${i + 1}</td><td><i style="background:${p.color}"></i>${esc(p.name)} ${p.online ? '<span class="on">●</span>' : ''}${p.team ? ` <small title="${KA.teamTitle}">[${myTeam && p.team === myTeam ? '★' : '#' + p.team}]</small>` : ''}</td><td>${ico('g')} ${p.glory}</td><td>${p.cities}</td><td>${p.kills}</td></tr>`).join('') + (S.cards.length ? `<tr><td colspan="5" class="mycards"><b>${KA.myCards}:</b> ${S.cards.map(c => KA.cards[c][0]).join(', ')}</td></tr>` : '');
+  $('board-body').innerHTML = rows.filter(p => !p.sys && !p.adm).map((p, i) => `<tr class="${p.id === S.me ? 'me' : ''}"><td>${i + 1}</td><td><i style="background:${p.color}"></i>${nameHtml(p)} ${p.online ? '<span class="on">●</span>' : ''}${p.team ? ` <small title="${KA.teamTitle}">[${myTeam && p.team === myTeam ? '★' : '#' + p.team}]</small>` : ''}</td><td>${ico('g')} ${p.glory}</td><td>${p.cities}</td><td>${p.kills}</td></tr>`).join('') + (S.cards.length ? `<tr><td colspan="5" class="mycards"><b>${KA.myCards}:</b> ${S.cards.map(c => KA.cards[c][0]).join(', ')}</td></tr>` : '');
   $('board').classList.toggle('hidden');
 };
 $('btn-help').onclick = () => $('help').classList.toggle('hidden');
@@ -748,8 +755,75 @@ $('btn-sound').onclick = () => { initAudio(); setMuted(!audio.muted); localStora
 $('btn-music').onclick = () => { initAudio(); setMusic(!music.on); localStorage.setItem('kolkheti_music', music.on ? '1' : '0'); updateAudioBtns(); };
 $('btn-rotate').onclick = () => rotateView(1);
 function updateGfxBtn() { const b = $('btn-gfx'); b.textContent = R.hi ? 'HD' : 'SD'; b.classList.toggle('lo', !R.hi); b.title = R.hi ? KA.gfxHi : KA.gfxLo; }
+// ---------------- shop ----------------
+$('btn-shop').onclick = () => { openDlg('shop'); send({ t: 'me' }); renderShop(); };
+function renderShop(buying) {
+  if ($('shop').classList.contains('hidden') || !S.shop) return;
+  const me = S.shop, look = me.look || {}, vip = me.vip > 0;
+  const cats = [['skin', KA.shop.cat.skin], ['banner', KA.shop.cat.banner], ['color', KA.shop.cat.color], ['frame', KA.shop.cat.frame], ['pass', KA.shop.cat.pass]];
+  let h = `<p class="muted">${KA.shop.intro}</p>`;
+  if (vip) h += `<p class="vip">${KA.shop.passLeft} ${fmtTime(me.vip)}</p>`;
+  for (const [k, label] of cats) {
+    const items = Object.entries(SHOP).filter(([, d]) => d.k === k).map(([id]) => id);
+    if (k === 'banner' && vip) items.push('ban_pass'); if (k === 'frame' && vip) items.push('fr_pass');
+    h += `<h3>${label}</h3><div class="shop-grid">` + items.map(id => {
+      const own = id === 'ban_pass' || id === 'fr_pass' ? vip : (me.owned || []).includes(id), on = look[k] === id, d = SHOP[id];
+      const act = id === 'pass' ? `<button data-buy="${id}">${vip ? KA.shop.extend : KA.shop.buy}</button>` : own ? `<button data-eq="${k}" data-item="${on ? '' : id}" class="${on ? 'on' : ''}">${on ? KA.shop.off : KA.shop.use}</button>` : `<button data-buy="${id}">${KA.shop.buy}</button>`;
+      return `<div class="shop-item ${on ? 'equipped' : ''}"><img src="${shopArt(id)}"><b>${KA.shop.items[id]}</b><span>${d ? d.gel + ' ₾' : KA.shop.passOnly}</span>${act}</div>`;
+    }).join('') + '</div>';
+  }
+  if (buying) {
+    const d = SHOP[buying], code = `KOLKHETI ${S.name} ${buying}`;
+    h = `<div class="pay"><h3>${KA.shop.items[buying]} — ${d.gel} ₾</h3><p>${KA.shop.payHow}</p><div class="acc"><b>${KA.donateAcc}</b> <span>${KA.donateName}</span></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` : '');
+  } else if (me.req) h = `<p class="vip">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` + h;
+  $('shop-body').innerHTML = h;
+  $('shop-body').querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: b.dataset.eq, item: b.dataset.item || null }); });
+  $('shop-body').querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { sfx('click'); renderShop(b.dataset.buy); });
+  if (buying) {
+    $('shop-copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(`KOLKHETI ${S.name} ${buying}`); toast(KA.shop.copied); };
+    $('shop-paid').onclick = () => { send({ t: 'shopReq', item: buying }); S.shop.req = buying; toast(KA.shop.reqSent); renderShop(); };
+    $('shop-back').onclick = () => renderShop();
+  }
+}
+const shopArtCache = new Map();
+function shopArt(id) { // small previews drawn with the game's own renderer
+  if (shopArtCache.has(id)) return shopArtCache.get(id);
+  const c = document.createElement('canvas'); c.width = c.height = 72; const g = c.getContext('2d'), d = SHOP[id] || {}, k = d.k || (id.startsWith('ban') ? 'banner' : 'frame');
+  const col = S.players.get(S.me)?.color || '#d33c3c';
+  if (k === 'skin') { g.translate(36, 66); g.scale(0.5, 0.5); g.translate(-iso(2, 2)[0], -iso(2, 2)[1]); g.filter = SKIN_FILTER[id]; const sv = VIEW.r; VIEW.r = 0; R.drawBuilding(g, { type: 'house', x: 0, y: 0, size: 2, progress: 100 }, col, false); VIEW.r = sv; }
+  else if (k === 'banner') { g.scale(3, 3); g.strokeStyle = '#3a2a1a'; g.lineWidth = 1; g.beginPath(); g.moveTo(5, 22); g.lineTo(5, 3); g.stroke(); R.cloth(g, 5, 4, col, 0.6, id); }
+  else if (k === 'color') { g.fillStyle = d.c; g.beginPath(); g.arc(36, 36, 24, 0, 7); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 3; g.stroke(); }
+  else if (k === 'frame') { g.fillStyle = '#2a2018'; g.fillRect(6, 24, 60, 24); const fc = { fr_wood: '#8a5a30', fr_gold: '#e8c060', fr_royal: '#9a4ad8', fr_pass: '#7ab8ff' }[id]; g.strokeStyle = fc; g.lineWidth = 4; g.strokeRect(6, 24, 60, 24); g.fillStyle = fc; g.fillRect(30, 18, 12, 6); }
+  else if (k === 'pass') { g.fillStyle = '#e8c060'; g.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 12 : 28, a = -1.57 + i * 0.628; g.lineTo(36 + Math.cos(a) * r, 38 + Math.sin(a) * r); } g.closePath(); g.fill(); g.strokeStyle = '#7a5a10'; g.lineWidth = 2; g.stroke(); }
+  const u = c.toDataURL(); shopArtCache.set(id, u); return u;
+}
+// ---------------- events ----------------
+function onEventNews(m) {
+  if (m.e === 'start') {
+    const where = m.where != null && S.cities[m.where] ? S.cities[m.where].ka : '';
+    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : ''));
+    if (m.k === 'fleece' && where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); }
+    S.evt = [m.k, Math.round((m.until - Date.now()) / 1000), 0, []]; S.evtAt = performance.now(); updateEventHud();
+  } else {
+    showAnn(KA.ev.end[m.k] + ' ' + (m.winners && m.winners.length ? KA.ev.winners + ' ' + m.winners.join(', ') : KA.ev.noWinner));
+    S.evt = null; updateEventHud();
+  }
+}
+function updateEventHud() {
+  const d = $('event-hud'); if (!S.evt) { d.classList.add('hidden'); return; }
+  const [k, left, mine, top] = S.evt, l = Math.max(0, left - Math.floor((performance.now() - S.evtAt) / 1000));
+  d.classList.remove('hidden');
+  d.innerHTML = `<b>${KA.ev.name[k]}</b> <span>${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}</span><div class="muted">${KA.ev.goal[k]}</div><div>${KA.ev.mine}: <b>${mine}</b></div>` + (top && top.length ? `<ol>${top.map(([n, v]) => `<li>${esc(n)} — ${v}</li>`).join('')}</ol>` : '');
+}
+setInterval(() => { if (S.evt) updateEventHud(); }, 1000);
+function renderReqs(list) {
+  $('adm-reqs').innerHTML = list.length ? list.map(([id, name, item]) => `<div class="adm-row"><span style="flex:1">${esc(name)} — ${KA.shop.items[item] || item} (${SHOP[item] ? SHOP[item].gel : '?'} ₾)</span><button data-grant="${id}" data-item="${item}">${KA.adm.approve}</button></div>`).join('') : `<p class="muted">${KA.adm.noReqs}</p>`;
+  $('adm-reqs').querySelectorAll('[data-grant]').forEach(b => b.onclick = () => { send({ t: 'adm', a: 'grant', pid: +b.dataset.grant, item: b.dataset.item }); setTimeout(() => send({ t: 'adm', a: 'reqs' }), 400); });
+}
 $('btn-admin').onclick = () => { openDlg('admin'); renderAdmin(); };
 function renderAdmin() {
+  send({ t: 'adm', a: 'reqs' });
+  $('adm-item').innerHTML = Object.keys(SHOP).map(id => `<option value="${id}">${KA.shop.items[id]} (${SHOP[id].gel} ₾)</option>`).join('');
   const list = [...S.players.values()].filter(p => !p.sys && p.id !== S.me).sort((a, b) => a.name.localeCompare(b.name));
   $('adm-player').innerHTML = list.map(p => `<option value="${p.id}">${esc(p.name)}${p.online ? ' ●' : ''}</option>`).join('');
 }
@@ -759,6 +833,9 @@ $('adm-give').onclick = () => send({ t: 'adm', a: 'give', pid: admPid(), res: { 
 $('adm-kick').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'kick', pid: admPid() }); };
 $('adm-ban').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'ban', pid: admPid() }); };
 $('adm-unban').onclick = () => send({ t: 'adm', a: 'unban', pid: admPid() });
+document.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[b.dataset.ev]))) send({ t: 'adm', a: 'event', k: b.dataset.ev, min: +$('adm-evmin').value || 60 }); });
+$('adm-evend').onclick = () => send({ t: 'adm', a: 'eventEnd' });
+$('adm-grant').onclick = () => send({ t: 'adm', a: 'grant', pid: admPid(), item: $('adm-item').value });
 $('adm-see').onclick = () => send({ t: 'adm', a: 'see' });
 $('adm-save').onclick = () => send({ t: 'adm', a: 'save' });
 $('adm-restart').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'restart' }); };
@@ -1070,7 +1147,7 @@ function draw(now) {
     if (o.s) g.drawImage(o.s.cv, o.x - o.s.ax, o.y - o.s.ay);
     else if (o.ghost) { g.globalAlpha = 0.55; R.drawBuilding(g, { type: S.build, x: o.ghost.x, y: o.ghost.y, size: o.ghost.s, progress: 100, links: o.ghost.links }, colorOf(S.me), false); g.globalAlpha = 1; }
     else if (o.e.k === 'u') R.drawUnitFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id));
-    else R.drawBuildingFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id));
+    else R.drawBuildingFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id), (S.players.get(o.e.owner) || {}).look);
   }
   // hp bars
   drawFog(g);

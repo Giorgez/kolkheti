@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '0.8.1';
+const VERSION = '0.9';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -72,6 +72,7 @@ function doWipe() {
   hof.unshift({ endedAt: Date.now(), ranking });
   fs.writeFileSync(HOF_FILE, JSON.stringify(hof.slice(0, 52), null, 1));
   game.wipeAt = nextWipe();
+  ranking.slice(0, 3).forEach((r, i) => { const w = game.findByName(r.name); if (w) game.giveTitle(w, 's' + (i + 1)); });
   for (const c of clients) { send(c.ws, { t: 'wipe' }); c.ws.close(4000, 'wipe'); }
   save();
   console.log('WORLD WIPED. Winner:', ranking[0]?.name);
@@ -230,9 +231,10 @@ async function handle(c, m) {
     send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, wipeAt: game.wipeAt, home: p.home,
-      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0,
+      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
     });
     c.plAt = c.mmAt = -1e9;
+    sendMe(c, p);
     game.updateVision(new Set([...clients].filter(o => o.p).map(o => o.p.id)));
     return;
   }
@@ -251,6 +253,9 @@ async function handle(c, m) {
     case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0, m.f | 0)); break;
     case 'rock': reply(c, game.cmdRockUpgrade(p, m.id | 0)); break;
     case 'truce': reply(c, game.cmdTruce(p, m.id | 0)); break;
+    case 'equip': reply(c, game.cmdEquip(p, String(m.kind || ''), m.item ? String(m.item) : null)); sendMe(c, p); break;
+    case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); break;
+    case 'me': sendMe(c, p); break;
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
     case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
     case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type))); break;
@@ -280,13 +285,14 @@ async function handle(c, m) {
       const text = String(m.text || '').slice(0, 140).trim();
       if (!text || Date.now() - (c.lastChat || 0) < 1000) break;
       c.lastChat = Date.now();
-      for (const o of clients) send(o.ws, { t: 'chat', from: p.name, color: p.color, text });
+      for (const o of clients) send(o.ws, { t: 'chat', from: p.name, color: p.color, text, pid: p.id });
       break;
     }
   }
 }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
+function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null }); }
 function adminCmd(c, p, m) {
   const who = m.pid ? game.players.get(m.pid | 0) : null;
   const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
@@ -300,6 +306,10 @@ function adminCmd(c, p, m) {
     case 'save': save(); ok('save'); break;
     case 'restart': ok('restart'); setTimeout(shutdown, 500); break;
     case 'wipe': doWipe(); break;
+    case 'event': ok(JSON.stringify(game.startEvent(String(m.k || ''), Math.max(5, Math.min(240, m.min | 0 || 60))))); break;
+    case 'eventEnd': game.endEvent(); ok('end'); break;
+    case 'grant': if (who && game.grantItem(who, String(m.item || ''))) ok('grant'); break;
+    case 'reqs': send(c.ws, { t: 'reqs', list: [...game.players.values()].filter(q => q.shopReq).map(q => [q.id, q.name, q.shopReq.item, q.shopReq.at]) }); break;
     case 'bolt': { // ⚡ lightning destroys one building
       const b = game.ents.get(m.id | 0);
       if (b && b.k === 'b') { game.events.push({ e: 'bolt', x: b.x + b.size / 2, y: b.y + b.size / 2 }); game.removeEnt(b, 0); }
@@ -312,7 +322,7 @@ function playerList() {
   game.cityOwner.forEach(o => { if (o) cities.set(o, (cities.get(o) || 0) + 1); });
   // leaderboard: glory = gold held, cities = town halls, wins = enemy town halls destroyed
   return [...game.players.values()].sort((a, b) => b.res.g - a.res.g).slice(0, 100)
-    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0, Math.round(game.protLeft(p) / 1000), p.admin ? 1 : 0]);
+    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0, Math.round(game.protLeft(p) / 1000), p.admin ? 1 : 0, game.titleOf(p), game.lookOf(p)]);
 }
 
 // ---------- main loop ----------
@@ -342,6 +352,7 @@ process.on('uncaughtException', (e) => { console.error('uncaught', e && e.stack 
 process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
 
 function broadcast() {
+  if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'event', ...n }); }
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
   let pl = null;
@@ -374,6 +385,7 @@ function broadcast() {
     if (sendPl) { msg.pl = pl; msg.co = game.cityOwner; c.plAt = tickN; }
     if (sendMM) { msg.mm = game.minimap(p); c.mmAt = tickN; }
     if (p._rv && (p._rv.length || c.rvSent)) { msg.rv = p._rv; c.rvSent = p._rv.length > 0; }
+    if (game.event && tickN % 10 === 0) { const ev = game.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[p.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(game.players.get(+id) || {}).name || '?', v])]; }
     send(c.ws, msg);
   }
 }
