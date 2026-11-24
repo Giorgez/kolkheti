@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#5f8a43">
+<canvas id="c" width="1500" height="700"></canvas>
+<script type="module">
+import { Renderer } from '../client/js/render.js';
+const cv = document.getElementById('c'), R = new Renderer(cv), g = R.ctx;
+const W = 40, H = 40; const tiles = new Uint8Array(W * H).fill(2); for (let y = 0; y < 6; y++) for (let x = 14; x < 20; x++) tiles[y * W + x] = 4; R.setMap(tiles, W, H); R.time = 1.2;
+g.setTransform(1.8, 0, 0, 1.8, 640, -60);
+for (let y = 0; y < 22; y++) for (let x = 0; x < 22; x++) { R.drawTile(g, x, y); R.drawDetail(g, x, y); }
+const col = '#2a6fd6';
+const items = [['table', 3, 3, 1], ['mine', 12, 4, 2], ['d_flag', 6, 6, 1], ['d_skulls', 8, 6, 1], ['d_bonfire', 10, 7, 1], ['d_torch', 4, 9, 1], ['d_lantern', 6, 9, 1], ['d_qvevri', 8, 9, 1], ['d_vine', 10, 10, 1], ['d_cart', 12, 9, 1], ['d_hay', 4, 12, 1], ['d_cross', 6, 12, 1], ['d_tree', 8, 12, 1], ['d_horse', 10, 13, 1], ['d_david', 12, 12, 1], ['d_tamar', 14, 11, 1]];
+items.sort((a, b) => (a[1] + a[2]) - (b[1] + b[2])).forEach(([type, x, y, size], i) => R.drawBuildingFast(g, { id: i + 1, type, x, y, size, progress: 100, hp: 100 }, col, false));
+R.pigeon(g, 0, 250, 1, 2); R.pigeon(g, 60, 240, -1, 4.5);
+document.title = 'done';
+</script>

@@ -71,6 +71,7 @@
     <button id="btn-chat" class="icon-btn touch-only"></button>
     <button id="btn-board" class="icon-btn"></button>
     <button id="btn-help" class="icon-btn"></button>
+    <button id="btn-admin" class="icon-btn hidden" title="ადმინი">⚡</button>
     <button id="btn-gfx" class="icon-btn gfx-btn"></button>
     <button id="btn-music" class="icon-btn"></button>
     <button id="btn-sound" class="icon-btn"></button>
@@ -79,6 +80,7 @@
   </div>
 
   <div id="decay" class="hidden"></div>
+  <div id="ann" class="hidden"></div>
   <div id="chat">
     <button id="chat-x" class="chat-x"></button>
     <div id="chat-log"></div>
@@ -147,6 +149,19 @@
     <div class="card wide-card center">
       <h2 id="card-title"></h2>
       <div id="card-body" class="cards-row"></div>
+    </div>
+  </div>
+  <div id="admin" class="overlay hidden">
+    <div class="card" style="max-width:520px">
+      <button class="close">✕</button>
+      <h2>ადმინის პანელი</h2>
+      <div class="adm-row"><input id="adm-text" maxlength="200" placeholder="განცხადება ყველა მოთამაშეს..."><button id="adm-ann">გაგზავნა</button></div>
+      <h3>მოთამაშე</h3>
+      <div class="adm-row"><select id="adm-player"></select><button id="adm-kick" class="secondary">გაგდება</button><button id="adm-ban" class="danger-btn">დაბლოკვა</button><button id="adm-unban" class="secondary">განბლოკვა</button></div>
+      <div class="adm-row res"><input id="adm-f" type="number" placeholder="საკვები"><input id="adm-w" type="number" placeholder="ხე"><input id="adm-g" type="number" placeholder="ოქრო"><input id="adm-s" type="number" placeholder="ქვა"><button id="adm-give">მიცემა</button></div>
+      <p class="muted">⚡ ელვა: მონიშნე ნებისმიერი სხვისი შენობა და დააჭირე „ელვას“ ქვედა პანელში.</p>
+      <h3>სამყარო</h3>
+      <div class="adm-row"><button id="adm-see" class="secondary">მთელი რუკის ნახვა</button><button id="adm-save" class="secondary">შენახვა</button><button id="adm-restart" class="secondary">სერვერის გადატვირთვა</button><button id="adm-wipe" class="danger-btn">სამყაროს წაშლა</button></div>
     </div>
   </div>
   <div id="donate" class="overlay hidden">

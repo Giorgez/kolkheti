@@ -1,8 +1,8 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash } from './render.js';
-import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music } from './audio.js';
+import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood } from './audio.js';
 import { icon as art, ico, TIER } from './icons.js';
 import { drawGeorgia } from './georgia.js';
 
@@ -103,6 +103,8 @@ function onMsg(m) {
     case 'r':
       if (m.err) { toast(KA.err[m.err] || m.err, 'warn'); sfx('error'); }
       if (m.msg) { toast(KA.err[m.msg] || m.msg, 'warn'); sfx('error'); }
+      if (m.ack === 'adm') { toast(KA.adm.done); break; }
+      if (m.ack === 'truce') { sfx('bell'); toast(KA.truceOn); }
       if (m.ack) {
         sfx(m.ack === 'build' ? 'place' : m.ack === 'research' ? 'click' : 'ack');
         if (m.ack !== 'train' && m.ack !== 'research') voice('ack_' + m.ack);
@@ -111,6 +113,8 @@ function onMsg(m) {
       break;
     case 'chat': addChat(m.from, m.color, m.text); break;
     case 'insp': S.insp = m; updatePanel(true); break;
+    case 'ann': showAnn(m.text); break;
+    case 'seeAll': S.seeAll = !!m.v; updateFog(); toast(S.seeAll ? KA.adm.seeOn : KA.adm.seeOff); break;
     case 'mkt': S.mkt = m; renderMarket(); break;
     case 'box': S.boxLeft = m.left; renderBoxes(); break;
     case 'boxResult': showBoxResult(m); break;
@@ -125,7 +129,7 @@ function onInit(m) {
   S.W = m.W; S.H = m.H; S.cities = m.cities; S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
-  S.seeAll = !!m.all; S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
+  S.seeAll = !!m.all; S.admin = !!m.adm; $('btn-admin').classList.toggle('hidden', !S.admin); S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
   if (m.ex) { const b = Uint8Array.from(atob(m.ex), c => c.charCodeAt(0)); for (let i = 0; i < S.explored.length; i++) S.explored[i] = (b[i >> 3] >> (i & 7)) & 1; }
   fogCv = document.createElement('canvas'); fogCv.width = S.W; fogCv.height = S.H; fogImg = fogCv.getContext('2d').createImageData(S.W, S.H); S.rv = [];
   if (localStorage.getItem('kolkheti_music') !== '0') setMusic(true);
@@ -141,7 +145,7 @@ function onInit(m) {
 
 function setPlayers(list) {
   S.players.clear();
-  for (const [id, name, color, glory, online, cities, kills, team, hist, sys] of list) S.players.set(id, { id, name, color, glory, online, cities, kills, team, hist, sys });
+  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm] of list) S.players.set(id, { id, name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm });
 }
 const colorOf = (o) => (S.players.get(o) || {}).color || '#888';
 
@@ -209,7 +213,10 @@ function onSnap(m) {
     else if (n.e === 'teamJoin') { toast(`${KA.teamJoined} ${n.name}`); sfx('bell'); }
     else if (n.e === 'offerTaken') { toast(`${KA.marketTitle}: ${n.by} ✓`); sfx('research'); }
   }
+  if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
+  if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
   if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
+  if (m.n && m.n.e === 'underAttack') S.fightAt = now;
   if (m.n && m.n.e === 'underAttack') { sfx('alarm'); voice('under_attack'); toast(KA.underAttack, 'warn'); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   updateTop();
   updatePanel();
@@ -217,7 +224,10 @@ function onSnap(m) {
 
 function onEvent(ev) {
   const now = performance.now();
+  if (ev.e === 'arrow' || ev.e === 'stone' || ev.e === 'hit' || ev.e === 'rock' || ev.e === 'ram') S.fightAt = now;
   if (ev.e === 'arrow' || ev.e === 'stone') { S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 300 }); sfx('arrow'); }
+  else if (ev.e === 'bolt') { S.fx.push({ k: 'bolt', x: ev.x, y: ev.y, t: now, d: 700 }); S.flashAt = now; sfx('alarm'); }
+  else if (ev.e === 'truce') { sfx('bell'); }
   else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfx('hammer'); }
   else if (ev.e === 'rockHit') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 700 }); sfx('hit'); }
   else if (ev.e === 'ram') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 500 }); sfx('hammer'); }
@@ -438,6 +448,7 @@ function ghost() {
   const x = Math.floor(tx - s / 2 + 0.5), y = Math.floor(ty - s / 2 + 0.5);
   let ok = true;
   for (let yy = y; yy < y + s; yy++) for (let xx = x; xx < x + s; xx++) if (!tileFree(xx, yy)) ok = false;
+  if (ok && BUILDINGS[S.build].mine) { ok = false; for (let yy = y - 1; yy <= y + s && !ok; yy++) for (let xx = x - 1; xx <= x + s; xx++) { const t = S.tiles[yy * S.W + xx]; if (t === T.MOUNTAIN || t === T.STONE || t === T.GOLD) { ok = true; break; } } }
   return { x, y, s, ok };
 }
 
@@ -685,8 +696,13 @@ function updatePanel(force) {
       b.classList.add('tech'); if (TIER[t]) b.insertAdjacentHTML('beforeend', `<span class="tier">${TIER[t]}</span>`);
     }
   }
-  if (own.length === 1 && own[0].type === 'market' && own[0].progress >= 100) btn(KA.marketTitle, art('market'), '', () => openMarket());
+  if (own.length === 1 && own[0].type === 'market' && own[0].progress >= 100) {
+    btn(KA.marketTitle, art('market'), '', () => openMarket());
+    for (const t of DECOS) btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.touchGhost = null; if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.decoHint);
+  }
+  if (own.length === 1 && BUILDINGS[own[0].type].truce && own[0].progress >= 100) { const b = btn(KA.truceBtn, art('truce'), costStr({ g: RULES.truceGold }), () => send({ t: 'truce', id: own[0].id }), KA.truceDesc); b.classList.add('tech'); }
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
+  if (S.admin && sel.length === 1 && sel[0].k === 'b' && sel[0].owner !== S.me) { const b = btn(KA.adm.bolt, art('bolt'), '', () => { if (confirm(KA.adm.boltSure)) send({ t: 'adm', a: 'bolt', id: sel[0].id }); }); b.classList.add('danger'); }
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
 }
@@ -720,7 +736,7 @@ function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'geor
 $('btn-board').onclick = () => {
   const rows = [...S.players.values()].sort((a, b) => b.glory - a.glory);
   const myTeam = S.team;
-  $('board-body').innerHTML = rows.filter(p => !p.sys).map((p, i) => `<tr class="${p.id === S.me ? 'me' : ''}"><td>${i + 1}</td><td><i style="background:${p.color}"></i>${esc(p.name)} ${p.online ? '<span class="on">●</span>' : ''}${p.team ? ` <small title="${KA.teamTitle}">[${myTeam && p.team === myTeam ? '★' : '#' + p.team}]</small>` : ''}</td><td>${ico('g')} ${p.glory}</td><td>${p.cities}</td><td>${p.kills}</td></tr>`).join('') + (S.cards.length ? `<tr><td colspan="5" class="mycards"><b>${KA.myCards}:</b> ${S.cards.map(c => KA.cards[c][0]).join(', ')}</td></tr>` : '');
+  $('board-body').innerHTML = rows.filter(p => !p.sys && !p.adm).map((p, i) => `<tr class="${p.id === S.me ? 'me' : ''}"><td>${i + 1}</td><td><i style="background:${p.color}"></i>${esc(p.name)} ${p.online ? '<span class="on">●</span>' : ''}${p.team ? ` <small title="${KA.teamTitle}">[${myTeam && p.team === myTeam ? '★' : '#' + p.team}]</small>` : ''}</td><td>${ico('g')} ${p.glory}</td><td>${p.cities}</td><td>${p.kills}</td></tr>`).join('') + (S.cards.length ? `<tr><td colspan="5" class="mycards"><b>${KA.myCards}:</b> ${S.cards.map(c => KA.cards[c][0]).join(', ')}</td></tr>` : '');
   $('board').classList.toggle('hidden');
 };
 $('btn-help').onclick = () => $('help').classList.toggle('hidden');
@@ -732,6 +748,21 @@ $('btn-sound').onclick = () => { initAudio(); setMuted(!audio.muted); localStora
 $('btn-music').onclick = () => { initAudio(); setMusic(!music.on); localStorage.setItem('kolkheti_music', music.on ? '1' : '0'); updateAudioBtns(); };
 $('btn-rotate').onclick = () => rotateView(1);
 function updateGfxBtn() { const b = $('btn-gfx'); b.textContent = R.hi ? 'HD' : 'SD'; b.classList.toggle('lo', !R.hi); b.title = R.hi ? KA.gfxHi : KA.gfxLo; }
+$('btn-admin').onclick = () => { openDlg('admin'); renderAdmin(); };
+function renderAdmin() {
+  const list = [...S.players.values()].filter(p => !p.sys && p.id !== S.me).sort((a, b) => a.name.localeCompare(b.name));
+  $('adm-player').innerHTML = list.map(p => `<option value="${p.id}">${esc(p.name)}${p.online ? ' ●' : ''}</option>`).join('');
+}
+const admPid = () => +$('adm-player').value;
+$('adm-ann').onclick = () => { const t = $('adm-text').value.trim(); if (t) { send({ t: 'adm', a: 'ann', text: t }); $('adm-text').value = ''; } };
+$('adm-give').onclick = () => send({ t: 'adm', a: 'give', pid: admPid(), res: { f: +$('adm-f').value || 0, w: +$('adm-w').value || 0, g: +$('adm-g').value || 0, s: +$('adm-s').value || 0 } });
+$('adm-kick').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'kick', pid: admPid() }); };
+$('adm-ban').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'ban', pid: admPid() }); };
+$('adm-unban').onclick = () => send({ t: 'adm', a: 'unban', pid: admPid() });
+$('adm-see').onclick = () => send({ t: 'adm', a: 'see' });
+$('adm-save').onclick = () => send({ t: 'adm', a: 'save' });
+$('adm-restart').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'restart' }); };
+$('adm-wipe').onclick = () => { if (confirm(KA.adm.wipeSure) && confirm(KA.adm.sure)) send({ t: 'adm', a: 'wipe' }); };
 $('btn-gfx').onclick = () => { R.hi = !R.hi; localStorage.setItem('kolkheti_gfx', R.hi ? 'hi' : 'lo'); updateGfxBtn(); sfx('click'); };
 updateGfxBtn();
 $('btn-map').onclick = () => openGeorgia();
@@ -805,6 +836,10 @@ let mmBase = null, mmImg = null;
 let fogCv = null, fogImg = null;
 const circCache = new Map();
 function circ(r) { let c = circCache.get(r); if (!c) { c = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) c.push(dx, dy); circCache.set(r, c); } return c; }
+function showAnn(text) {
+  const d = $('ann'); d.textContent = text; d.classList.remove('hidden'); sfx('bell');
+  clearTimeout(showAnn.t); showAnn.t = setTimeout(() => d.classList.add('hidden'), 12000);
+}
 function updateFog() {
   if (!fogCv) return;
   const W = S.W, H = S.H, v = S.vis, ex = S.explored; v.fill(0);
@@ -942,6 +977,7 @@ function frame(now) {
       if (k !== S.view) { S.view = k; send({ t: 'view', v }); }
       updateTop();
       updateFog();
+      setMood(now - (S.fightAt || -1e9) < 20000 ? 'battle' : 'peace');
       workSounds();
     }
     draw(now);
@@ -1038,6 +1074,15 @@ function draw(now) {
   }
   // hp bars
   drawFog(g);
+  for (const e of S.ents.values()) { // 🕊 white pigeon circles a protected town hall
+    if (e.k !== 'b' || e.type !== 'tc' || e.progress < 100) continue;
+    const o = S.players.get(e.owner); if (!o || !o.protEnd || o.protEnd < now) continue;
+    const [bx, by] = iso(e.x + 1.5, e.y + 1.5), a = now / 1400 + e.id;
+    R.pigeon(g, bx + Math.cos(a) * 34, by - 118 + Math.sin(a) * 12, Math.cos(a + Math.PI / 2) > 0 ? 1 : -1, now / 90);
+    const left = Math.ceil((o.protEnd - now) / 1000), txt = left >= 3600 ? `${Math.floor(left / 3600)}:${String(Math.floor(left % 3600 / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    g.font = '600 12px "Noto Sans Georgian", sans-serif'; g.textAlign = 'center'; const w = g.measureText(txt).width + 12;
+    g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(bx - w / 2, by - 150, w, 17); g.fillStyle = '#2a4a6a'; g.fillText(txt, bx, by - 137);
+  }
   for (const e of S.ents.values()) {
     if (!(S.sel.has(e.id) || e.hp < 100)) continue;
     if (e.k === 'u') { const [x, y] = iso(e.rx, e.ry); R.hpBar(g, x, y - (e.type === 'horseman' ? 40 : 32), e.hp, 18); }
@@ -1064,6 +1109,12 @@ function draw(now) {
   S.fx = S.fx.filter(f => now - f.t < f.d);
   for (const f of S.fx) {
     const p = (now - f.t) / f.d;
+    if (f.k === 'bolt') {
+      const [sx, sy] = iso(f.x, f.y); g.strokeStyle = `rgba(255,255,220,${1 - p})`; g.lineWidth = 4; g.beginPath(); g.moveTo(sx + 30, sy - 420);
+      for (let k = 1; k <= 8; k++) g.lineTo(sx + (k === 8 ? 0 : Math.sin(k * 7.3 + f.t) * 22), sy - 420 + k * 52.5); g.stroke();
+      g.strokeStyle = `rgba(160,200,255,${0.6 * (1 - p)})`; g.lineWidth = 10; g.stroke();
+      continue;
+    }
     if (f.k === 'rock') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y), hgt = 70 * (1 - p) + Math.sin(p * Math.PI) * 30; g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(sx, sy, 5, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#7d7468'; g.beginPath(); g.arc(sx, sy - 8 - hgt, 5, 0, 7); g.fill(); g.fillStyle = '#9a9084'; g.beginPath(); g.arc(sx - 1.5, sy - 9.5 - hgt, 2, 0, 7); g.fill(); }
     else if (f.k === 'stone') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y); g.fillStyle = '#777'; g.beginPath(); g.arc(sx, sy - 14 - Math.sin(p * Math.PI) * 20, 2, 0, 7); g.fill(); }
     else if (f.k === 'arrow') {

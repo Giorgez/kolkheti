@@ -142,66 +142,121 @@ async function playFile(url) {
 // ---------------- background music ----------------
 // Procedural music in the spirit of Georgian three-part polyphony: a sustained bass drone,
 // a middle melody and a top voice moving in parallel fourths/fifths, with panduri plucks.
-let musicGain = null, musicTimer = null, nextAt = 0;
+let musicGain = null, musicTimer = null, nextAt = 0, out = null, mood = 'peace', moodSet = 'peace';
+const live = []; // gains of scheduled phrases, so a mood change can fade them out
 export const music = { on: false };
-const ROOT = 146.83; // D3
-const SCALE = [0, 2, 3, 5, 7, 9, 10]; // D dorian
-const fq = (deg, oct = 0) => { const n = SCALE.length, o = Math.floor(deg / n); return ROOT * Math.pow(2, o + oct + SCALE[((deg % n) + n) % n] / 12); };
+// regional styles. scale = semitone steps, beat in seconds, meter = beats per bar
+const STYLES = {
+  megrelian: { root: 146.83, scale: [0, 2, 3, 5, 7, 9, 10], beat: [0.62, 0.72], meter: 6, bars: 6, walk: [-2, -1, -1, 0, 1, 1, 2], top: 2, inst: ['panduri', 'choir'], drone: 'move' },
+  gurian: { root: 164.81, scale: [0, 2, 4, 5, 7, 9, 10], beat: [0.42, 0.5], meter: 4, bars: 8, walk: [-3, -1, 0, 1, 2, 3, -2], top: 4, inst: ['chonguri', 'choir', 'yodel'], drone: 'walk' },
+  svan: { root: 110, scale: [0, 2, 3, 5, 7, 8, 10], beat: [0.95, 1.1], meter: 3, bars: 6, walk: [-1, -1, 0, 1, 1], top: 1, inst: ['choir', 'clash'], drone: 'pedal' },
+  kakhetian: { root: 130.81, scale: [0, 2, 3, 5, 7, 9, 10], beat: [0.85, 1.0], meter: 4, bars: 6, walk: [-1, 0, 1, 1, -1, 2], top: 3, inst: ['salamuri', 'choir', 'panduri'], drone: 'pedal' },
+  battle: { root: 146.83, scale: [0, 1, 3, 5, 7, 8, 10], beat: [0.34, 0.38], meter: 6, bars: 8, walk: [-2, -1, 0, 1, 2, 1], top: 3, inst: ['doli', 'choir', 'chonguri'], drone: 'move' },
+};
+const ORDER = ['megrelian', 'gurian', 'kakhetian', 'svan'];
+let styleIx = 0;
+const fqOf = (st) => (deg, oct = 0) => { const sc = st.scale, n = sc.length, o = Math.floor(deg / n); return st.root * Math.pow(2, o + oct + sc[((deg % n) + n) % n] / 12); };
 
-function choir(f, t, dur, vol) {
+function choir(f, t, dur, vol, bright = 1) {
   const o = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain(), g = ctx.createGain();
   o.type = 'sawtooth'; o.frequency.value = f;
   lfo.frequency.value = 4.6 + Math.random(); lg.gain.value = f * 0.006; lfo.connect(lg); lg.connect(o.frequency);
-  const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 720; f1.Q.value = 5;
-  const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1150; f2.Q.value = 6;
+  const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 700 * bright; f1.Q.value = 5;
+  const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1150 * bright; f2.Q.value = 6;
   const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
-  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(0.35, dur * 0.3));
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(0.3, dur * 0.3));
   g.gain.setValueAtTime(vol, t + dur * 0.8); g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.25);
-  o.connect(f1); o.connect(f2); f1.connect(lp); f2.connect(lp); lp.connect(g); g.connect(musicGain);
+  o.connect(f1); o.connect(f2); f1.connect(lp); f2.connect(lp); lp.connect(g); g.connect(out);
   o.start(t); lfo.start(t); o.stop(t + dur + 0.3); lfo.stop(t + dur + 0.3);
 }
-function pluck(f, t, vol) {
+function pluck(f, t, vol, decay = 0.9, bright = 3200) { // panduri / chonguri string
   const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), lp = ctx.createBiquadFilter();
-  o.type = 'triangle'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2;
-  lp.type = 'lowpass'; lp.frequency.setValueAtTime(3200, t); lp.frequency.exponentialRampToValueAtTime(600, t + 0.6);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.9);
-  o.connect(lp); o2.connect(lp); lp.connect(g); g.connect(musicGain);
-  o.start(t); o2.start(t); o.stop(t + 1); o2.stop(t + 1);
+  o.type = 'triangle'; o.frequency.value = f; o2.type = 'sawtooth'; o2.frequency.value = f * 1.003;
+  const g2 = ctx.createGain(); g2.gain.value = 0.25;
+  lp.type = 'lowpass'; lp.frequency.setValueAtTime(bright, t); lp.frequency.exponentialRampToValueAtTime(500, t + decay * 0.6);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0005, t + decay);
+  o.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(out);
+  o.start(t); o2.start(t); o.stop(t + decay + 0.05); o2.stop(t + decay + 0.05);
+}
+function salamuri(f, t, dur, vol) { // shepherd's flute: soft tone + breath + late vibrato
+  const o = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+  o.type = 'sine'; o.frequency.value = f * 2; lfo.frequency.value = 5.2; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * 0.012, t + dur * 0.6);
+  lfo.connect(lg); lg.connect(o.frequency);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.08); g.gain.setValueAtTime(vol * 0.9, t + dur * 0.85); g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.1);
+  o.connect(g); g.connect(out); o.start(t); lfo.start(t); o.stop(t + dur + 0.15); lfo.stop(t + dur + 0.15);
+  const n = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 0.25, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f * 4; bp.Q.value = 2; const ng = ctx.createGain(); ng.gain.value = vol * 0.35;
+  n.buffer = b; n.connect(bp); bp.connect(ng); ng.connect(out); n.start(t);
+}
+function doli(t, vol, low = true) { // drum: pitch-dropping skin + slap
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(low ? 120 : 210, t); o.frequency.exponentialRampToValueAtTime(low ? 48 : 90, t + 0.18);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + (low ? 0.35 : 0.15));
+  o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4);
+  const n = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 0.06, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2);
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = low ? 900 : 1800; const ng = ctx.createGain(); ng.gain.value = vol * (low ? 0.3 : 0.55);
+  n.buffer = b; n.connect(hp); hp.connect(ng); ng.connect(out); n.start(t);
 }
 
+// one phrase: melody (top voice), middle voice in 4ths/5ths with tense 2nds, bass (bani) drone, plus instruments
 function phrase(t0) {
-  const beat = 0.82 + Math.random() * 0.12, bars = 8, beats = bars * 3; // 3/4, like many Georgian folk tunes
-  // melody: random walk on the scale, resolving to the tonic
-  const mel = [];
-  let d = Math.random() < 0.5 ? 2 : 4, b = 0;
-  while (b < beats - 3) {
-    const len = Math.random() < 0.35 ? 2 : 1;
-    mel.push([b, len, d]);
-    b += len;
-    d += [-2, -1, -1, 0, 1, 1, 2][Math.random() * 7 | 0];
-    d = Math.max(-1, Math.min(7, d));
-    if (b > beats - 7 && d > 3) d--;
+  const name = mood === 'battle' ? 'battle' : ORDER[styleIx], st = STYLES[name], fq = fqOf(st);
+  if (mood !== 'battle' && Math.random() < 0.34) styleIx = (styleIx + 1) % ORDER.length; // rotate regions every few phrases
+  const pg = ctx.createGain(); pg.gain.value = 1; pg.connect(musicGain); out = pg; live.push({ g: pg, end: 0 });
+  const beat = st.beat[0] + Math.random() * (st.beat[1] - st.beat[0]), beats = st.bars * st.meter;
+  const mel = []; let d = st.top, b = 0;
+  while (b < beats - st.meter) {
+    const len = name === 'gurian' || name === 'battle' ? (Math.random() < 0.25 ? 2 : 1) : (Math.random() < 0.4 ? 2 : 1);
+    mel.push([b, len, d]); b += len;
+    d += st.walk[Math.random() * st.walk.length | 0]; d = Math.max(-1, Math.min(8, d));
+    if (b > beats - st.meter * 2 && d > 3) d--;
   }
-  mel.push([beats - 3, 3, 0]);
-  const choirOn = Math.random() < 0.85;
+  mel.push([beats - st.meter, st.meter, 0]);
+  const has = (k) => st.inst.includes(k);
+  // voices
   for (const [s, len, deg] of mel) {
     const t = t0 + s * beat, dur = len * beat;
-    if (choirOn) {
-      choir(fq(deg), t, dur, 0.05);
-      const up = s === beats - 3 ? 4 : (Math.random() < 0.15 ? 1 : (deg % 2 ? 3 : 4)); // fourth/fifth, rare second
-      choir(fq(deg + up), t, dur, 0.035);
+    if (has('salamuri') && Math.random() < 0.7) salamuri(fq(deg, 1), t, dur, 0.045);
+    choir(fq(deg), t, dur, name === 'svan' ? 0.04 : 0.05, name === 'svan' ? 0.85 : 1);
+    const clash = has('clash') && Math.random() < 0.35;
+    const up = s === beats - st.meter ? 4 : clash ? 1 : (Math.random() < 0.15 ? 1 : (deg % 2 ? 3 : 4));
+    choir(fq(deg + up), t, dur, 0.032);
+    if (has('yodel') && len === 1 && Math.random() < 0.35) { choir(fq(deg + 7), t, dur * 0.5, 0.028, 1.3); choir(fq(deg + 5), t + dur * 0.5, dur * 0.5, 0.028, 1.3); } // krimanchuli-like leaps
+  }
+  // bass
+  const half = Math.floor(beats / 2);
+  const drone = st.drone === 'pedal' ? [[0, beats, 0]] : st.drone === 'walk' ? mel.filter((m, i) => i % 3 === 0).map(([s2, , dg]) => [s2, 3, Math.min(0, dg - 4)]) : [[0, half, 0], [half, Math.floor(beats / 4), -1], [half + Math.floor(beats / 4), beats - half - Math.floor(beats / 4), 0]];
+  for (const [s2, len, deg] of drone) choir(fq(deg, -1), t0 + s2 * beat, len * beat, 0.045, 0.8);
+  // strings
+  if (has('panduri') || has('chonguri')) {
+    const ch = has('chonguri');
+    for (let k = 0; k < beats; k++) {
+      const t = t0 + k * beat, root = drone.length > 1 && st.drone === 'move' && k >= half && k < half + beats / 4 ? -1 : 0;
+      pluck(fq(root, 0), t, 0.055, ch ? 0.7 : 0.9);
+      if (k % st.meter !== 0) pluck(fq(root + (k % 2 ? 4 : 2), 1), t + beat * 0.5, 0.032, 0.6);
+      if (ch && k % 2 === 0) pluck(fq(7, 1), t + beat * 0.25, 0.02, 0.4, 4500); // chonguri's high drone string
     }
   }
-  // bass drone, moving down a step in the middle like a "bani" voice
-  const drone = Math.random() < 0.5 ? [[0, 12, 0], [12, 6, -1], [18, 6, 0]] : [[0, beats, 0]];
-  for (const [s, len, deg] of drone) choir(fq(deg, -1), t0 + s * beat, len * beat, 0.045);
-  // panduri: arpeggiated chord tones
-  for (let k = 0; k < beats; k++) {
-    const t = t0 + k * beat, root = (k >= 12 && k < 18 && drone.length > 1) ? -1 : 0;
-    pluck(fq(root, 0), t, 0.06);
-    if (k % 3 !== 0) pluck(fq(root + (k % 3 === 1 ? 4 : 2), 1), t + beat * 0.5, 0.035);
+  // drums: battle = Khorumi-style war dance, peace styles get a light pulse sometimes
+  if (has('doli') || (name === 'gurian' && Math.random() < 0.6) || (name === 'megrelian' && Math.random() < 0.4)) {
+    const loud = name === 'battle' ? 0.32 : 0.14;
+    for (let k = 0; k < beats; k++) { const t = t0 + k * beat, pos = k % st.meter; if (pos === 0) doli(t, loud, true); else if (pos === 3 && st.meter === 6) doli(t, loud * 0.8, true); else if (name === 'battle' || pos % 2) doli(t, loud * 0.45, false); }
   }
-  return beats * beat + beat * (2 + Math.random() * 3); // short pause before next phrase
+  const len = beats * beat + beat * (name === 'battle' ? 0.5 : 2 + Math.random() * 3);
+  live[live.length - 1].end = t0 + len + 1;
+  return len;
+}
+
+// peace / battle: when it changes, fade the playing phrase and start the new mood within ~1.5 s
+export function setMood(m) {
+  moodSet = m;
+  if (!ctx || !musicGain || m === mood) return;
+  mood = m;
+  const now = ctx.currentTime;
+  for (const l of live) l.g.gain.setTargetAtTime(0, now, 0.5);
+  nextAt = now + 1.4;
 }
 
 export function setMusic(on) {
@@ -209,16 +264,17 @@ export function setMusic(on) {
   if (!ctx) return;
   if (!musicGain) { musicGain = ctx.createGain(); musicGain.gain.value = 0.55; musicGain.connect(master); }
   if (on && !musicTimer) {
-    nextAt = ctx.currentTime + 0.5;
+    nextAt = ctx.currentTime + 0.5; mood = moodSet; styleIx = Math.random() * ORDER.length | 0;
     musicTimer = setInterval(() => {
       if (audio.muted || !music.on) return;
+      for (let i = live.length - 1; i >= 0; i--) if (live[i].end && live[i].end < ctx.currentTime) { live[i].g.disconnect(); live.splice(i, 1); }
       if (ctx.currentTime > nextAt - 2) nextAt += phrase(Math.max(nextAt, ctx.currentTime + 0.1));
-    }, 500);
+    }, 400);
     musicGain.gain.setTargetAtTime(0.55, ctx.currentTime, 0.5);
   } else if (!on && musicTimer) {
     clearInterval(musicTimer); musicTimer = null;
     musicGain.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
-    setTimeout(() => { if (!music.on && musicGain) { musicGain.disconnect(); musicGain = null; } }, 1500);
+    setTimeout(() => { if (!music.on && musicGain) { musicGain.disconnect(); musicGain = null; live.length = 0; } }, 1500);
   }
 }
 export function setMuted(m) { audio.muted = m; if (master) master.gain.setTargetAtTime(m ? 0 : 0.35, ctx.currentTime, 0.05); }

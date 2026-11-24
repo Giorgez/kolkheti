@@ -3,3 +3,4 @@ server/data/
 # root-level dev installs (server/node_modules/ws is committed on purpose)
 /node_modules/
 *.log
+server/admin.json

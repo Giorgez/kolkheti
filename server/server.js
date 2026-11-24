@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '0.7';
+const VERSION = '0.8';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -44,6 +44,17 @@ if (fs.existsSync(WORLD_FILE)) {
   catch (e) { console.error('could not load world, starting fresh', e); }
 }
 if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
+// admin account: name + password hash live in server/admin.json, which is never published
+let ADMIN = null;
+try { ADMIN = JSON.parse(fs.readFileSync(path.join(__dirname, 'admin.json'), 'utf8')); } catch { }
+function ensureAdmin() {
+  if (!ADMIN) return;
+  let a = game.findByName(ADMIN.name);
+  if (!a) { a = game.addPlayer(ADMIN.name, crypto.randomBytes(18).toString('base64url')); a.defeated = true; }
+  a.pass = ADMIN.pass; a.admin = true;
+}
+ensureAdmin();
+const reserved = (n) => /ადმინ|admin/i.test(n);
 
 function save() {
   const tmp = WORLD_FILE + '.tmp';
@@ -53,6 +64,7 @@ function save() {
 
 function doWipe() {
   const ranking = game.wipe();
+  ensureAdmin();
   let hof = [];
   try { hof = JSON.parse(fs.readFileSync(HOF_FILE, 'utf8')); } catch { }
   hof.unshift({ endedAt: Date.now(), ranking });
@@ -192,6 +204,7 @@ async function handle(c, m) {
         if (p.pass && !(await checkPass(pass, p.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); }
         if (!p.pass) p.pass = await hashPass(pass); // older account without password: claim it
       } else {
+        if (reserved(name)) return send(c.ws, { t: 'err', e: 'badName' });
         if (game.players.size >= MAX_PLAYERS) return send(c.ws, { t: 'err', e: 'full' });
         if (bump(signups, c.ip, 3600e3) > SIGNUPS_PER_HOUR) return send(c.ws, { t: 'err', e: 'tooMany' });
         const ph = await hashPass(pass);
@@ -201,13 +214,14 @@ async function handle(c, m) {
         save();
       }
     }
+    if (p.banned) return send(c.ws, { t: 'err', e: 'banned' });
     for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
     c.p = p; p.online = true;
     if (p.defeated && !game.spawnPlayer(p)) return send(c.ws, { t: 'err', e: 'full' });
     send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, wipeAt: game.wipeAt, home: p.home,
-      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0,
+      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0,
     });
     c.plAt = c.mmAt = -1e9;
     game.updateVision(new Set([...clients].filter(o => o.p).map(o => o.p.id)));
@@ -227,6 +241,8 @@ async function handle(c, m) {
     }
     case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0, m.f | 0)); break;
     case 'rock': reply(c, game.cmdRockUpgrade(p, m.id | 0)); break;
+    case 'truce': reply(c, game.cmdTruce(p, m.id | 0)); break;
+    case 'adm': if (p.admin) adminCmd(c, p, m); break;
     case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
     case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type))); break;
     case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
@@ -262,12 +278,32 @@ async function handle(c, m) {
 }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
+function adminCmd(c, p, m) {
+  const who = m.pid ? game.players.get(m.pid | 0) : null;
+  const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
+  switch (m.a) {
+    case 'ann': { const text = String(m.text || '').slice(0, 200).trim(); if (text) for (const o of clients) send(o.ws, { t: 'ann', text }); break; }
+    case 'kick': if (who && !who.admin) { for (const o of clients) if (o.p === who) o.ws.close(4003, 'kicked'); ok('kick'); } break;
+    case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.p === who) o.ws.close(4003, 'banned'); ok('ban'); } break;
+    case 'unban': if (who) { who.banned = false; ok('unban'); } break;
+    case 'give': if (who) { for (const k of ['f', 'w', 'g', 's']) who.res[k] = Math.max(0, who.res[k] + Math.max(-1e6, Math.min(1e6, +(m.res || {})[k] || 0))); ok('give'); } break;
+    case 'see': p.seeAll = !p.seeAll; send(c.ws, { t: 'seeAll', v: p.seeAll ? 1 : 0 }); break;
+    case 'save': save(); ok('save'); break;
+    case 'restart': ok('restart'); setTimeout(shutdown, 500); break;
+    case 'wipe': doWipe(); break;
+    case 'bolt': { // ⚡ lightning destroys one building
+      const b = game.ents.get(m.id | 0);
+      if (b && b.k === 'b') { game.events.push({ e: 'bolt', x: b.x + b.size / 2, y: b.y + b.size / 2 }); game.removeEnt(b, 0); }
+      break;
+    }
+  }
+}
 function playerList() {
   const cities = new Map();
   game.cityOwner.forEach(o => { if (o) cities.set(o, (cities.get(o) || 0) + 1); });
   // leaderboard: glory = gold held, cities = town halls, wins = enemy town halls destroyed
   return [...game.players.values()].sort((a, b) => b.res.g - a.res.g).slice(0, 100)
-    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0]);
+    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0, Math.round(game.protLeft(p) / 1000), p.admin ? 1 : 0]);
 }
 
 // ---------- main loop ----------

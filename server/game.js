@@ -1,7 +1,7 @@
 // Authoritative world simulation for კოლხეთი.
 import { W, H, T, PASSABLE, SPEED, RES_OF, CITIES, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
 import { findPath, stats as pathStats } from './pathfind.js';
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET } from './defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET } from './defs.js';
 
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
@@ -132,7 +132,19 @@ export class Game {
     return null;
   }
 
-  isProt(pid) { const p = this.players.get(pid); return !!p && !p.sys && p.protUntil > Date.now(); }
+  isProt(pid) { const p = this.players.get(pid); const n = Date.now(); return !!p && !p.sys && (p.protUntil > n || (p.truceUntil || 0) > n); }
+  protLeft(p) { return Math.max(0, Math.max(p.protUntil || 0, p.truceUntil || 0) - Date.now()); }
+  cmdTruce(p, id) {
+    const b = this.ents.get(id), now = Date.now();
+    if (!b || b.owner !== p.id || !BUILDINGS[b.type].truce || b.progress < 1) return { err: 'bad' };
+    if (now - (p.lastFight || 0) < RULES.truceCooldownMin * 60e3) return { err: 'inFight' };
+    if (p.res.g < RULES.truceGold) return { err: 'noRes' };
+    p.res.g -= RULES.truceGold;
+    p.truceUntil = Math.max(now, p.truceUntil || 0) + RULES.truceMin * 60e3;
+    this.events.push({ e: 'truce', x: b.x + 0.5, y: b.y + 0.5 });
+    return { ack: 'truce' };
+  }
+  breakTruce(p) { if ((p.truceUntil || 0) > Date.now()) { p.truceUntil = 0; p.notify = { e: 'truceBroken' }; } }
   allies(a, b) {
     if (a === b) return true;
     if (a < 0 && b < 0) return true; // animals and bandits leave each other alone
@@ -308,7 +320,7 @@ export class Game {
     const d = BUILDINGS[type];
     const b = { id: this.nextId++, k: 'b', type, owner: p.id, x, y, size: d.size, hp: done ? d.hp : 1, progress: done ? 1 : 0, q: [], cd: 0, rally: null, housed: false };
     for (let yy = y; yy < y + d.size; yy++) for (let xx = x; xx < x + d.size; xx++) { this.occ[yy * W + xx] = b.id; if (d.gate) this.gateOwner[yy * W + xx] = p.id; }
-    this.addEnt(b); p.nb++; this.bset(p).add(b.id);
+    this.addEnt(b); p.nb++; if (BUILDINGS[type].deco) p.nd = (p.nd || 0) + 1; this.bset(p).add(b.id);
     if (done) this.onBuilt(b);
     return b;
   }
@@ -336,7 +348,7 @@ export class Game {
     if (e.k === 'b') {
       for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) if (this.occ[y * W + x] === e.id) { this.occ[y * W + x] = 0; this.gateOwner[y * W + x] = 0; }
       for (const it of e.q) if (it.tech) p.researching = (p.researching || []).filter(t => t !== it.tech);
-      p.nb--; this.bset(p).delete(e.id); this.recalcPop(p);
+      p.nb--; if (BUILDINGS[e.type].deco) p.nd = Math.max(0, (p.nd || 0) - 1); this.bset(p).delete(e.id); this.recalcPop(p);
       this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2 });
     } else {
       p.pop--;
@@ -419,7 +431,7 @@ export class Game {
     for (const u of units) { u.auto = null; u.bad = null; }
     if (target && !this.allies(p.id, target.owner)) {
       if (this.isProt(target.owner)) return { msg: 'protected' };
-      if (target.owner > 0) p.protUntil = 0; // attacking a player ends your own protection
+      if (target.owner > 0) { p.protUntil = 0; this.breakTruce(p); } // attacking a player ends your own protection (a truce is lost with its gold)
       for (const u of units) this.setAttack(u, target);
       return { ack: 'attack' };
     }
@@ -432,6 +444,7 @@ export class Game {
         if (u.type !== 'villager') { this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5); continue; }
         if (target.progress < 1 || target.hp < BUILDINGS[target.type].hp) { u.st = ST.build; u.target = target.id; u.task = null; this.reqPathRect(u, target.x, target.y, target.x + target.size - 1, target.y + target.size - 1, 1); }
         else if (BUILDINGS[target.type].farm) { this.setGatherFarm(u, target); }
+        else if (BUILDINGS[target.type].mine) { if (!this.setMine(u, target)) this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5); }
         else if (BUILDINGS[target.type].drop && u.carryN > 0) { u.st = ST.ret; u.dropId = target.id; u.path = null; }
         else this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5);
       }
@@ -467,6 +480,13 @@ export class Game {
     u.st = ST.gather; u.task = { tx, ty, farm: 0, r: RES_OF[this.tiles[ty * W + tx]] }; u.target = 0;
     this.reqPathRect(u, tx, ty, tx, ty, 1);
   }
+  setMine(u, b) {
+    let n = 0; for (const e of this.ents.values()) if (e.k === 'u' && e !== u && e.task && e.task.mine === b.id) n++;
+    if (n >= BUILDINGS[b.type].workers) { const p = this.players.get(u.owner); if (p) p.notify = { e: 'mineFull', x: b.x, y: b.y }; return false; }
+    u.st = ST.gather; u.task = { mine: b.id, r: 'g' }; u.target = 0; u.mt = 0;
+    this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
+    return true;
+  }
   setGatherFarm(u, b) {
     u.st = ST.gather; u.task = { farm: b.id, r: 'f' }; u.target = 0;
     this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
@@ -498,9 +518,29 @@ export class Game {
     return b;
   }
 
+  rocky(x, y, size) { // a mine must touch mountains, stone or gold
+    for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) {
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      const t = this.tiles[yy * W + xx]; if (t === T.MOUNTAIN || t === T.STONE || t === T.GOLD) return true;
+    }
+    return false;
+  }
   cmdBuild(p, ids, type, x, y) {
     const d = BUILDINGS[type];
     if (!d) return;
+    if (d.deco) {
+      x = Math.floor(x); y = Math.floor(y);
+      if (!this.hasDone(p, 'market')) return { err: 'needMarket' };
+      if ((p.nd || 0) >= RULES.maxDecos) return { err: 'decoLimit' };
+      if (!this.canPlace(x, y, 1)) return { err: 'badPlace' };
+      let near = false;
+      for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && Math.hypot(b.x - x, b.y - y) < RULES.buildRadius) { near = true; break; } }
+      if (!near) return { err: 'tooFar' };
+      if (!this.canAfford(p, d.cost)) return { err: 'noRes' };
+      this.pay(p, d.cost); this.createBuilding(p, type, x, y, true);
+      return { ack: 'build' };
+    }
+    if (d.mine && !this.rocky(Math.floor(x), Math.floor(y), d.size)) return { err: 'needRock' };
     const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
     if (!units.length) return { err: 'needVillager' };
     x = Math.floor(x); y = Math.floor(y);
@@ -516,7 +556,7 @@ export class Game {
     if (d.needs && !this.hasDone(p, d.needs)) return { err: 'needPalace' };
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
     if (!units.some(u => Math.hypot(u.x - x, u.y - y) < RULES.buildRadius)) return { err: 'tooFar' };
-    if (p.nb >= RULES.maxBuildings) return { err: 'bldLimit' };
+    if (p.nb - (p.nd || 0) >= RULES.maxBuildings) return { err: 'bldLimit' };
     const free = p.freeBuilds > 0 && !d.wall;
     if (!free && !this.canAfford(p, d.cost)) return { err: 'noRes' };
     if (free) p.freeBuilds--;
@@ -540,7 +580,7 @@ export class Game {
       if (Math.abs(x - fx) > RULES.maxWallLine || Math.abs(y - fy) > RULES.maxWallLine) continue;
       if (!this.canPlace(x, y, 1)) continue;
       if (!this.canAfford(p, d.cost)) { poor = true; break; }
-      if (p.nb >= RULES.maxBuildings) break;
+      if (p.nb - (p.nd || 0) >= RULES.maxBuildings) break;
       placed.push(this.placeAt(p, type, x, y));
     }
     if (!placed.length) return { err: poor ? 'noRes' : 'badPlace' };
@@ -903,6 +943,10 @@ export class Game {
 
   damage(att, target, amount, attackerOwner) {
     const tp = this.players.get(target.owner);
+    if (attackerOwner && attackerOwner !== target.owner && tp && !tp.sys) {
+      const ap = this.players.get(attackerOwner);
+      if (ap && !ap.sys && !this.allies(ap.id, tp.id)) { const n = Date.now(); ap.lastFight = tp.lastFight = n; this.breakTruce(ap); }
+    }
     if (target.k === 'u') {
       const td = UNITS[target.type];
       if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
@@ -1078,6 +1122,15 @@ export class Game {
       case ST.gather: {
         const task = u.task;
         if (!task) { u.st = ST.idle; break; }
+        if (task.mine) { // miners work at the mine: 1 gold + 2 stone each per 10 s, straight into the stores
+          const mb = this.ents.get(task.mine);
+          if (!mb || mb.progress < 1 || mb.owner !== u.owner) { u.st = ST.idle; u.task = null; break; }
+          const md = Math.hypot(Math.max(mb.x - u.x, 0, u.x - (mb.x + mb.size)), Math.max(mb.y - u.y, 0, u.y - (mb.y + mb.size)));
+          if (md > 0.75) { if (!u.path) { if (!u.inQ) this.reqPathRect(u, mb.x, mb.y, mb.x + mb.size - 1, mb.y + mb.size - 1, 1); break; } this.follow(u, dt); break; }
+          u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine);
+          if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; }
+          break;
+        }
         if (u.carry && u.carry !== task.r) { u.carry = null; u.carryN = 0; }
         if (u.carryN >= RULES.carryMax + p.mods.carry) { u.st = ST.ret; u.path = null; u.dropId = 0; break; }
         let rect;
@@ -1357,7 +1410,7 @@ export class Game {
 
   taskCode(u) {
     if (!u.working) return 0;
-    if (u.st === ST.gather && u.task) return u.task.farm ? 1 : 'fwgs'.indexOf(u.task.r) + 1;
+    if (u.st === ST.gather && u.task) return u.task.mine ? 3 : u.task.farm ? 1 : 'fwgs'.indexOf(u.task.r) + 1;
     if (u.st === ST.build) return 5;
     if (u.st === ST.heal) return 6;
     if (u.st === ST.attack) return 7;
@@ -1424,7 +1477,7 @@ export class Game {
     this.offers = []; this.market = { ...MARKET.base };
     for (const p of this.players.values()) {
       if (p.sys) { p.pop = 0; this.bset(p).clear(); continue; }
-      Object.assign(p, { res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null }); this.bset(p).clear();
+      Object.assign(p, { res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null, explored: null, nd: 0, truceUntil: 0, reveals: [], lastFight: 0 }); this.bset(p).clear();
     }
     return ranking;
   }

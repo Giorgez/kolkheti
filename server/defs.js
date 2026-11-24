@@ -26,7 +26,7 @@ export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
 export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram'];
 
 export const BUILDINGS = {
-  tc: { size: 3, hp: 2400, cost: { w: 275, s: 100 }, time: 90, pop: 5, drop: true, trains: ['villager'], atk: 7, range: 6, cd: 2,
+  tc: { size: 3, hp: 2400, cost: { w: 275, s: 100 }, time: 90, pop: 5, drop: true, trains: ['villager', 'scout'], atk: 7, range: 6, cd: 2,
     researches: ['axe', 'pick', 'plough', 'basket', 'kalamani', 'masonry'] },
   house: { size: 2, hp: 300, cost: { w: 30 }, time: 15, pop: 5 },
   camp: { size: 2, hp: 400, cost: { w: 100 }, time: 25, drop: true },
@@ -34,15 +34,26 @@ export const BUILDINGS = {
   fence: { size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true },
   wall: { size: 1, hp: 700, cost: { s: 5 }, time: 7, wall: true },
   gate: { size: 1, hp: 1000, cost: { s: 30 }, time: 20, wall: true, gate: true },
-  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'], researches: ['longbow1', 'longbow2'] },
-  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['scout', 'horseman', 'aznauri'] },
+  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'] },
+  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'] },
   market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace' },
   palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow'] },
   fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram'], atk: 9, range: 7, cd: 1.5 },
-  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'spikes'] },
+  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'longbow1', 'longbow2', 'spikes'] },
   church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
   tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2, sight: 9 },
+  table: { size: 1, hp: 400, cost: { w: 400, g: 400 }, time: 30, limit: 1, truce: true },       // მოლაპარაკების მაგიდა: unlocks ზავი
+  mine: { size: 2, hp: 700, cost: { w: 150, s: 100 }, time: 30, limit: 3, mine: true, workers: 5 }, // მაღარო: must touch rocky ground
+  // decorations (bought at the market, placed instantly; looks only, fires glow)
+  d_flag: { size: 1, hp: 150, cost: { g: 500 }, deco: true }, d_skulls: { size: 1, hp: 150, cost: { g: 600 }, deco: true },
+  d_bonfire: { size: 1, hp: 150, cost: { g: 500 }, deco: true, fire: true }, d_torch: { size: 1, hp: 100, cost: { g: 500 }, deco: true, fire: true },
+  d_lantern: { size: 1, hp: 100, cost: { g: 500 }, deco: true, fire: true }, d_qvevri: { size: 1, hp: 150, cost: { g: 700 }, deco: true },
+  d_vine: { size: 1, hp: 150, cost: { g: 800 }, deco: true }, d_cart: { size: 1, hp: 150, cost: { g: 700 }, deco: true },
+  d_hay: { size: 1, hp: 100, cost: { g: 500 }, deco: true }, d_cross: { size: 1, hp: 300, cost: { g: 1200 }, deco: true },
+  d_tree: { size: 1, hp: 200, cost: { g: 1200 }, deco: true }, d_horse: { size: 1, hp: 400, cost: { g: 1500 }, deco: true },
+  d_david: { size: 1, hp: 500, cost: { g: 2000 }, deco: true }, d_tamar: { size: 1, hp: 500, cost: { g: 2000 }, deco: true },
 };
+export const DECOS = Object.keys(BUILDINGS).filter(k => BUILDINGS[k].deco);
 
 // Upgrades. req = must be researched first.
 export const TECHS = {
@@ -73,7 +84,7 @@ export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'church', 'tower', 'fortress', 'palace', 'market', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'church', 'tower', 'fortress', 'palace', 'market', 'table', 'tc'];
 
 export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
 export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index
@@ -98,6 +109,8 @@ export const RULES = {
   maxWallLine: 40,
   rockCost: { w: 150, s: 100, g: 50 }, rockTime: 45,  // შურდული per-tower upgrade
   revealSec: 120,
+  truceGold: 1000, truceMin: 60, truceCooldownMin: 5,  // ზავი: 1 hour of protection for 1000 gold
+  maxDecos: 15, mineEvery: 10,                          // mine: each worker gives 1 gold + 2 stone every 10 s
 };
 
 // upgrade cards, won by destroying an enemy town hall. r: c=common, r=rare, e=epic, l=legendary

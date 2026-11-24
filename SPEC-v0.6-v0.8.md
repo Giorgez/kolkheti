@@ -21,7 +21,7 @@
 
 ## v0.7 — fog, scout, formations, upgrades
 **2. Fog of war**: AoE-style (explored terrain/buildings stay as last seen; enemy units only in current sight). Teams share vision. Animals and bandits hidden too.
-- მზვერავი: stable, ~60 food + 30 gold, very fast, weak, cannot attack, sight ~3x.
+- მზვერავი: trained at the TOWN CENTER (changed 2026-11-24), ~60 food + 30 gold, very fast, weak, cannot attack, sight ~3x.
 - "რუკის გამოჩენა" reward (in boxes and in the 3 cards): one random player's city visible for 2 minutes.
 
 **5. ეკლები**: smithy research, 2000 wood, 10 min, all walls + gates (not fences). Melee/rams hitting the wall take ~3 dmg per hit; enemies next to it move 30% slower.
@@ -30,7 +30,7 @@
 
 **7. Formations**: line, box, column, spread. Group moves at slowest unit speed; ranged auto-placed behind melee. Buttons in the info panel when 2+ soldiers selected.
 
-**8. Bow range**: barracks, 2 levels +1 tile each (L1 200 wood + 100 gold, L2 400 wood + 250 gold). Archers only. Also raises archer sight by the same amount.
+**8. Bow range**: SMITHY like the other army upgrades (changed 2026-11-24), 2 levels +1 tile each (L1 200 wood + 100 gold, L2 400 wood + 250 gold). Archers only. Also raises archer sight by the same amount.
 
 ## v0.8 — truce, mine, decorations, music, admin
 **9. მოლაპარაკების მაგიდა**: 400 wood + 400 gold (no palace requirement stated), one per player. Unlocks ზავი: 1 h protection for 1000 gold. Broken (gold lost) by attacking another player's units or buildings; animals/bandits don't count. Cannot buy while under attack or within 5 min after a fight; can extend. White pigeon circles the protected town hall with time left.
