@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '0.8';
+const VERSION = '0.8.1';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -45,8 +45,10 @@ if (fs.existsSync(WORLD_FILE)) {
 }
 if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
 // admin account: name + password hash live in server/admin.json, which is never published
-let ADMIN = null;
-try { ADMIN = JSON.parse(fs.readFileSync(path.join(__dirname, 'admin.json'), 'utf8')); } catch { }
+let ADMIN = null; // looked for next to the server, then in the data folder (which updates never touch)
+for (const f of [path.join(__dirname, 'admin.json'), path.join(DATA, 'admin.json')]) { try { ADMIN = JSON.parse(fs.readFileSync(f, 'utf8')); break; } catch { } }
+if (ADMIN) { try { fs.writeFileSync(path.join(DATA, 'admin.json'), JSON.stringify(ADMIN)); } catch { } } // keep a copy that survives updates
+const isAdminName = (n) => !!ADMIN && String(n || '').trim().toLowerCase() === ADMIN.name.toLowerCase();
 function ensureAdmin() {
   if (!ADMIN) return;
   let a = game.findByName(ADMIN.name);
@@ -81,7 +83,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
-  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, mem: Math.round(process.memoryUsage().rss / 1048576) });
+  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576) });
   if (p === '/map.json') {
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
@@ -193,6 +195,13 @@ setInterval(() => { // drop sessions whose browser went away
 async function handle(c, m) {
   if (m.t === 'join') {
     let p = m.token && game.tokens.has(String(m.token)) ? game.players.get(game.tokens.get(String(m.token))) : null;
+    if (p && isAdminName(p.name) && !m.pass) p = null; // the admin always logs in with the password
+    if (p && isAdminName(p.name) && m.pass && String(m.name || '').trim() && !isAdminName(m.name)) p = null;
+    if (!p && isAdminName(m.name)) {
+      if (peek(fails, c.ip, 60e3) >= 10) return send(c.ws, { t: 'err', e: 'tooMany' });
+      if (!(await checkPass(String(m.pass || ''), ADMIN.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); }
+      ensureAdmin(); p = game.findByName(ADMIN.name);
+    }
     if (!p) {
       // name + password login; a new name creates an account
       if (peek(fails, c.ip, 60e3) >= 10) return send(c.ws, { t: 'err', e: 'tooMany' });
