@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '0.6';
+const VERSION = '0.7';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -207,9 +207,10 @@ async function handle(c, m) {
     send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, wipeAt: game.wipeAt, home: p.home,
-      players: playerList(),
+      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0,
     });
     c.plAt = c.mmAt = -1e9;
+    game.updateVision(new Set([...clients].filter(o => o.p).map(o => o.p.id)));
     return;
   }
   const p = c.p;
@@ -224,7 +225,8 @@ async function handle(c, m) {
       }
       break;
     }
-    case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0)); break;
+    case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0, m.f | 0)); break;
+    case 'rock': reply(c, game.cmdRockUpgrade(p, m.id | 0)); break;
     case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
     case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type))); break;
     case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
@@ -278,6 +280,7 @@ setInterval(() => {
     acc -= TICK; tickN++;
     const t0 = performance.now();
     game.tick(TICK);
+    if (tickN % 5 === 0) game.updateVision(new Set([...clients].filter(c => c.p).map(c => c.p.id)));
     if (tickN % 300 === 0) game.updateCities();
     broadcast();
     const ms = performance.now() - t0;
@@ -312,7 +315,7 @@ function broadcast() {
       tk: [...p.tech, ...(p.researching || []).map(t => '~' + t)].map(t => t[0] === '~' ? -1 - TECH_LIST.indexOf(t.slice(1)) : TECH_LIST.indexOf(t)),
     };
     const allEv = c.evBuf ? c.evBuf.concat(ev) : ev; c.evBuf = null;
-    const myEv = allEv.filter(e => e.x >= x0 - 2 && e.x <= x1 + 2 && e.y >= y0 - 2 && e.y <= y1 + 2);
+    const myEv = allEv.filter(e => e.x >= x0 - 2 && e.x <= x1 + 2 && e.y >= y0 - 2 && e.y <= y1 + 2 && game.seesTile(p, e.x, e.y));
     if (myEv.length) msg.ev = myEv;
     const allTc = c.tcBuf ? c.tcBuf.concat(tc) : tc; c.tcBuf = null;
     if (allTc.length) msg.tc = allTc;
@@ -325,6 +328,7 @@ function broadcast() {
     if (p.invite && Date.now() - p.invite.at < 10 * 60e3) msg.inv = p.invite.from;
     if (sendPl) { msg.pl = pl; msg.co = game.cityOwner; c.plAt = tickN; }
     if (sendMM) { msg.mm = game.minimap(p); c.mmAt = tickN; }
+    if (p._rv && (p._rv.length || c.rvSent)) { msg.rv = p._rv; c.rvSent = p._rv.length > 0; }
     send(c.ws, msg);
   }
 }

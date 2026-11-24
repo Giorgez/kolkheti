@@ -22,7 +22,7 @@ export class Game {
     this.events = [];                  // positional events this tick
     this.tileChanges = [];
     this.pathQueue = [];
-    this.time = 0;
+    this.time = 0; this.rocks = [];
     this.cityOwner = CITIES.map(() => 0);
     this.teams = new Map(); this.nextTeam = 1;
     this.market = { ...MARKET.base }; this.offers = []; this.nextOffer = 1;
@@ -146,6 +146,109 @@ export class Game {
   }
   modsOf(p) { return techMods(p.tech || [], p.cards || []); }
   // full stats of one entity with the sources of every bonus (for the info panel; enemies included)
+  // ---------- fog of war ----------
+  // vision is shared by a team; recomputed for online players only, every 0.5 s
+  gid(p) { return p.team ? 't' + p.team : 'p' + p.id; }
+  sightOf(e, p) {
+    if (e.k === 'u') return UNITS[e.type].sight + (e.type === 'archer' && p ? p.mods.bowRange : 0);
+    const d = BUILDINGS[e.type]; return d.wall ? 2 : (d.sight || e.size + 4);
+  }
+  circle(r) { // cached list of tile offsets inside radius r
+    this._circ = this._circ || new Map(); let c = this._circ.get(r);
+    if (!c) { c = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) c.push(dx, dy); c = Int16Array.from(c); this._circ.set(r, c); }
+    return c;
+  }
+  stamp(vis, x, y, r) {
+    const c = this.circle(Math.round(r)), cx = Math.floor(x), cy = Math.floor(y);
+    for (let i = 0; i < c.length; i += 2) { const tx = cx + c[i], ty = cy + c[i + 1]; if (tx >= 0 && ty >= 0 && tx < W && ty < H) vis[ty * W + tx] = 1; }
+  }
+  updateVision(onlineIds) {
+    this.vis = this.vis || new Map();
+    const groups = new Map(); // gid -> members
+    for (const id of onlineIds) { const p = this.players.get(id); if (!p || p.sys) continue; const g = this.gid(p); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+    const ownerG = new Map(); // owner id -> gid (team members of online players count too)
+    for (const p of this.players.values()) if (!p.sys && groups.has(this.gid(p))) ownerG.set(p.id, this.gid(p));
+    for (const g of groups.keys()) { let v = this.vis.get(g); if (!v) { v = new Uint8Array(W * H); this.vis.set(g, v); } else v.fill(0); }
+    for (const g of [...this.vis.keys()]) if (!groups.has(g)) this.vis.delete(g);
+    for (const e of this.ents.values()) {
+      const g = ownerG.get(e.owner); if (!g) continue;
+      if (e.k === 'b') this.stamp(this.vis.get(g), e.x + e.size / 2, e.y + e.size / 2, this.sightOf(e) + e.size / 2);
+      else this.stamp(this.vis.get(g), e.x, e.y, this.sightOf(e, this.players.get(e.owner)));
+    }
+    const now = Date.now();
+    for (const [g, members] of groups) {
+      const v = this.vis.get(g);
+      for (const p of members) { // map reveal reward: the target's city for 2 minutes
+        p.reveals = (p.reveals || []).filter(r => r.until > now && this.players.has(r.pid));
+        p._rv = [];
+        for (const r of p.reveals) for (const id of this.bset(this.players.get(r.pid))) { const b = this.ents.get(id); if (b && !BUILDINGS[b.type].wall) { this.stamp(v, b.x + b.size / 2, b.y + b.size / 2, b.size + 6); p._rv.push([b.x + b.size / 2, b.y + b.size / 2, b.size + 6]); } }
+      }
+      for (const p of members) { const ex = p.explored || (p.explored = new Uint8Array(W * H)); for (let i = 0; i < v.length; i++) if (v[i]) ex[i] = 1; }
+    }
+  }
+  seesUnit(p, e) { // fog check for one unit
+    if (this.allies(p.id, e.owner) || p.seeAll) return true;
+    const v = this.vis && this.vis.get(this.gid(p)); return !v || !!v[Math.floor(e.y) * W + Math.floor(e.x)];
+  }
+  seesTile(p, x, y) {
+    if (p.seeAll) return true;
+    const v = this.vis && this.vis.get(this.gid(p)); return !v || !!v[Math.floor(y) * W + Math.floor(x)];
+  }
+  seesBuilding(p, e) {
+    if (this.allies(p.id, e.owner) || p.seeAll) return true;
+    const ex = p.explored; if (!ex) return true;
+    for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) if (ex[y * W + x]) return true;
+    return false;
+  }
+  grantReveal(p) { // one random enemy player's city becomes visible for revealSec
+    const pool = [...this.players.values()].filter(o => !o.sys && !o.defeated && o.id !== p.id && !this.allies(p.id, o.id) && o.tcCount > 0);
+    if (!pool.length) { p.res.g += 100; return null; }
+    const o = pool[Math.floor(Math.random() * pool.length)];
+    p.reveals = (p.reveals || []).filter(r => r.pid !== o.id); p.reveals.push({ pid: o.id, until: Date.now() + RULES.revealSec * 1000 });
+    p.notify = { e: 'reveal', name: o.name, x: o.home ? o.home[0] : 0, y: o.home ? o.home[1] : 0 };
+    return o;
+  }
+  // ---------- შურდული: per-tower rock upgrade ----------
+  cmdRockUpgrade(p, id) {
+    const b = this.ents.get(id);
+    if (!b || b.k !== 'b' || b.owner !== p.id || b.type !== 'tower' || b.progress < 1) return { err: 'bad' };
+    if (b.rock || b.upgT > 0) return { err: 'done' };
+    if (!this.canAfford(p, RULES.rockCost)) return { err: 'res' };
+    this.pay(p, RULES.rockCost); b.upgT = RULES.rockTime;
+    return { ack: 'research' };
+  }
+  // ---------- formations: 1 line, 2 box, 3 column, 4 spread ----------
+  formation(units, x, y, f) {
+    const n = units.length;
+    let cx = 0, cy = 0; for (const u of units) { cx += u.x; cy += u.y; } cx /= n; cy /= n;
+    let dx = x - cx, dy = y - cy, dl = Math.hypot(dx, dy);
+    if (dl < 0.5) { [dx, dy] = units[0].fdir || [0.7071, 0.7071]; dl = 1; }
+    dx /= dl; dy /= dl; const px = -dy, py = dx;
+    const ranged = (u) => UNITS[u.type].range > 2 || u.type === 'nun' || u.type === 'priest';
+    const melee = units.filter(u => !ranged(u)), back = units.filter(u => ranged(u));
+    const sp = f === 4 ? 2 : 0.95;
+    const cols = f === 1 ? Math.max(Math.ceil(n / 3), Math.min(n, 10)) : f === 3 ? (n > 20 ? 3 : 2) : Math.ceil(Math.sqrt(n));
+    // slots: box = melee on the edge, ranged inside; others = melee rows in front, ranged rows behind
+    let order = [], rows;
+    if (f === 2) {
+      rows = Math.ceil(n / cols); const slots = [];
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols && slots.length < n; c++) slots.push({ r, c, edge: r === 0 || r === rows - 1 || c === 0 || c === cols - 1 });
+      order = [...slots.filter(q => q.edge), ...slots.filter(q => !q.edge)];
+    } else {
+      const mr = Math.ceil(melee.length / cols), rr = Math.ceil(back.length / cols); rows = mr + rr;
+      melee.forEach((u, k) => order.push({ r: Math.floor(k / cols), c: k % cols }));
+      back.forEach((u, k) => order.push({ r: mr + Math.floor(k / cols), c: k % cols }));
+    }
+    const assign = [...melee, ...back];
+    let speed = Infinity;
+    for (const u of units) { const p = this.players.get(u.owner), d = UNITS[u.type]; speed = Math.min(speed, d.speed * (MILITARY.has(u.type) ? p.mods.milSpeed * (d.cls === 'cav' ? p.mods.cavSpeed : 1) : 1)); }
+    assign.forEach((u, k) => {
+      const sl = order[k], ox = (sl.c - (cols - 1) / 2) * sp, oy = (sl.r - (rows - 1) / 2) * sp;
+      this.setMove(u, x + px * ox - dx * oy, y + py * ox - dy * oy);
+      u.fspd = speed; u.fdir = [dx, dy];
+    });
+  }
+
   // stances: 0 აგრესიული (chase up to 8 tiles, then return), 1 დაცვა (hold ground), 2 პასიური (never attack)
   autoEngage(u, t) {
     if (u.stance === 2) return;
@@ -165,7 +268,8 @@ export class Game {
       const r = { id, k: 'u', hp: [Math.ceil(e.hp), d.hp], sight: d.sight, vs: d.bonus || null, bvs: d.bvs, cd: d.cd };
       r.atk = [d.atk, mil ? m.atk : 0, mil ? [...T('atk1', 'atk2', 'atk3', 'royalsteel'), ...C('drill', 'sharpsteel')] : []];
       r.arm = [d.armor || 0, MILITARY.has(e.type) ? m.armor : 0, MILITARY.has(e.type) ? [...T('arm1', 'arm2', 'arm3', 'banners'), ...C('veterans')] : []];
-      if (d.range > 2) r.rng = [d.range, d.cls === 'arch' ? m.range : 0, d.cls === 'arch' ? [...T('range'), ...C('fletcher')] : []];
+      if (d.range > 2) r.rng = [d.range, (d.cls === 'arch' ? m.range : 0) + (e.type === 'archer' ? m.bowRange : 0), d.cls === 'arch' ? [...T('range'), ...C('fletcher'), ...(e.type === 'archer' ? T('longbow1', 'longbow2') : [])] : []];
+      if (e.type === 'archer' && m.bowRange) r.sight = d.sight + m.bowRange;
       const sm = e.type === 'villager' ? m.vspeed : MILITARY.has(e.type) ? m.milSpeed * (d.cls === 'cav' ? m.cavSpeed : 1) : 1;
       r.spd = [d.speed, Math.round((sm - 1) * 100), e.type === 'villager' ? T('kalamani', 'wheelbarrow') : MILITARY.has(e.type) ? [...T('banners'), ...C('swift'), ...(d.cls === 'cav' ? C('riders') : [])] : []];
       if (d.heal) r.heal = [d.heal, d.healB, m.heal > 1 ? T('balm') : []];
@@ -270,7 +374,7 @@ export class Game {
     const offer = (p.cardOffers || [])[0];
     if (!offer || !(i >= 0 && i < offer.length)) return;
     const card = offer[i]; p.cardOffers.shift();
-    if (CARDS[card].once) { if (card === 'shield') this.protect(p, 15); }
+    if (CARDS[card].once) { if (card === 'shield') this.protect(p, 15); else if (card === 'reveal') this.grantReveal(p); }
     else { p.cards.push(card); p.mods = this.modsOf(p); }
     return { ack: 'card' };
   }
@@ -306,7 +410,7 @@ export class Game {
   }
 
   // smart right-click
-  cmdRightClick(p, ids, x, y, targetId) {
+  cmdRightClick(p, ids, x, y, targetId, form = 0) {
     const units = this.ownUnits(p, ids);
     if (!units.length) return;
     const tx = Math.floor(x), ty = Math.floor(y);
@@ -343,6 +447,7 @@ export class Game {
       return { ack: any ? 'gather' : 'move' };
     }
     // formation move
+    if (form >= 1 && form <= 4 && units.length > 1) { this.formation(units, x, y, form); return { ack: 'move' }; }
     const n = units.length, cols = Math.ceil(Math.sqrt(n));
     units.forEach((u, k) => {
       const ox = (k % cols) - (cols - 1) / 2, oy = Math.floor(k / cols) - (cols - 1) / 2;
@@ -355,7 +460,7 @@ export class Game {
 
   setMove(u, x, y) {
     x = Math.max(0, Math.min(W - 0.01, x)); y = Math.max(0, Math.min(H - 0.01, y));
-    u.st = ST.move; u.task = null; u.target = 0; u.dest = [x, y];
+    u.st = ST.move; u.task = null; u.target = 0; u.dest = [x, y]; u.fspd = 0;
     this.reqPathRect(u, Math.floor(x), Math.floor(y), Math.floor(x), Math.floor(y), 0);
   }
   setGather(u, tx, ty) {
@@ -634,6 +739,7 @@ export class Game {
     else if (r.k === 'building') p.freeBuilds = (p.freeBuilds || 0) + r.n;
     else if (r.k === 'res') for (const [k, v] of Object.entries(r.res)) p.res[k] += v;
     else if (r.k === 'shield') this.protect(p, r.n);
+    else if (r.k === 'reveal') this.grantReveal(p);
     return { boxResult: { picked: i, all: box.map(b => ({ k: b.k, n: b.n, res: b.res })) } };
   }
 
@@ -714,7 +820,11 @@ export class Game {
     const walk = this.walkFor(u.owner);
     const pm = this.players.get(u.owner).mods;
     const vs = u.type === 'villager' ? pm.vspeed : MILITARY.has(u.type) ? pm.milSpeed * (def.cls === 'cav' ? pm.cavSpeed : 1) : 1;
-    let move = def.speed * vs * SPEED[this.tiles[Math.floor(u.y) * W + Math.floor(u.x)]] * dt;
+    let spd = def.speed * vs;
+    if (u.fspd && u.st === ST.move) spd = Math.min(spd, u.fspd);
+    if ((u.slowT = (u.slowT || 0) - dt) <= 0) { u.slowT = 0.5; u.slow = this.nearSpikes(u); }
+    if (u.slow) spd *= 0.7;
+    let move = spd * SPEED[this.tiles[Math.floor(u.y) * W + Math.floor(u.x)]] * dt;
     while (move > 0 && u.pi <= u.path.length) {
       let tx, ty;
       if (u.pi < u.path.length) {
@@ -770,6 +880,15 @@ export class Game {
     return best;
   }
 
+  nearSpikes(u) { // next to an enemy's spiked wall or gate?
+    let hit = false;
+    this.query(u.x - 1.6, u.y - 1.6, u.x + 1.6, u.y + 1.6, (e) => {
+      if (hit || e.k !== 'b' || (e.type !== 'wall' && e.type !== 'gate') || e.progress < 1) return;
+      const o = this.players.get(e.owner); if (!o || !o.mods.spikes || !this.hostile(e.owner, u.owner)) return;
+      if (Math.abs(e.x + 0.5 - u.x) < 1.5 && Math.abs(e.y + 0.5 - u.y) < 1.5) hit = true;
+    });
+    return hit;
+  }
   findEnemy(x, y, r, owner, unitsOnly = false) {
     let best = null, bd = r;
     this.query(x - r, y - r, x + r, y + r, (e) => {
@@ -788,7 +907,10 @@ export class Game {
       const td = UNITS[target.type];
       if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
       amount = Math.max(1, amount - (td.armor || 0) - (MILITARY.has(target.type) ? tp.mods.armor : 0));
-    } else if (target.k === 'b') amount *= tp.mods.bdmg;
+    } else if (target.k === 'b') {
+      amount *= tp.mods.bdmg;
+      if (tp.mods.spikes && (target.type === 'wall' || target.type === 'gate') && att && att.k === 'u' && UNITS[att.type].range <= 1.2) { att.hp -= 3; if (att.hp <= 0) this.removeEnt(att, target.owner); }
+    }
     target.hp -= amount;
     if (!tp.sys && (target.k === 'b' || target.type === 'villager')) {
       const p = tp;
@@ -816,6 +938,15 @@ export class Game {
       catch (err) { logErr(err); if (e.k === 'u') { e.st = ST.idle; e.path = null; } }
     }
     this.separate();
+    if (this.rocks.length) { // rocks land: everyone underneath is hit, rams take double
+      for (const r of this.rocks) r.t -= dt;
+      for (const r of this.rocks.filter(r => r.t <= 0)) {
+        this.events.push({ e: 'rockHit', x: r.x, y: r.y });
+        const hit = []; this.query(r.x - 1.3, r.y - 1.3, r.x + 1.3, r.y + 1.3, (e) => { if (e.k === 'u' && Math.hypot(e.x - r.x, e.y - r.y) <= 1.2) hit.push(e); });
+        for (const e of hit) { if (!this.ents.has(e.id) || (e.owner !== r.owner && this.isProt(e.owner))) continue; this.damage(null, e, e.type === 'ram' ? 44 : 22, r.owner); }
+      }
+      this.rocks = this.rocks.filter(r => r.t > 0);
+    }
     this.secT = (this.secT || 0) + dt;
     if (this.secT >= 1) { this.secT = 0; try { this.everySecond(); } catch (err) { logErr(err); } }
   }
@@ -891,6 +1022,15 @@ export class Game {
         }
       }
     } else b.housed = false;
+    if (b.upgT > 0) { b.upgT -= dt; if (b.upgT <= 0) { b.upgT = 0; b.rock = true; const op = this.players.get(b.owner); if (op) op.notifyTech = 'rock'; } }
+    if (b.rock) {
+      b.rcd = (b.rcd || 0) - dt;
+      if (b.rcd <= 0) {
+        const cx = b.x + 0.5, cy = b.y + 0.5, t = this.findEnemy(cx, cy, 2.6, b.owner, true);
+        if (t) { b.rcd = 4; this.rocks.push({ x: t.x, y: t.y, t: 1.1, owner: b.owner }); this.events.push({ e: 'rock', x: cx, y: cy, x2: t.x, y2: t.y }); }
+        else b.rcd = 0.5;
+      }
+    }
     if (d.atk) {
       b.cd -= dt;
       if (b.cd <= 0) {
@@ -920,7 +1060,7 @@ export class Game {
           if (u.scan <= 0) {
             u.scan = 0.6;
             if (u.stance !== 2) {
-              const hold = u.stance === 1, r = hold ? (def.range > 2 ? def.range + p.mods.range * (def.cls === 'arch' ? 1 : 0) : 1.3) : def.sight;
+              const hold = u.stance === 1, r = hold ? (def.range > 2 ? def.range + p.mods.range * (def.cls === 'arch' ? 1 : 0) + (u.type === 'archer' ? p.mods.bowRange : 0) : 1.3) : def.sight + (u.type === 'archer' ? p.mods.bowRange : 0);
               const t = this.findEnemy(u.x, u.y, r, u.owner);
               if (t && !(def.onlyBuildings && t.k !== 'b')) this.autoEngage(u, t);
             }
@@ -1048,7 +1188,7 @@ export class Game {
         }
         if (def.wild && Math.hypot(u.x - u.hx, u.y - u.hy) > 16) { this.setMove(u, u.hx + 0.5, u.hy + 0.5); break; } // don't chase forever
         const d = this.distTo(u, t);
-        const rng = def.range + (def.cls === 'arch' ? p.mods.range : 0);
+        const rng = def.range + (def.cls === 'arch' ? p.mods.range : 0) + (u.type === 'archer' ? p.mods.bowRange : 0);
         if (d <= rng + (t.k === 'b' ? 0.3 : 0.2)) {
           u.path = null; u.working = true;
           if (u.cd <= 0) {
@@ -1190,20 +1330,25 @@ export class Game {
   }
 
   // ---------- encoding for clients ----------
+  static packBits(a) { const b = Buffer.alloc(Math.ceil(a.length / 8)); for (let i = 0; i < a.length; i++) if (a[i]) b[i >> 3] |= 1 << (i & 7); return b.toString('base64'); }
+  static unpackBits(s, n) { const b = Buffer.from(s, 'base64'), a = new Uint8Array(n); for (let i = 0; i < n; i++) a[i] = (b[i >> 3] >> (i & 7)) & 1; return a; }
   encodeView(p, v) {
     const out = [];
-    const [x0, y0, x1, y1] = v;
-    this.query(x0, y0, x1, y1, (e) => {
+    const [x0, y0, x1, y1] = v, M = 12; // own/allied units a bit outside the view are sent too: the browser needs their sight for the fog
+    this.query(x0 - M, y0 - M, x1 + M, y1 + M, (e) => {
       if (e.k === 'u') {
-        if (e.x < x0 - 1 || e.x > x1 + 1 || e.y < y0 - 1 || e.y > y1 + 1) return;
+        const m = this.allies(p.id, e.owner) ? M : 1;
+        if (e.x < x0 - m || e.x > x1 + m || e.y < y0 - m || e.y > y1 + m) return;
+        if (!this.seesUnit(p, e)) return;
         out.push([e.id, UNIT_TYPES.indexOf(e.type), e.owner, Math.round(e.x * 20), Math.round(e.y * 20),
           Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5) | ((e.stance || 0) << 9)]);
       } else {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
+        if (!this.seesBuilding(p, e)) return;
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
-          Math.round(e.hp / BUILDINGS[e.type].hp * 100), Math.round(e.progress * 100)];
+          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
-          e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0);
+          e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
         out.push(rec);
       }
     });
@@ -1223,7 +1368,7 @@ export class Game {
   minimap(p) {
     const b = [], u = [];
     for (const e of this.ents.values()) {
-      if (e.k === 'b') { if (!BUILDINGS[e.type].wall) b.push(e.x, e.y, e.owner); }
+      if (e.k === 'b') { if (!BUILDINGS[e.type].wall && this.seesBuilding(p, e)) b.push(e.x, e.y, e.owner); }
       else if (e.owner === p.id) u.push(Math.round(e.x), Math.round(e.y));
     }
     return { b, u };
@@ -1236,7 +1381,7 @@ export class Game {
       teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
       tiles: Buffer.from(this.tiles).toString('base64'),
       res: Buffer.from(new Uint8Array(this.res.buffer)).toString('base64'),
-      players: [...this.players.values()].filter(p => !p.sys).map(({ notify, notifyBuilt, notifyTrained, notifyTech, notifyHunt, online, mods, ...p }) => p),
+      players: [...this.players.values()].filter(p => !p.sys).map(({ notify, notifyBuilt, notifyTrained, notifyTech, notifyHunt, online, mods, explored, _rv, ...p }) => ({ ...p, exB: explored ? Game.packBits(explored) : null })),
       ents: [...this.ents.values()].map(({ bk, inQ, path, pi, bad, ...e }) => e),
     };
   }
@@ -1256,6 +1401,7 @@ export class Game {
     this.addSystemPlayers();
     for (const p of s.players) {
       p.online = false; p.tech = p.tech || []; p.cards = p.cards || []; p.mods = this.modsOf(p);
+      if (p.exB) { p.explored = Game.unpackBits(p.exB, W * H); } delete p.exB;
       p.team = p.team && this.teams.has(p.team) ? p.team : 0; p.tcKills = p.tcKills || 0;
       this.players.set(p.id, p); this.tokens.set(p.token, p.id);
     }

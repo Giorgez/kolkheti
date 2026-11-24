@@ -457,8 +457,13 @@ export class Renderer {
         g.fillStyle = '#2e2a26';
         g.fillRect(cx - 12, cy - 54, 2.5, 6); g.fillRect(cx + 8, cy - 54, 2.5, 6); g.fillRect(cx - 10, cy - 32, 2.5, 6); g.fillRect(cx + 6, cy - 22, 2.5, 6);
         { const [, r, b, l] = this.corners(x, y, s, 0.12); g.strokeStyle = 'rgba(60,50,40,0.6)'; g.lineWidth = 2; g.beginPath(); g.moveTo(l[0], l[1] - 62); g.lineTo(b[0], b[1] - 62); g.lineTo(r[0], r[1] - 62); g.stroke(); }
-        this.pyramid(g, x, y, s, 0.06, 70, 10, '#707a80', '#565f64');
-        this.flag(g, cx, cy - 80, 14, color);
+        const [ax2, ay2] = this.pyramid(g, x, y, s, 0.06, 70, 10, '#707a80', '#565f64');
+        if (b.up) {
+          g.strokeStyle = '#5a3a1e'; g.lineWidth = 2.4; g.beginPath(); g.moveTo(ax2 - 9, ay2 + 14); g.lineTo(ax2, ay2 + 2); g.lineTo(ax2 + 9, ay2 + 14); g.stroke();
+          g.strokeStyle = '#7a5230'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(ax2 - 12, ay2 + 6); g.lineTo(ax2 + 16, ay2 - 10); g.stroke();
+          g.fillStyle = '#4a4a4a'; g.fillRect(ax2 - 15, ay2 + 3, 6, 6);
+          g.fillStyle = '#8a8276'; g.beginPath(); g.arc(ax2 + 17, ay2 - 12, 4, 0, 7); g.fill(); g.fillStyle = '#a89e90'; g.beginPath(); g.arc(ax2 + 16, ay2 - 13.5, 1.6, 0, 7); g.fill();
+        } else this.flag(g, cx, cy - 80, 14, color);
         break;
       }
     }
@@ -493,6 +498,12 @@ export class Renderer {
       const [tx, ty] = iso(b.x + 0.5, b.y + 0.5);
       g.fillStyle = '#c4b799'; for (const o of [-10, -3, 4]) g.fillRect(tx + o, ty - 40, 5, 6);
       this.flag(g, tx, ty - 40, 14, color);
+    }
+    if (b.up && !building && b.type !== 'fence') { // ეკლები
+      const [tx, ty] = iso(b.x + 0.5, b.y + 0.5);
+      const stake = (x, y, lean) => { g.strokeStyle = '#3a3a40'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y); g.lineTo(x + lean, y - 8); g.stroke(); g.fillStyle = '#c8ccd2'; g.beginPath(); g.moveTo(x + lean - 1.2, y - 6.5); g.lineTo(x + lean * 1.3, y - 11); g.lineTo(x + lean + 1.2, y - 6.5); g.closePath(); g.fill(); };
+      for (const [dx, dy] of links) { const [ex, ey] = iso(b.x + 0.5 + dx * 0.5, b.y + 0.5 + dy * 0.5); for (let k = 1; k <= 3; k++) { const u = k / 4; stake(tx + (ex - tx) * u, ty + (ey - ty) * u + 2, (k % 2 ? -1 : 1) * 3); } }
+      for (const o of [-7, 0, 7]) stake(tx + o, ty + 4, o * 0.5);
     }
     g.globalAlpha = 1;
   }
@@ -690,6 +701,16 @@ export class Renderer {
     g.fillStyle = 'rgba(0,0,0,0.28)'; g.beginPath(); g.ellipse(0, 0, big ? 12 : 7, big ? 4.5 : 3, 0, 0, 7); g.fill();
     g.scale(f, 1);
     if (this.drawExtra(g, u, color, t, walk, work)) { g.restore(); return; }
+    if (u.type === 'scout') {
+      this.horse(g, t, u.moving, '#b08a5a', shade(color, 0.85));
+      g.fillStyle = shade(color, 0.8); g.beginPath(); g.moveTo(-4, -15); g.lineTo(-2.5, -27); g.lineTo(4, -27); g.lineTo(4.5, -16); g.closePath(); g.fill();
+      g.fillStyle = shade(color, 0.55); g.beginPath(); g.moveTo(-2.5, -27); g.quadraticCurveTo(-9, -20 + Math.sin(t * 9) * (u.moving ? 1.5 : 0), -8, -13); g.lineTo(-3.5, -16); g.closePath(); g.fill(); // cloak
+      g.strokeStyle = '#34303a'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(1, -16); g.lineTo(3, -10); g.stroke();
+      g.fillStyle = '#e2b68c'; g.beginPath(); g.arc(1, -30, 3.2, 0, 7); g.fill(); g.fillStyle = '#20160e'; g.fillRect(2.4, -30.8, 0.9, 0.9);
+      g.fillStyle = '#5a3a22'; g.beginPath(); g.ellipse(1, -32.5, 3.6, 1.8, 0, Math.PI, 0); g.fill(); // hood
+      g.strokeStyle = '#d8c08a'; g.lineWidth = 2; g.beginPath(); g.moveTo(4, -22); g.quadraticCurveTo(9, -24, 10, -29); g.stroke(); g.fillStyle = '#d8c08a'; g.beginPath(); g.arc(10, -29.5, 1.6, 0, 7); g.fill(); // horn
+      g.restore(); return;
+    }
     if (u.type === 'horseman') {
       this.horse(g, t, u.moving, '#7a4e2c', color);
       // rider in chokha with gazyri, helmet and sabre
@@ -921,7 +942,7 @@ export class Renderer {
   }
   drawBuildingFast(g, b, color, sel) {
     const s = b.size, prog = b.progress >= 100 ? 100 : Math.floor(b.progress / 10) * 10;
-    const key = b.type + color + VIEW.r + '|' + prog + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '');
+    const key = b.type + color + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '');
     let c = this.spriteCache.get(key);
     if (!c) {
       const w = s * 64 + 80, h = s * 32 + 190, [cx, cy] = iso(s / 2, s / 2);
@@ -929,7 +950,7 @@ export class Renderer {
       const gg = cv.getContext('2d'); const ax = w / 2, ay = h - s * 16 - 24;
       gg.translate(ax - cx, ay - cy);
       this._anch = [];
-      this.drawBuilding(gg, { ...b, x: 0, y: 0, progress: prog }, color, false);
+      this.drawBuilding(gg, { ...b, x: 0, y: 0, progress: prog, up: b.up }, color, false);
       const anch = this._anch.map(a => ({ ...a, x: a.x - cx, y: a.y - cy })); this._anch = null;
       c = { cv, ax, ay, anch };
       if (this.spriteCache.size > 4000) this.spriteCache.clear();

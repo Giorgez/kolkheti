@@ -86,6 +86,19 @@ const SVG = {
     <path d="M18 34 H46 M18 42 H46 M18 50 H46 M24 30 V56 M32 30 V56 M40 30 V56" stroke="#4a5058" stroke-width="1.5" opacity=".8"/>`,
   range: `<path d="M16 6 C44 14 44 50 16 58" fill="none" stroke="#7a5230" stroke-width="5" stroke-linecap="round"/>
     <path d="M16 6 V58" stroke="#e8e0d0" stroke-width="1.5"/><path d="M10 32 H56 M50 26 L58 32 L50 38" fill="none" stroke="#2a1a0c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`,
+  spikes: `<rect x="6" y="30" width="52" height="26" fill="#cfc3a6" ${O}/><path d="M6 43 H58 M19 30 V43 M32 43 V56 M45 30 V43" stroke="#8a7e64" stroke-width="2"/>
+    <path d="M10 30 L14 12 L18 30 M22 30 L26 8 L30 30 M34 30 L38 10 L42 30 M46 30 L50 12 L54 30" fill="#9aa0a8" stroke="#3a3a40" stroke-width="2" stroke-linejoin="round"/>`,
+  longbow1: `<path d="M14 4 C46 12 46 52 14 60" fill="none" stroke="#7a5230" stroke-width="5" stroke-linecap="round"/><path d="M14 4 V60" stroke="#e8e0d0" stroke-width="1.5"/>
+    <path d="M6 32 H60 M52 25 L61 32 L52 39" fill="none" stroke="#2a1a0c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="50" cy="12" r="7" fill="#e8c46a" ${O}/><text x="50" y="16" font-size="11" font-weight="700" text-anchor="middle" fill="#2a1a0c">I</text>`,
+  longbow2: `<path d="M14 4 C46 12 46 52 14 60" fill="none" stroke="#5a3a1a" stroke-width="6" stroke-linecap="round"/><path d="M14 4 V60" stroke="#e8e0d0" stroke-width="1.5"/>
+    <path d="M6 32 H60 M52 25 L61 32 L52 39" fill="none" stroke="#2a1a0c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="50" cy="12" r="7" fill="#e8c46a" ${O}/><text x="50" y="16" font-size="10" font-weight="700" text-anchor="middle" fill="#2a1a0c">II</text>`,
+  rock: `<rect x="22" y="26" width="20" height="34" fill="#cfc3a6" ${O}/><path d="M18 28 L32 16 L46 28Z" fill="#6f7a80" ${O}/>
+    <path d="M32 18 L54 6" stroke="#7a5230" stroke-width="4" stroke-linecap="round"/><circle cx="54" cy="8" r="7" fill="#8a8a8a" ${O}/><path d="M50 22 Q56 34 50 44" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="3 3"/>`,
+  reveal: `<circle cx="32" cy="32" r="26" fill="#2a3a4a" ${O}/><path d="M6 32 C16 16 48 16 58 32 C48 48 16 48 6 32Z" fill="#f4ead0" ${O}/><circle cx="32" cy="32" r="9" fill="#3a7fc0" ${O}/><circle cx="32" cy="32" r="4" fill="#111"/>`,
+  fline: `${[10, 22, 34, 46].map(x => `<circle cx="${x + 4}" cy="22" r="5" fill="#c8463a"/>`).join('')}${[10, 22, 34, 46].map(x => `<circle cx="${x + 4}" cy="40" r="5" fill="#3a7fc0"/>`).join('')}`,
+  fbox: `${[[14, 14], [32, 14], [50, 14], [14, 32], [50, 32], [14, 50], [32, 50], [50, 50]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="5" fill="#c8463a"/>`).join('')}<circle cx="32" cy="32" r="5" fill="#3a7fc0"/>`,
+  fcol: `${[8, 22, 36, 50].map(y => `<circle cx="24" cy="${y + 4}" r="5" fill="${y > 30 ? '#3a7fc0' : '#c8463a'}"/><circle cx="40" cy="${y + 4}" r="5" fill="${y > 30 ? '#3a7fc0' : '#c8463a'}"/>`).join('')}`,
+  fspread: `${[[10, 12], [32, 12], [54, 12], [21, 32], [43, 32], [10, 52], [32, 52], [54, 52]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="4.5" fill="${i > 4 ? '#3a7fc0' : '#c8463a'}"/>`).join('')}`,
   prayer: `<rect x="24" y="22" width="16" height="34" rx="2" fill="#f2ead8" ${O}/><path d="M32 22 V16" stroke="#2a1a0c" stroke-width="2"/>
     <path d="M32 4 C40 12 38 18 32 18 C26 18 24 12 32 4Z" fill="#ffb030" ${O}/><circle cx="32" cy="12" r="14" fill="#ffd060" opacity=".25"/>`,
   balm: `<path d="M20 22 H44 L48 30 V54 H16 V30Z" fill="#7fb87a" ${O}/><rect x="22" y="10" width="20" height="12" rx="2" fill="#a07848" ${O}/>

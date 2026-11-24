@@ -20,6 +20,7 @@ export const UNITS = {
   wolf: { cls: 'animal', hp: 40, atk: 5, range: 0.9, cd: 1.2, speed: 2.2, sight: 6, food: 0, wild: true, hunts: true },
   bear: { cls: 'animal', hp: 140, atk: 12, range: 0.9, cd: 1.6, speed: 1.6, sight: 4, food: 200, wild: true, hunts: true },
   bandit: { cls: 'inf', hp: 60, atk: 7, range: 0.9, cd: 1.4, speed: 1.6, sight: 7, loot: 25, wild: true, hunts: true },
+  scout: { cls: 'cav', hp: 45, atk: 0, range: 0.9, cd: 1.5, speed: 2.9, sight: 18, cost: { f: 60, g: 30 }, time: 18, bvs: 0 },
 };
 export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
 export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram'];
@@ -33,14 +34,14 @@ export const BUILDINGS = {
   fence: { size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true },
   wall: { size: 1, hp: 700, cost: { s: 5 }, time: 7, wall: true },
   gate: { size: 1, hp: 1000, cost: { s: 30 }, time: 20, wall: true, gate: true },
-  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'] },
-  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'] },
+  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'], researches: ['longbow1', 'longbow2'] },
+  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['scout', 'horseman', 'aznauri'] },
   market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace' },
   palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow'] },
   fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram'], atk: 9, range: 7, cd: 1.5 },
-  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range'] },
+  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'spikes'] },
   church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
-  tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2 },
+  tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2, sight: 9 },
 };
 
 // Upgrades. req = must be researched first.
@@ -64,6 +65,9 @@ export const TECHS = {
   royalsteel: { cost: { f: 300, g: 300 }, time: 50 },    // palace: soldiers +1 attack
   irrigation: { cost: { w: 250, g: 150 }, time: 40 },    // palace: farms +15%
   wheelbarrow: { cost: { f: 200, w: 200 }, time: 40 },   // palace: villagers +3 carry, +10% speed
+  spikes: { cost: { w: 2000 }, time: 600 },              // ეკლები: walls + gates hurt melee attackers 3/hit, enemies beside them 30% slower
+  longbow1: { cost: { w: 200, g: 100 }, time: 40 },      // archers +1 range and sight
+  longbow2: { cost: { w: 400, g: 250 }, time: 50, req: 'longbow1' },
 };
 export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
@@ -92,13 +96,15 @@ export const RULES = {
   teamMax: 3,
   cityRadius: 7,          // buildings within N tiles control a city
   maxWallLine: 40,
+  rockCost: { w: 150, s: 100, g: 50 }, rockTime: 45,  // შურდული per-tower upgrade
+  revealSec: 120,
 };
 
 // upgrade cards, won by destroying an enemy town hall. r: c=common, r=rare, e=epic, l=legendary
 export const CARDS = {
   swift: { r: 'c' }, harvest: { r: 'c' }, masons: { r: 'c' }, fletcher: { r: 'c' }, drill: { r: 'c' },
   anydrop: { r: 'r' }, veterans: { r: 'r' }, quickbuild: { r: 'r' }, riders: { r: 'r' },
-  shield: { r: 'r', once: true }, firearrows: { r: 'e' }, tithe: { r: 'e' }, sharpsteel: { r: 'e' },
+  shield: { r: 'r', once: true }, reveal: { r: 'r', once: true }, firearrows: { r: 'e' }, tithe: { r: 'e' }, sharpsteel: { r: 'e' },
   fleece: { r: 'l' }, tamar: { r: 'l' },
 };
 export const CARD_LIST = Object.keys(CARDS);
@@ -128,6 +134,8 @@ export function techMods(tech, cards = []) {
     aura: has('prayer') ? 9 : 6,
     auraBoost: has('prayer') ? 1.8 : 1.5,
     heal: has('balm') ? 2 : 1,
+    spikes: has('spikes'),
+    bowRange: (has('longbow1') ? 1 : 0) + (has('longbow2') ? 1 : 0),
   };
 }
 
@@ -135,6 +143,7 @@ export function techMods(tech, cards = []) {
 export const BOX_REWARDS = [
   { k: 'villagers', n: 5, w: 30 }, { k: 'soldiers', n: 10, w: 20 }, { k: 'building', n: 1, w: 20 },
   { k: 'res', res: { f: 300, w: 300, g: 150, s: 150 }, w: 30 }, { k: 'shield', n: 15, w: 15 },
+  { k: 'reveal', n: 120, w: 15 },
 ];
 
 // market: gold price for 100 units, shared by all players, moves with trading

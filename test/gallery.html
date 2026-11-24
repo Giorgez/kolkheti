@@ -9,16 +9,17 @@ const z = +(q.get('z') || 1.6);
 g.setTransform(z, 0, 0, z, 760, -40);
 for (let y = 0; y < 26; y++) for (let x = 0; x < 26; x++) { R.drawTile(g, x, y); R.drawDetail(g, x, y); }
 const col = '#2a6fd6', col2 = '#c8382a';
-const B = [['tc', 2, 2], ['house', 7, 2], ['church', 11, 2], ['palace', 16, 1], ['farm', 2, 7], ['camp', 6, 7], ['barracks', 10, 7], ['stable', 15, 7], ['smithy', 2, 12], ['market', 6, 12], ['tower', 11, 12], ['fortress', 14, 12], ['house', 20, 7]];
+const B = [['tc', 2, 2], ['house', 7, 2], ['church', 11, 2], ['palace', 16, 1], ['farm', 2, 7], ['camp', 6, 7], ['barracks', 10, 7], ['stable', 15, 7], ['smithy', 2, 12], ['market', 6, 12], ['tower', 11, 12], ['fortress', 14, 12], ['house', 20, 7], ['tower', 20, 2]];
 const objs = [];
 let id = 1;
-for (const [type, x, y] of B) { const size = { tc: 3, house: 2, church: 3, palace: 4, farm: 2, camp: 2, barracks: 3, stable: 3, smithy: 2, market: 3, tower: 1, fortress: 4 }[type]; objs.push({ d: x + y + size, f: () => R.drawBuildingFast(g, { id: id++, type, x, y, size, progress: 100, hp: type === 'house' && x === 20 ? 25 : 100 }, type === 'smithy' ? col2 : col, false) }); }
-const U = ['villager', 'villager', 'villager', 'villager', 'swordsman', 'archer', 'spearman', 'slinger', 'khevsur', 'horseman', 'aznauri', 'nun', 'priest', 'ram', 'bandit', 'deer', 'wolf', 'bear', 'boar'];
+for (const [type, x, y] of B) { const size = { tc: 3, house: 2, church: 3, palace: 4, farm: 2, camp: 2, barracks: 3, stable: 3, smithy: 2, market: 3, tower: 1, fortress: 4 }[type]; objs.push({ d: x + y + size, f: () => R.drawBuildingFast(g, { id: id++, type, x, y, size, progress: 100, hp: type === 'house' && x === 20 ? 25 : 100, up: type === 'tower' }, type === 'smithy' ? col2 : col, false) }); }
+const U = ['scout', 'villager', 'villager', 'villager', 'villager', 'swordsman', 'archer', 'spearman', 'slinger', 'khevsur', 'horseman', 'aznauri', 'nun', 'priest', 'ram', 'bandit', 'deer', 'wolf', 'bear', 'boar'];
 U.forEach((type, i) => { const ux = 2.5 + (i % 10) * 1.6, uy = 19 + Math.floor(i / 10) * 2.5; objs.push({ d: ux + uy, f: () => R.drawUnitFast(g, { id: i, type, rx: ux, ry: uy, face: 1, moving: i === 4, working: i < 4 || i === 5, task: [1, 2, 3, 5][i] || 0, carry: i === 0 ? 'f' : null }, i % 2 ? col : col2, false) }); });
 for (let i = 0; i < 6; i++) { const o = R.resObject ? null : null; }
 objs.sort((a, b) => a.d - b.d).forEach(o => o.f());
 // trees
 R.tiles[22 * W + 22] = 3; R.tiles[23 * W + 21] = 3; R.tiles[22 * W + 24] = 3;
 for (const [x, y] of [[22, 22], [21, 23], [24, 22]]) { const o = R.resObject(x, y); g.drawImage(o.s.cv, o.x - o.s.ax, o.y - o.s.ay); }
+for (const [x, y, links] of [[19, 13, [[1, 0]]], [20, 13, [[-1, 0], [1, 0]]], [21, 13, [[-1, 0]]]]) R.drawBuildingFast(g, { id: 900 + x, type: 'wall', x, y, size: 1, progress: 100, hp: 100, up: true, links }, col, false);
 document.title = 'done';
 </script>

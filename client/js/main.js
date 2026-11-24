@@ -125,6 +125,9 @@ function onInit(m) {
   S.W = m.W; S.H = m.H; S.cities = m.cities; S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
+  S.seeAll = !!m.all; S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
+  if (m.ex) { const b = Uint8Array.from(atob(m.ex), c => c.charCodeAt(0)); for (let i = 0; i < S.explored.length; i++) S.explored[i] = (b[i >> 3] >> (i & 7)) & 1; }
+  fogCv = document.createElement('canvas'); fogCv.width = S.W; fogCv.height = S.H; fogImg = fogCv.getContext('2d').createImageData(S.W, S.H); S.rv = [];
   if (localStorage.getItem('kolkheti_music') !== '0') setMusic(true);
   updateAudioBtns();
   buildMinimapBase();
@@ -186,16 +189,17 @@ function onSnap(m) {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
       const wasDone = e.progress >= 100;
-      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: r[6], q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0 });
+      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0 });
       if (e.owner === S.me && e.housed && now - S.lastHousedToast > 20000) { S.lastHousedToast = now; toast(KA.housed, 'warn'); voice('housed'); }
       void wasDone;
     }
   }
   for (const id of [...S.ents.keys()]) if (!seen.has(id)) { S.ents.delete(id); S.sel.delete(id); }
   if (m.ev) for (const ev of m.ev) onEvent(ev);
+  if (m.rv) S.rv = m.rv;
   if (m.nb) { if (!WALLS.has(m.nb)) { sfx(m.nb === 'church' ? 'bell' : 'built'); voice('built'); toast(`${KA.blds[m.nb]} ${KA.built}`); } else sfx('place'); }
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); }
-  if (m.nr) { sfx('research'); voice('research'); toast(`${KA.researchDone} ${KA.techs[m.nr][0]}`); }
+  if (m.nr) { sfx('research'); voice('research'); toast(m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`); }
   if (m.n) {
     const n = m.n;
     if (n.e === 'decay') { sfx('alarm'); toast(KA.decayWarn, 'warn'); }
@@ -205,6 +209,7 @@ function onSnap(m) {
     else if (n.e === 'teamJoin') { toast(`${KA.teamJoined} ${n.name}`); sfx('bell'); }
     else if (n.e === 'offerTaken') { toast(`${KA.marketTitle}: ${n.by} ✓`); sfx('research'); }
   }
+  if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   if (m.n && m.n.e === 'underAttack') { sfx('alarm'); voice('under_attack'); toast(KA.underAttack, 'warn'); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   updateTop();
   updatePanel();
@@ -213,6 +218,8 @@ function onSnap(m) {
 function onEvent(ev) {
   const now = performance.now();
   if (ev.e === 'arrow' || ev.e === 'stone') { S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 300 }); sfx('arrow'); }
+  else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfx('hammer'); }
+  else if (ev.e === 'rockHit') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 700 }); sfx('hit'); }
   else if (ev.e === 'ram') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 500 }); sfx('hammer'); }
   else if (ev.e === 'hit') { S.fx.push({ k: 'spark', x: ev.x, y: ev.y, t: now, d: 200 }); sfx('hit'); }
   else if (ev.e === 'ud') { S.fx.push({ k: 'puff', x: ev.x, y: ev.y, t: now, d: 600 }); sfx('death'); }
@@ -378,7 +385,7 @@ function onRightClick(px, py) {
     return;
   }
   const target = pickEntity(px, py);
-  send({ t: 'rc', ids: units.map(u => u.id), x: tx, y: ty, target: target && target.k ? target.id : 0 });
+  send({ t: 'rc', ids: units.map(u => u.id), x: tx, y: ty, target: target && target.k ? target.id : 0, f: units.length > 1 ? S.form || 0 : 0 });
   const enemy = target && target.owner !== S.me;
   S.fx.push({ k: 'marker', x: tx, y: ty, t: performance.now(), d: 500, c: enemy ? '#ff4040' : '#7fff7f' });
 }
@@ -589,7 +596,7 @@ function statsHtml(st) {
 }
 function updatePanel(force) {
   const sel = [...S.sel].map(id => S.ents.get(id)).filter(Boolean);
-  const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}:${e.stance}`).join('|') + S.res.join(',') + S.build;
+  const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}:${e.stance}:${e.up}:${e.upg}`).join('|') + ':' + (S.form || 0) + S.res.join(',') + S.build;
   if (!force && key === panelKey) return;
   panelKey = key;
   const info = $('info'), act = $('actions');
@@ -604,6 +611,7 @@ function updatePanel(force) {
       <div class="sel-owner"><i style="background:${p.color}"></i>${esc(p.name)}</div>
       <div class="bar"><b style="width:${e.hp}%"></b></div><small>${KA.hp}: ${Math.round(maxHp * e.hp / 100)}/${maxHp}</small></div></div>`;
     if (S.insp && S.insp.id === e.id) h += statsHtml(S.insp);
+    if (e.k === 'b' && e.upg) h += `<div class="queue"><img class="qtech" src="${art('rock')}"><div class="bar small"><b style="width:${e.upg}%"></b></div></div>`;
     if (e.k === 'u') {
       h += `<div class="sel-state">${e.task === 8 && e.st === 0 ? KA.autoOn : (KA.states[e.st] || '')}${e.carry ? ` · ${KA.carrying} ${ico(e.carry)}` : ''}</div>`;
       h += `<div class="sel-desc">${KA.desc[e.type]}</div>`;
@@ -640,6 +648,16 @@ function updatePanel(force) {
     box.querySelectorAll('button').forEach(b => b.onclick = () => { initAudio(); sfx('click'); const s2 = +b.dataset.s; sold.forEach(e => e.stance = s2); send({ t: 'stance', ids: sold.map(e => e.id), s: s2 }); updatePanel(true); });
     info.appendChild(box);
   }
+  if (sold.length > 1) {
+    const box = document.createElement('div'); box.className = 'formbox';
+    box.innerHTML = `<b>${KA.formTitle}</b><div>` + KA.forms.map(([nm, ic, tt], i) => `<button data-f="${i + 1}" title="${tt}" class="${S.form === i + 1 ? 'on' : ''}"><img src="${art(ic)}">${nm}</button>`).join('') + '</div>';
+    box.querySelectorAll('button').forEach(b => b.onclick = () => {
+      initAudio(); sfx('click'); const f = +b.dataset.f; S.form = S.form === f ? 0 : f;
+      if (S.form) { let cx = 0, cy = 0; for (const e of sold) { cx += e.x; cy += e.y; } send({ t: 'rc', ids: sold.map(e => e.id), x: cx / sold.length, y: cy / sold.length, f: S.form }); }
+      updatePanel(true);
+    });
+    info.appendChild(box);
+  }
   let hot = 1;
   const btn = (label, img, cost, fn, title = '') => {
     const b = document.createElement('button'); if (hot <= 9) b.dataset.hot = hot;
@@ -668,6 +686,7 @@ function updatePanel(force) {
     }
   }
   if (own.length === 1 && own[0].type === 'market' && own[0].progress >= 100) btn(KA.marketTitle, art('market'), '', () => openMarket());
+  if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
 }
@@ -783,6 +802,35 @@ function initLogin() {
 // ---------------- minimap ----------------
 const mmCv = $('minimap'), mmG = mmCv.getContext('2d');
 let mmBase = null, mmImg = null;
+let fogCv = null, fogImg = null;
+const circCache = new Map();
+function circ(r) { let c = circCache.get(r); if (!c) { c = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) c.push(dx, dy); circCache.set(r, c); } return c; }
+function updateFog() {
+  if (!fogCv) return;
+  const W = S.W, H = S.H, v = S.vis, ex = S.explored; v.fill(0);
+  const me = S.players.get(S.me), myTeam = me && me.team;
+  const stamp = (x, y, r) => { const c = circ(Math.round(r)), cx = Math.floor(x), cy = Math.floor(y); for (let i = 0; i < c.length; i += 2) { const tx = cx + c[i], ty = cy + c[i + 1]; if (tx >= 0 && ty >= 0 && tx < W && ty < H) { const k = ty * W + tx; v[k] = 1; ex[k] = 1; } } };
+  const bow = (S.tech.has('longbow1') ? 1 : 0) + (S.tech.has('longbow2') ? 1 : 0);
+  for (const e of S.ents.values()) {
+    const o = S.players.get(e.owner); if (e.owner !== S.me && !(myTeam && o && o.team === myTeam)) continue;
+    if (e.k === 'u') stamp(e.rx ?? e.x, e.ry ?? e.y, UNITS[e.type].sight + (e.type === 'archer' ? bow : 0));
+    else { const d = BUILDINGS[e.type]; stamp(e.x + e.size / 2, e.y + e.size / 2, (d.wall ? 2 : (d.sight || e.size + 4)) + e.size / 2); }
+  }
+  for (const [x, y, r] of S.rv || []) stamp(x, y, r);
+  const px = fogImg.data;
+  for (let i = 0, j = 3; i < v.length; i++, j += 4) { px[j - 3] = px[j - 2] = px[j - 1] = 8; px[j] = S.seeAll || v[i] ? 0 : ex[i] ? 115 : 255; }
+  fogCv.getContext('2d').putImageData(fogImg, 0, 0);
+}
+// tile (x, y) -> screen is affine for each view rotation, so the fog image is drawn with one transform
+function fogTransform() {
+  const W = S.W, H = S.H;
+  const [ax, ay, a0, bx, by, b0] = [[1, 0, 0, 0, 1, 0], [0, -1, H, 1, 0, 0], [-1, 0, W, 0, -1, H], [0, 1, 0, -1, 0, W]][VIEW.r];
+  return [HW * (ax - bx), HH * (ax + bx), HW * (ay - by), HH * (ay + by), HW * (a0 - b0), HH * (a0 + b0)];
+}
+function drawFog(g) {
+  if (!fogCv || S.seeAll) return;
+  g.save(); g.transform(...fogTransform()); g.imageSmoothingEnabled = true; g.drawImage(fogCv, 0, 0); g.restore();
+}
 function buildMinimapBase() {
   mmBase = document.createElement('canvas'); mmBase.width = S.W; mmBase.height = S.H;
   const g = mmBase.getContext('2d'); mmImg = g.createImageData(S.W, S.H);
@@ -809,6 +857,7 @@ function drawMinimap() {
   mmG.imageSmoothingEnabled = false;
   mmG.setTransform(MK, MK / 2, -MK, MK / 2, MOX, MOY);
   mmG.drawImage(mmBase, 0, 0);
+  if (fogCv && !S.seeAll) { mmG.imageSmoothingEnabled = true; mmG.drawImage(fogCv, 0, 0); }
   mmG.setTransform(1, 0, 0, 1, 0, 0);
   const sx = 1, sy = 1; void sx; void sy;
   const b = S.layers.blds ? S.mm.b : [];
@@ -892,6 +941,7 @@ function frame(now) {
       const v = viewTiles(4).map(Math.floor), k = v.join(',');
       if (k !== S.view) { S.view = k; send({ t: 'view', v }); }
       updateTop();
+      updateFog();
       workSounds();
     }
     draw(now);
@@ -987,6 +1037,7 @@ function draw(now) {
     else R.drawBuildingFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id));
   }
   // hp bars
+  drawFog(g);
   for (const e of S.ents.values()) {
     if (!(S.sel.has(e.id) || e.hp < 100)) continue;
     if (e.k === 'u') { const [x, y] = iso(e.rx, e.ry); R.hpBar(g, x, y - (e.type === 'horseman' ? 40 : 32), e.hp, 18); }
@@ -1013,7 +1064,8 @@ function draw(now) {
   S.fx = S.fx.filter(f => now - f.t < f.d);
   for (const f of S.fx) {
     const p = (now - f.t) / f.d;
-    if (f.k === 'stone') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y); g.fillStyle = '#777'; g.beginPath(); g.arc(sx, sy - 14 - Math.sin(p * Math.PI) * 20, 2, 0, 7); g.fill(); }
+    if (f.k === 'rock') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y), hgt = 70 * (1 - p) + Math.sin(p * Math.PI) * 30; g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(sx, sy, 5, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#7d7468'; g.beginPath(); g.arc(sx, sy - 8 - hgt, 5, 0, 7); g.fill(); g.fillStyle = '#9a9084'; g.beginPath(); g.arc(sx - 1.5, sy - 9.5 - hgt, 2, 0, 7); g.fill(); }
+    else if (f.k === 'stone') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y); g.fillStyle = '#777'; g.beginPath(); g.arc(sx, sy - 14 - Math.sin(p * Math.PI) * 20, 2, 0, 7); g.fill(); }
     else if (f.k === 'arrow') {
       const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p;
       const [sx, sy] = iso(x, y), [nx, ny] = iso(f.x2, f.y2), [ox, oy] = iso(f.x, f.y);
