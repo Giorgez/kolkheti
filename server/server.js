@@ -79,7 +79,7 @@ function doWipe() {
 }
 
 // ---------- HTTP (static client) ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
@@ -88,6 +88,11 @@ const server = http.createServer((req, res) => {
   if (p === '/map.json') {
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
+  }
+  if (p === '/audio/index.json') { // the user's own recordings (placeholders under 4 KB are ignored)
+    const out = {};
+    for (const k of ['voice', 'music', 'sfx']) { try { out[k] = fs.readdirSync(path.join(CLIENT, 'audio', k)).filter(f => /\.(mp3|wav|ogg|m4a)$/i.test(f) && fs.statSync(path.join(CLIENT, 'audio', k, f)).size >= 4096); } catch { out[k] = []; } }
+    return json(res, out);
   }
   if (p === '/halloffame.json') { let h = '[]'; try { h = fs.readFileSync(HOF_FILE, 'utf8'); } catch { } res.writeHead(200, { 'Content-Type': MIME['.json'] }); return res.end(h); }
   if (p === '/admin/wipe') {
@@ -100,7 +105,8 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(CLIENT) && !file.endsWith('defs.js')) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    const ext = path.extname(file);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': /\.(mp3|wav|ogg|m4a)$/.test(ext) ? 'max-age=3600' : 'no-cache' });
     res.end(data);
   });
 });

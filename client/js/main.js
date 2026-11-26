@@ -2,7 +2,7 @@
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
-import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder } from './audio.js';
+import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder, battleLayer } from './audio.js';
 import { Weather } from './weather.js';
 import { icon as art, ico, TIER } from './icons.js';
 import { drawGeorgia } from './georgia.js';
@@ -108,7 +108,7 @@ function onMsg(m) {
       if (m.ack === 'adm') { toast(KA.adm.done); break; }
       if (m.ack === 'truce') { sfx('bell'); toast(KA.truceOn); }
       if (m.ack) {
-        sfx(m.ack === 'build' ? 'place' : m.ack === 'research' ? 'click' : 'ack');
+        sfx(m.ack === 'build' ? 'place' : m.ack === 'research' ? 'click' : m.ack === 'trade' || m.ack === 'offer' ? 'coins' : 'ack');
         if (m.ack !== 'train' && m.ack !== 'research') voice('ack_' + m.ack);
         if (selectedOwn().some(e => e.type === 'horseman')) sfx('horse');
       }
@@ -278,6 +278,13 @@ function onSnap(m) {
   updatePanel();
 }
 
+// a sound placed where it happened: left/right by screen position, quieter further from the middle, silent far off screen
+function sfxAt(name, tx, ty) {
+  const [wx, wy] = iso(tx, ty), sx = (wx - S.cam.x) * S.cam.z, sy = (wy - S.cam.y) * S.cam.z;
+  const hw = innerWidth / 2, hh = innerHeight / 2, d = Math.hypot(sx / hw, sy / hh);
+  if (d > 1.6) return;
+  sfx(name, { pan: Math.max(-1, Math.min(1, sx / hw)) * 0.8, vol: Math.max(0, Math.min(1, 1.25 - d * 0.7)) * (S.cam.z < 0.6 ? 0.6 : 1) });
+}
 function onEvent(ev) {
   const now = performance.now();
   if (ev.e === 'arrow' || ev.e === 'stone' || ev.e === 'hit' || ev.e === 'rock' || ev.e === 'ram') S.fightAt = now;
@@ -285,17 +292,18 @@ function onEvent(ev) {
   if (ev.e === 'fire') S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 900 });
   if (ev.e === 'arrow' || ev.e === 'stone') {
     const wx = WX.k === 'wind' ? [Math.cos(WX.ang), Math.sin(WX.ang)] : null, miss = ev.m && wx ? 1.4 : 0;
-    S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2 + (wx ? wx[0] * miss : 0), y2: ev.y2 + (wx ? wx[1] * miss : 0), wind: wx, t: now, d: 300 }); sfx('arrow');
+    S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2 + (wx ? wx[0] * miss : 0), y2: ev.y2 + (wx ? wx[1] * miss : 0), wind: wx, t: now, d: 300 });
+    if (ev.e === 'arrow') { sfxAt('twang', ev.x, ev.y); setTimeout(() => sfxAt('arrow', (ev.x + ev.x2) / 2, (ev.y + ev.y2) / 2), 80); } else sfxAt('twang', ev.x, ev.y);
   }
   else if (ev.e === 'bolt') { S.fx.push({ k: 'bolt', x: ev.x, y: ev.y, t: now, d: 700 }); S.flashAt = now; sfx('alarm'); }
   else if (ev.e === 'truce') { sfx('bell'); }
-  else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfx('hammer'); }
-  else if (ev.e === 'rockHit') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 700 }); sfx('hit'); }
-  else if (ev.e === 'ram') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 500 }); sfx('hammer'); }
-  else if (ev.e === 'hit') { S.fx.push({ k: 'spark', x: ev.x, y: ev.y, t: now, d: 200 }); sfx('hit'); }
-  else if (ev.e === 'ud') { S.fx.push({ k: 'puff', x: ev.x, y: ev.y, t: now, d: 600 }); sfx('death'); }
-  else if (ev.e === 'bd') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 1200 }); sfx('collapse'); }
-  else if (ev.e === 'heal') { S.fx.push({ k: 'heal', x: ev.x, y: ev.y, t: now, d: 900 }); sfx('heal'); }
+  else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfxAt('twang', ev.x, ev.y); }
+  else if (ev.e === 'rockHit') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 700 }); sfxAt('thud', ev.x, ev.y); }
+  else if (ev.e === 'ram') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 500 }); sfxAt('thud', ev.x, ev.y); }
+  else if (ev.e === 'hit') { S.fx.push({ k: 'spark', x: ev.x, y: ev.y, t: now, d: 200 }); sfxAt(Math.random() < 0.45 ? 'clash' : 'hit', ev.x, ev.y); }
+  else if (ev.e === 'ud') { S.fx.push({ k: 'puff', x: ev.x, y: ev.y, t: now, d: 600 }); if (!/^(deer|boar|wolf|bear|goldram)$/.test(ev.t || '')) sfxAt('death', ev.x, ev.y); else sfxAt('hit', ev.x, ev.y); }
+  else if (ev.e === 'bd') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 1200 }); sfxAt('collapse', ev.x, ev.y); }
+  else if (ev.e === 'heal') { S.fx.push({ k: 'heal', x: ev.x, y: ev.y, t: now, d: 900 }); sfxAt('heal', ev.x, ev.y); }
 }
 
 // ---------------- camera & coordinates ----------------
@@ -906,11 +914,12 @@ function onEventNews(m) {
   if (m.e === 'start') {
     const where = m.where != null && S.cities[m.where] ? S.cities[m.where].ka : '';
     showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : '') + (m.target ? ' ' + KA.ev.aimed.replace('{n}', m.target) + (where ? ' ' + KA.ev.near.replace('{c}', where) : '') : ''));
-    if (EVENTS[m.k].boss) { sfx('horn'); if (where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); } }
+    if (EVENTS[m.k].boss) { sfx('horn'); setTimeout(() => voice('boss'), 1600); if (where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); } }
     logEvent(KA.ev.name[m.k]);
     if (m.k === 'fleece' && where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); }
     S.evt = [m.k, Math.round((m.until - Date.now()) / 1000), 0, []]; S.evtAt = performance.now(); updateEventHud();
   } else {
+    if (!m.lost && m.winners && m.winners.includes(S.name)) sfx('victory');
     showAnn(m.lost ? KA.ev.bossLost : KA.ev.end[m.k] + ' ' + (m.winners && m.winners.length ? KA.ev.winners + ' ' + m.winners.join(', ') : KA.ev.noWinner));
     S.evt = null; S.bs = null; updateEventHud(); logEvent(KA.ev.end[m.k]);
   }
@@ -1147,26 +1156,39 @@ addEventListener('mouseup', () => { mmDown = false; });
 const WORK_SFX = { 1: 'farm', 2: 'chop', 3: 'mine', 4: 'mine', 5: 'hammer' };
 const RANGED = new Set(['archer', 'slinger']);
 function workSounds() {
-  const seen = new Set();
-  let units = 0;
-  for (const e of S.ents.values()) {
-    if (e.k !== 'u') continue;
-    units++;
-    if (e.working && WORK_SFX[e.task]) seen.add(WORK_SFX[e.task]);
-    if (e.task === 7 && !RANGED.has(e.type)) seen.add('clash');
-  }
-  for (const k of seen) sfx(k);
-  // what's on screen decides the ambience: sea waves, birds in forests
-  let sea = 0, forest = 0;
   const [cx, cy] = screenToTile(innerWidth / 2, innerHeight / 2);
+  const near = {}; let fighters = 0, riders = null, burning = null;
+  const keep = (k, e, d) => { const l = near[k] || (near[k] = []); l.push([d, e]); };
+  for (const e of S.ents.values()) {
+    if (e.k === 'b') { if (e.hp < 60 && e.progress >= 100 && !WALLS.has(e.type)) { const d = Math.hypot(e.x - cx, e.y - cy); if (!burning || d < burning[0]) burning = [d, e]; } continue; }
+    if (e.k !== 'u') continue;
+    const d = Math.hypot(e.rx - cx, e.ry - cy);
+    if (d > 26) continue;
+    if (e.working && WORK_SFX[e.task]) {
+      let k = WORK_SFX[e.task];
+      if (e.task === 1) { const ux = Math.floor(e.rx), uy = Math.floor(e.ry); if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => S.tiles[(uy + b) * S.W + ux + a] === T.BERRY)) k = 'berry'; } // picking berries, not reaping
+      keep(k, e, d);
+    }
+    if (e.task === 7) { fighters++; if (!RANGED.has(e.type)) keep('clash', e, d); }
+    if (e.moving && (e.type === 'horseman' || e.type === 'aznauri' || e.type === 'scout' || e.type === 'b_cav' || e.type === 'b_lord')) { if (!riders || d < riders[0]) riders = [d, e]; }
+  }
+  // each kind: the 2 nearest, a bit out of step so it sounds like separate people
+  for (const [k, l] of Object.entries(near)) {
+    l.sort((a, b) => a[0] - b[0]);
+    l.slice(0, 2).forEach(([, e], i) => setTimeout(() => sfxAt(k, e.rx, e.ry), i * 140 + Math.random() * 120));
+  }
+  battleLayer(fighters);
+  if (riders) sfxAt('gallop', riders[1].rx, riders[1].ry);
+  if (burning && Math.random() < 0.5) sfxAt('crackle', burning[1].x + burning[1].size / 2, burning[1].y + burning[1].size / 2);
+  // what's on screen decides the ambience: sea waves, birds in forests
+  let sea = 0, forest = 0, water = 0;
   for (let k = 0; k < 40; k++) {
     const x = Math.floor(cx + (Math.random() - 0.5) * 30), y = Math.floor(cy + (Math.random() - 0.5) * 30);
     if (x < 0 || y < 0 || x >= S.W || y >= S.H) continue;
     const t = S.tiles[y * S.W + x];
-    if (t === T.SEA) sea++; else if (t === T.FOREST) forest++;
+    if (t === T.SEA) sea++; else if (t === T.FOREST) forest++; else if (t === T.WATER || t === T.FORD || t === T.BRIDGE) water++;
   }
-  ambient(sea / 40, forest / 40);
-  void units;
+  ambient(sea / 40, forest / 40, water / 40);
 }
 
 // ---------------- render loop ----------------
@@ -1190,7 +1212,7 @@ function frame(now) {
       if (k !== S.view) { S.view = k; send({ t: 'view', v }); }
       updateTop();
       updateFog();
-      setMood(now - (S.fightAt || -1e9) < 20000 ? 'battle' : 'peace');
+      setMood(S.bs && !S.bs[5] ? 'boss' : now - (S.fightAt || -1e9) < 20000 ? 'battle' : 'peace');
       workSounds();
     }
     draw(now);
@@ -1441,7 +1463,7 @@ function renderBoxes() {
 }
 const rewardText = (r) => r.k === 'res' ? KA.boxRewards.res : KA.boxRewards[r.k].replace('{n}', r.n);
 function showBoxResult(m) {
-  sfx('research');
+  sfx('chest');
   $('box-body').querySelectorAll('.boxes button').forEach((b, i) => { b.classList.add(i === m.picked ? 'picked' : 'other'); b.innerHTML = `<img src="${art(m.all[i].k === 'res' ? 'g' : m.all[i].k === 'building' ? 'lhouse' : m.all[i].k === 'soldiers' ? 'atk' : m.all[i].k === 'shield' ? 'shield' : 'pop')}">${rewardText(m.all[i])}`; });
   toast(rewardText(m.all[m.picked]), 'big');
 }
