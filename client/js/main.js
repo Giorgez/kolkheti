@@ -1244,7 +1244,7 @@ function draw(now) {
   for (const [cx, cy] of list) {
     const { ox, oy } = R.chunkBox(cx, cy);
     if (ox > wx1 || ox + 1024 < wx0 || oy > wy1 || oy + 556 < wy0) continue;
-    const c = R.chunk(cx, cy, far); if (c) g.drawImage(c.cv, c.ox, c.oy);
+    const c = R.chunk(cx, cy, far); if (c) g.drawImage(c.cv, c.ox, c.oy, c.w, c.h);
   }
   // build ghost (on the ground)
   const gh = ghost();

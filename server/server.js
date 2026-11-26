@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '0.9';
+const VERSION = '1.0';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -84,7 +84,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
-  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576) });
+  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
   if (p === '/map.json') {
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
@@ -337,7 +337,7 @@ function playerList() {
 }
 
 // ---------- main loop ----------
-let tickN = 0, slowTicks = 0, lastSlowLog = 0;
+let tickN = 0, slowTicks = 0, lastSlowLog = 0, tickAvg = 0, tickMax = 0;
 let last = performance.now(), acc = 0;
 setInterval(() => {
   const now = performance.now();
@@ -350,6 +350,7 @@ setInterval(() => {
     if (tickN % 300 === 0) game.updateCities();
     broadcast();
     const ms = performance.now() - t0;
+    tickAvg += (ms - tickAvg) * 0.02; tickMax = Math.max(tickMax * 0.999, ms);
     if (ms > 80) { slowTicks++; if (Date.now() - lastSlowLog > 60000) { lastSlowLog = Date.now(); console.warn(`slow ticks in last minute: ${slowTicks}, last ${ms.toFixed(0)} ms, entities ${game.ents.size}`); slowTicks = 0; } }
     if (Date.now() >= game.wipeAt) doWipe();
   }

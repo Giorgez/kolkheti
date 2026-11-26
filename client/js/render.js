@@ -69,10 +69,10 @@ export class Renderer {
     if (this.buildBudget !== undefined && this.buildBudget-- <= 0) return null; // spread work over frames
     const x0 = cx * CH, y0 = cy * CH;
     const { ox, oy } = this.chunkBox(cx, cy);
-    const cv = document.createElement('canvas');
-    cv.width = CH * 2 * HW; cv.height = CH * 2 * HH + 44;
+    const cv = document.createElement('canvas'), k = far ? 0.5 : 1; // zoomed out: half-resolution chunks (4x fewer pixels to blit)
+    cv.width = CH * 2 * HW * k; cv.height = (CH * 2 * HH + 44) * k;
     const g = cv.getContext('2d');
-    g.translate(-ox, -oy);
+    g.scale(k, k); g.translate(-ox, -oy);
     const list = [];
     for (let y = y0; y < Math.min(this.H, y0 + CH); y++) for (let x = x0; x < Math.min(this.W, x0 + CH); x++) list.push([x, y, depthOf(x, y)]);
     list.sort((a, b) => a[2] - b[2]);
@@ -81,7 +81,7 @@ export class Renderer {
     for (const [x, y] of list) this.drawDetail(g, x, y);
     for (const [x, y] of list) if (this.tile(x, y) === T.MOUNTAIN) this.drawMountain(g, x, y);
     if (far) for (const [x, y] of list) { const keep = this.far; this.far = true; const o = this.resObject(x, y); this.far = keep; if (o) g.drawImage(o.s.cv, o.x - o.s.ax, o.y - o.s.ay); } // zoomed out: trees baked in
-    c = { cv, ox, oy, used: this.time };
+    c = { cv, ox, oy, used: this.time, w: CH * 2 * HW, h: CH * 2 * HH + 44 };
     this.chunks.set(key, c);
     if (this.chunks.size > (this.maxChunks || 140)) { // evict least recently used
       const arr = [...this.chunks.entries()].sort((a, b) => a[1].used - b[1].used);
