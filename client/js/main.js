@@ -2,7 +2,8 @@
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
-import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood } from './audio.js';
+import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder } from './audio.js';
+import { Weather } from './weather.js';
 import { icon as art, ico, TIER } from './icons.js';
 import { drawGeorgia } from './georgia.js';
 
@@ -114,6 +115,7 @@ function onMsg(m) {
     case 'chat': addChat(m.from, m.color, m.text, m.pid); break;
     case 'me': S.shop = m; renderShop(); break;
     case 'event': onEventNews(m); break;
+    case 'boss': onBossNews(m); break;
     case 'reqs': renderReqs(m.list); break;
     case 'insp': S.insp = m; updatePanel(true); break;
     case 'ann': showAnn(m.text); break;
@@ -126,7 +128,25 @@ function onMsg(m) {
   }
 }
 
+// event log: last 20 things that happened (attacks are clickable and jump the camera there)
+S.log = [];
+function logEvent(text, x, y, kind = '') {
+  S.log.unshift({ at: Date.now(), text, x, y, kind });
+  if (S.log.length > 20) S.log.length = 20;
+  if (typeof renderLog === 'function') renderLog();
+}
+const WX = new Weather();
+WX.onThunder = () => thunder();
+function setWeather(k, ang, news) {
+  const changed = WX.k !== k; WX.set(k, ang);
+  if (!changed && !news) return;
+  $('wx-ico').innerHTML = ico('wx_' + k); $('wx-name').textContent = KA.wx.name[k];
+  $('wx-pill').title = `${KA.wx.name[k]}: ${KA.wx.fx[k]}`;
+  weatherSound(k);
+  if (news) { toast(`${KA.wx.news[k]} — ${KA.wx.fx[k]}`); if (typeof logEvent === 'function') logEvent(KA.wx.news[k]); }
+}
 function onInit(m) {
+  if (m.wx) setWeather(m.wx[0], m.wx[1]);
   S.me = m.you; S.token = m.token; S.name = m.name; S.joined = true;
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
   S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; S.wipeAt = m.wipeAt; S.home = m.home;
@@ -206,6 +226,9 @@ function onSnap(m) {
   if (m.ev) for (const ev of m.ev) onEvent(ev);
   if (m.rv) S.rv = m.rv;
   if (m.evt) { S.evt = m.evt; S.evtAt = performance.now(); updateEventHud(); }
+  if (m.bs) S.bs = m.bs; else if (m.evt && !EVENTS[m.evt[0]].boss) S.bs = null;
+  R.bossK = (S.bs && S.bs[0]) || (S.evt && S.evt[0]) || R.bossK;
+  if (m.wx) setWeather(m.wx[0], m.wx[1], !!m.wxn);
   if (m.nb) { if (!WALLS.has(m.nb)) { sfx(m.nb === 'church' ? 'bell' : 'built'); voice('built'); toast(`${KA.blds[m.nb]} ${KA.built}`); } else sfx('place'); }
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); }
   if (m.nr) { sfx('research'); voice('research'); toast(m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`); }
@@ -231,7 +254,12 @@ function onSnap(m) {
 function onEvent(ev) {
   const now = performance.now();
   if (ev.e === 'arrow' || ev.e === 'stone' || ev.e === 'hit' || ev.e === 'rock' || ev.e === 'ram') S.fightAt = now;
-  if (ev.e === 'arrow' || ev.e === 'stone') { S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 300 }); sfx('arrow'); }
+  if (ev.e === 'horn') sfx('horn');
+  if (ev.e === 'fire') S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 900 });
+  if (ev.e === 'arrow' || ev.e === 'stone') {
+    const wx = WX.k === 'wind' ? [Math.cos(WX.ang), Math.sin(WX.ang)] : null, miss = ev.m && wx ? 1.4 : 0;
+    S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2 + (wx ? wx[0] * miss : 0), y2: ev.y2 + (wx ? wx[1] * miss : 0), wind: wx, t: now, d: 300 }); sfx('arrow');
+  }
   else if (ev.e === 'bolt') { S.fx.push({ k: 'bolt', x: ev.x, y: ev.y, t: now, d: 700 }); S.flashAt = now; sfx('alarm'); }
   else if (ev.e === 'truce') { sfx('bell'); }
   else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfx('hammer'); }
@@ -358,12 +386,12 @@ function clickSelect(px, py, add) {
   const now = performance.now();
   if (!add) S.sel.clear();
   if (e) {
-    if (e.k === 'u' && e.owner === S.me && lastClick.id === e.id && now - lastClick.t < 350) {
-      for (const o of S.ents.values()) if (o.k === 'u' && o.owner === S.me && o.type === e.type) S.sel.add(o.id);
+    if (e.k === 'u' && mine(e) && lastClick.id === e.id && now - lastClick.t < 350) {
+      for (const o of S.ents.values()) if (o.k === 'u' && o.owner === e.owner && o.type === e.type) S.sel.add(o.id);
     } else S.sel.add(e.id);
     lastClick = { t: now, id: e.id };
     sfx('click');
-    if (e.owner === S.me && e.k === 'u') {
+    if (mine(e) && e.k === 'u') {
       voice(e.type === 'villager' ? 'select_villager' : e.type === 'nun' ? 'select_nun' : e.type === 'priest' ? 'select_priest' : 'select_military');
       if (e.type === 'horseman') sfx('horse');
     }
@@ -377,7 +405,7 @@ function boxSelect(d, add) {
   let mil = false;
   const picked = [];
   for (const e of S.ents.values()) {
-    if (e.k !== 'u' || e.owner !== S.me) continue;
+    if (e.k !== 'u' || !mine(e)) continue;
     const [wx, wy] = iso(e.rx, e.ry);
     const sx = (wx - S.cam.x) * S.cam.z + innerWidth / 2, sy = (wy - 10 - S.cam.y) * S.cam.z + innerHeight / 2;
     if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) { picked.push(e); if (e.type !== 'villager') mil = true; }
@@ -387,7 +415,10 @@ function boxSelect(d, add) {
   updatePanel(true);
 }
 
-function selectedOwn() { return [...S.sel].map(id => S.ents.get(id)).filter(e => e && e.owner === S.me); }
+const BOSS_ID = -3;
+const BIG_UNITS = new Set(['horseman', 'aznauri', 'scout', 'b_cav', 'b_arch']);
+const mine = (e) => e.owner === S.me || (S.bossCtl && e.owner === BOSS_ID && e.k === 'u');
+function selectedOwn() { return [...S.sel].map(id => S.ents.get(id)).filter(e => e && mine(e)); }
 
 function onRightClick(px, py) {
   if (S.build) { S.build = null; S.lineStart = null; updatePanel(true); return; }
@@ -651,7 +682,7 @@ function updatePanel(force) {
     sel.forEach(e => { counts[e.type] = (counts[e.type] || 0) + 1; });
     info.innerHTML = `<div class="multi">${Object.entries(counts).map(([t, n]) => `<div><img src="${icon(t)}"><b>${n}</b></div>`).join('')}</div>`;
   }
-  const own = sel.filter(e => e.owner === S.me);
+  const own = sel.filter(e => mine(e));
   if (S.admin && sel.length === 1 && sel[0].k === 'b' && sel[0].owner !== S.me) { // ⚡ admin lightning on someone else's building
     const b = document.createElement('button'); b.className = 'danger'; b.innerHTML = `<img src="${art('bolt')}"><span class="lbl">${KA.adm.bolt}</span>`;
     b.onclick = () => { if (confirm(KA.adm.boltSure)) { send({ t: 'adm', a: 'bolt', id: sel[0].id }); sfx('click'); } };
@@ -811,19 +842,28 @@ function shopArt(id) { // small previews drawn with the game's own renderer
 function onEventNews(m) {
   if (m.e === 'start') {
     const where = m.where != null && S.cities[m.where] ? S.cities[m.where].ka : '';
-    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : ''));
+    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : '') + (m.target ? ' ' + KA.ev.aimed.replace('{n}', m.target) + (where ? ' ' + KA.ev.near.replace('{c}', where) : '') : ''));
+    if (EVENTS[m.k].boss) { sfx('horn'); if (where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); } }
+    logEvent(KA.ev.name[m.k]);
     if (m.k === 'fleece' && where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); }
     S.evt = [m.k, Math.round((m.until - Date.now()) / 1000), 0, []]; S.evtAt = performance.now(); updateEventHud();
   } else {
-    showAnn(KA.ev.end[m.k] + ' ' + (m.winners && m.winners.length ? KA.ev.winners + ' ' + m.winners.join(', ') : KA.ev.noWinner));
-    S.evt = null; updateEventHud();
+    showAnn(m.lost ? KA.ev.bossLost : KA.ev.end[m.k] + ' ' + (m.winners && m.winners.length ? KA.ev.winners + ' ' + m.winners.join(', ') : KA.ev.noWinner));
+    S.evt = null; S.bs = null; updateEventHud(); logEvent(KA.ev.end[m.k]);
   }
+}
+function onBossNews(m) {
+  if (m.e === 'wave') { if (m.n > 1) { showAnn(KA.ev.wave.replace('{n}', m.n)); sfx('horn'); } }
+  else if (m.e === 'retarget') { toast(KA.ev.retarget.replace('{n}', m.name), 'warn'); logEvent(KA.ev.retarget.replace('{n}', m.name)); }
+  else if (m.e === 'retreat') { showAnn(KA.ev.retreat); }
 }
 function updateEventHud() {
   const d = $('event-hud'); if (!S.evt) { d.classList.add('hidden'); return; }
   const [k, left, mine, top] = S.evt, l = Math.max(0, left - Math.floor((performance.now() - S.evtAt) / 1000));
   d.classList.remove('hidden');
-  d.innerHTML = `<b>${KA.ev.name[k]}</b> <span>${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}</span><div class="muted">${KA.ev.goal[k]}</div><div>${KA.ev.mine}: <b>${mine}</b></div>` + (top && top.length ? `<ol>${top.map(([n, v]) => `<li>${esc(n)} — ${v}</li>`).join('')}</ol>` : '');
+  const bs = S.bs && S.bs[0] === k ? S.bs : null;
+  const boss = bs ? `<div>${KA.ev.target}: <b>${esc(bs[3])}</b> · ${KA.ev.army}: <b>${bs[1]}</b></div><div class="bossbar"><span>${KA.ev.lord}</span><i><b style="width:${bs[2]}%"></b></i></div>` : '';
+  d.innerHTML = `<b>${KA.ev.name[k]}</b> <span>${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}</span><div class="muted">${KA.ev.goal[k]}</div>${boss}<div>${KA.ev.mine}: <b>${mine}</b></div>` + (top && top.length ? `<ol>${top.map(([n, v]) => `<li>${esc(n)} — ${v}</li>`).join('')}</ol>` : '');
 }
 setInterval(() => { if (S.evt) updateEventHud(); }, 1000);
 function renderReqs(list) {
@@ -845,6 +885,12 @@ $('adm-ban').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'ba
 $('adm-unban').onclick = () => send({ t: 'adm', a: 'unban', pid: admPid() });
 document.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[b.dataset.ev]))) send({ t: 'adm', a: 'event', k: b.dataset.ev, min: +$('adm-evmin').value || 60 }); });
 $('adm-evend').onclick = () => send({ t: 'adm', a: 'eventEnd' });
+$('adm-bstart').onclick = () => { const k = $('adm-boss').value; if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[k]))) send({ t: 'adm', a: 'event', k, min: +$('adm-evmin').value || EVENTS[k].min, target: +$('adm-player').value, str: +$('adm-bstr').value, gold: +$('adm-bgold').value || 0 }); };
+$('adm-bretarget').onclick = () => send({ t: 'adm', a: 'boss', b: 'retarget', target: +$('adm-player').value });
+$('adm-bwave').onclick = () => send({ t: 'adm', a: 'boss', b: 'wave' });
+$('adm-bretreat').onclick = () => send({ t: 'adm', a: 'boss', b: 'retreat' });
+$('adm-bctl').onclick = () => { S.bossCtl = !S.bossCtl; $('adm-bctl').classList.toggle('on', S.bossCtl); toast(S.bossCtl ? KA.adm.ctlOn : KA.adm.ctlOff); };
+document.querySelectorAll('[data-wx]').forEach(b => b.onclick = () => send({ t: 'adm', a: 'weather', k: b.dataset.wx, min: +$('adm-wxmin').value || 30 }));
 $('adm-grant').onclick = () => send({ t: 'adm', a: 'grant', pid: admPid(), item: $('adm-item').value });
 $('adm-see').onclick = () => send({ t: 'adm', a: 'see' });
 $('adm-save').onclick = () => send({ t: 'adm', a: 'save' });
@@ -1189,7 +1235,7 @@ function draw(now) {
   }
   for (const e of S.ents.values()) {
     if (!(S.sel.has(e.id) || e.hp < 100)) continue;
-    if (e.k === 'u') { const [x, y] = iso(e.rx, e.ry); R.hpBar(g, x, y - (e.type === 'horseman' ? 40 : 32), e.hp, 18); }
+    if (e.k === 'u') { const [x, y] = iso(e.rx, e.ry), big = e.type === 'devi' ? 92 : e.type === 'veshapi' ? 62 : e.type === 'b_lord' ? 70 : 0; R.hpBar(g, x, y - (big || (BIG_UNITS.has(e.type) ? 40 : 32)), e.hp, big ? 40 : 18); }
     else { const [x, y] = iso(e.x + e.size / 2, e.y + e.size / 2); R.hpBar(g, x, y - (e.type === 'tower' ? 92 : e.type === 'tc' ? 96 : 50), e.hp, 36); }
   }
   // priest blessing radius
@@ -1233,7 +1279,8 @@ function draw(now) {
     if (f.k === 'rock') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y), hgt = 70 * (1 - p) + Math.sin(p * Math.PI) * 30; g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(sx, sy, 5, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#7d7468'; g.beginPath(); g.arc(sx, sy - 8 - hgt, 5, 0, 7); g.fill(); g.fillStyle = '#9a9084'; g.beginPath(); g.arc(sx - 1.5, sy - 9.5 - hgt, 2, 0, 7); g.fill(); }
     else if (f.k === 'stone') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y); g.fillStyle = '#777'; g.beginPath(); g.arc(sx, sy - 14 - Math.sin(p * Math.PI) * 20, 2, 0, 7); g.fill(); }
     else if (f.k === 'arrow') {
-      const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p;
+      const bend = f.wind ? Math.sin(p * Math.PI) * 0.7 : 0;
+      const x = f.x + (f.x2 - f.x) * p + (f.wind ? f.wind[0] * bend : 0), y = f.y + (f.y2 - f.y) * p + (f.wind ? f.wind[1] * bend : 0);
       const [sx, sy] = iso(x, y), [nx, ny] = iso(f.x2, f.y2), [ox, oy] = iso(f.x, f.y);
       const arc = Math.sin(p * Math.PI) * 24, ang = Math.atan2(ny - oy, nx - ox);
       g.strokeStyle = f.fire ? '#ff7020' : '#2a1a0a'; g.lineWidth = f.fire ? 2.4 : 1.5; g.beginPath(); g.moveTo(sx, sy - 16 - arc); g.lineTo(sx - Math.cos(ang) * 8, sy - 16 - arc - Math.sin(ang) * 8); g.stroke();
@@ -1273,6 +1320,7 @@ function draw(now) {
     v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(10,6,0,0.32)');
     vignette = { g: v, w: innerWidth, h: innerHeight };
   }
+  WX.draw(g, innerWidth, innerHeight, now, S.cam, R.hi ? 1 : 0.5);
   g.fillStyle = vignette.g; g.fillRect(0, 0, innerWidth, innerHeight);
   const dt = performance.now() - tDraw; PERF.n++; PERF.sum += dt; PERF.max = Math.max(PERF.max, dt);
   if (drag && (Math.abs(drag.x1 - drag.x0) > 4 || Math.abs(drag.y1 - drag.y0) > 4)) {
@@ -1375,4 +1423,4 @@ $('r-pop').parentElement.title = KA.pop; $('r-glory').parentElement.title = KA.g
 initLogin();
 connect();
 requestAnimationFrame(frame);
-window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn }; // for debugging
+window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn, setWeather }; // for debugging

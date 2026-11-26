@@ -71,6 +71,12 @@ export function sfx(name) {
     case 'bell': bell(392, 0); bell(392, 1.1); break;
     case 'heal': if (throttle('heal', 700)) [1320, 1760, 2093].forEach((f, i) => setTimeout(() => tone(f, 0.3, 'sine', 0.05), i * 70)); break;
     case 'research': [392, 494, 587, 784].forEach((f, i) => setTimeout(() => { tone(f, 0.35, 'triangle', 0.12); tone(f / 2, 0.35, 'sine', 0.06); }, i * 120)); break;
+    case 'horn': if (throttle('horn', 4000)) { // war horn: two low brassy blasts
+      [0, 0.9].forEach((d, i) => setTimeout(() => { if (!ctx) return; const t = ctx.currentTime, o = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+        o.type = 'sawtooth'; o2.type = 'sawtooth'; o.frequency.setValueAtTime(i ? 110 : 98, t); o.frequency.linearRampToValueAtTime(i ? 116 : 104, t + 0.25); o2.frequency.value = (i ? 110 : 98) * 1.5;
+        f.type = 'lowpass'; f.frequency.setValueAtTime(300, t); f.frequency.linearRampToValueAtTime(1100, t + 0.3); f.frequency.linearRampToValueAtTime(500, t + 1.2);
+        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.22, t + 0.15); g.gain.setValueAtTime(0.22, t + 0.9); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
+        o.connect(f); o2.connect(f); f.connect(g); g.connect(master); o.start(t); o2.start(t); o.stop(t + 1.5); o2.stop(t + 1.5); }, d * 1000)); } break;
     case 'surrender': [392, 349, 311, 262].forEach((f, i) => setTimeout(() => tone(f, 0.55, 'sawtooth', 0.07, -8), i * 380)); break;
   }
 }
@@ -114,6 +120,40 @@ export function ambient(sea, forest) {
     const base = 2600 + Math.random() * 1600, n = 2 + (Math.random() * 4 | 0);
     for (let k = 0; k < n; k++) setTimeout(() => tone(base * (1 + (k % 2) * 0.12), 0.07, 'sine', 0.035, k % 2 ? -500 : 600), k * 110);
   }
+}
+
+// weather loops: rain hiss with drips, wind gusts (also soft under snow). Cross-faded when the sky changes.
+const wxLoops = {};
+function loopNoise(kind) {
+  const len = 4, b = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = b.getChannelData(0);
+  let br = 0;
+  for (let i = 0; i < d.length; i++) {
+    const w = Math.random() * 2 - 1;
+    if (kind === 'rain') d[i] = w * 0.55 + (Math.random() < 0.0009 ? (Math.random() * 2 - 1) * 2.5 : 0); // hiss + drips
+    else { br = (br + 0.02 * w) / 1.02; d[i] = br * 6; } // brown noise for wind
+  }
+  const src = ctx.createBufferSource(); src.buffer = b; src.loop = true;
+  const f = ctx.createBiquadFilter();
+  if (kind === 'rain') { f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 0.35; }
+  else { f.type = 'lowpass'; f.frequency.value = 500; f.Q.value = 2; }
+  const g = ctx.createGain(); g.gain.value = 0;
+  src.connect(f); f.connect(g); g.connect(master); src.start();
+  if (kind === 'wind') { // slow gusts: wobble the filter and the level
+    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.13; lg.gain.value = 260; lfo.connect(lg); lg.connect(f.frequency); lfo.start();
+  }
+  return { g };
+}
+export function weatherSound(k) {
+  if (!ctx) return;
+  const want = { rain: k === 'rain' ? 0.32 : 0, wind: k === 'wind' ? 0.5 : k === 'snow' ? 0.16 : 0 };
+  for (const kind of ['rain', 'wind']) {
+    if (!wxLoops[kind]) { if (!want[kind]) continue; wxLoops[kind] = loopNoise(kind); }
+    wxLoops[kind].g.gain.setTargetAtTime(want[kind], ctx.currentTime, 2.5);
+  }
+}
+export function thunder() {
+  if (!ctx || audio.muted) return;
+  setTimeout(() => { noise(2.4, 0.5, 90, 0.6); noise(1.2, 0.25, 220, 0.8); tone(45, 1.8, 'sine', 0.25, -15); }, 400 + Math.random() * 900);
 }
 
 // key: one of KA.voice keys

@@ -60,6 +60,7 @@
     <div class="res"><span id="ri-pop"></span><b id="r-pop">0/0</b></div>
     <div class="res"><span id="ri-glory"></span><b id="r-glory">0</b></div>
     <div class="spacer"></div>
+    <div id="wx-pill" class="pill"><span id="wx-ico"></span> <b id="wx-name"></b></div>
     <div id="prot" class="pill hidden"><span id="ri-shield"></span> <span id="prot-l"></span> <b id="prot-t"></b></div>
     <div class="pill"><span id="ri-hour"></span> <span id="wipe-l"></span> <b id="wipe-t"></b></div>
     <div id="freeb" class="pill hidden"></div>
@@ -166,6 +167,15 @@
       <h3>ივენთები</h3>
       <div class="adm-row"><button data-ev="bandits">ყაჩაღების თავდასხმა</button><button data-ev="fleece">ოქროს საწმისი</button><button data-ev="festival">თამარის დღესასწაული</button><button data-ev="fair">ბაზრობა</button></div>
       <div class="adm-row"><input id="adm-evmin" type="number" value="60" min="5" max="240" style="max-width:90px"> <span style="align-self:center">წუთი</span><button id="adm-evend" class="secondary">ივენთის დასრულება</button></div>
+      <h3>ბოსი (ისტორიული მტერი)</h3>
+      <div class="adm-row"><select id="adm-boss"><option value="shah">შაჰ-აბასი (1616, კახეთი)</option><option value="jalal">ჯალალ ად-დინი (1226, თბილისი)</option><option value="mongol">მონღოლთა ურდო (1236, ტალღებად)</option><option value="devi">დევი და ვეშაპი (ზღაპარი)</option></select>
+        <select id="adm-bstr"><option value="1">სიძლიერე 1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></div>
+      <div class="adm-row"><span style="align-self:center">სამიზნე: მონიშნული მოთამაშე ზემოთ ·</span><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="ოქრო თითო გამარჯვებულს"><span style="align-self:center">ოქრო ჯილდოდ</span><button id="adm-bstart">დაწყება</button></div>
+      <div class="adm-row"><button id="adm-bretarget" class="secondary">ახალი სამიზნე</button><button id="adm-bwave" class="secondary">+ ტალღა</button><button id="adm-bretreat" class="secondary">უკან დახევა</button><button id="adm-bctl" class="secondary">ლაშქრის მართვა</button></div>
+      <p class="muted">„ლაშქრის მართვა“ ჩართულისას შეგიძლია მონიშნო მტრის ჯარი და მარჯვენა ღილაკით უბრძანო. ქალაქის ცენტრს ბოსი არ ანგრევს.</p>
+      <h3>ამინდი</h3>
+      <div class="adm-row"><button data-wx="clear">☀ მოწმენდილი</button><button data-wx="rain">🌧 წვიმა</button><button data-wx="snow">❄ თოვლი</button><button data-wx="wind">🌬 ქარი</button></div>
+      <div class="adm-row"><input id="adm-wxmin" type="number" value="30" min="1" max="240" style="max-width:90px"> <span style="align-self:center">წუთი, მერე ისევ ავტომატური</span></div>
       <h3>მაღაზიის შეკვეთები</h3>
       <div id="adm-reqs"></div>
       <div class="adm-row"><select id="adm-item"></select><button id="adm-grant">ნივთის მიცემა მონიშნულ მოთამაშეს</button></div>

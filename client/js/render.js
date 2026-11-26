@@ -3,7 +3,8 @@
 export const HW = 32, HH = 16;                // half tile width / height in world px
 export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13 };
 export const WALLS = new Set(['fence', 'wall', 'gate']);
-const BIG = new Set(['horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout']);
+const HUGE = new Set(['devi', 'veshapi', 'b_lord']);
+const BIG = new Set(['horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout', 'b_cav', 'b_lord', 'b_arch', 'devi', 'veshapi']);
 
 // ---- view rotation (0..3 quarter turns) ----
 export const VIEW = { r: 0, W: 320, H: 280 };
@@ -1086,6 +1087,95 @@ export class Renderer {
         const a = -0.7 + work * 0.9; g.strokeStyle = '#e8e8e8'; g.lineWidth = 1.7; g.beginPath(); g.moveTo(4, -14); g.lineTo(4 + Math.cos(a) * 12, -14 + Math.sin(a) * 12); g.stroke();
         return true;
       }
+      // ---- boss armies: headgear and weapons by the boss of the day (this.bossK) ----
+      case 'b_cav': case 'b_lord': case 'b_arch': case 'b_inf': {
+        const K = this.bossK || 'shah', lord = u.type === 'b_lord', mounted = u.type !== 'b_inf' && !(u.type === 'b_arch' && K !== 'mongol');
+        if (lord) { g.save(); g.scale(1.3, 1.3); }
+        if (mounted) this.horse(g, t, u.moving, lord ? '#e8e0d0' : K === 'mongol' ? '#8a6a44' : '#4a2e1a', lord ? '#c9a030' : color);
+        const y0 = mounted ? -13 : 0;
+        g.save(); g.translate(mounted ? -1 : 0, y0);
+        const robe = K === 'mongol' ? '#6a5a40' : K === 'jalal' ? '#e8e2d0' : shade(color, 1.05);
+        this.body(g, robe, mounted ? 0 : walk, { noBeard: false });
+        // headgear
+        if (K === 'shah') { // qizilbash: red cap rising from a white turban
+          g.fillStyle = '#f2ede2'; g.beginPath(); g.ellipse(0, -24, 4.6, 2.2, 0, 0, 7); g.fill();
+          g.fillStyle = '#c22a22'; g.fillRect(-1.3, -32, 2.6, 8); g.beginPath(); g.arc(0, -32, 1.3, 0, 7); g.fill();
+        } else if (K === 'jalal') { // green-and-white turban
+          g.fillStyle = '#f2ede2'; g.beginPath(); g.ellipse(0, -24.5, 4.4, 3, 0, 0, 7); g.fill();
+          g.fillStyle = '#2f7a3a'; g.beginPath(); g.ellipse(0, -26, 2.6, 1.8, 0, 0, 7); g.fill();
+        } else { // mongol: fur-rimmed pointed hat
+          g.fillStyle = '#6a4a2a'; g.fillRect(-4.2, -25, 8.4, 2.4);
+          g.fillStyle = '#3a4a7a'; g.beginPath(); g.moveTo(-3.4, -25); g.lineTo(0, -31); g.lineTo(3.4, -25); g.closePath(); g.fill();
+        }
+        if (lord) { g.fillStyle = '#e8c040'; g.beginPath(); g.moveTo(-1, -31); g.lineTo(0, -36); g.lineTo(1, -31); g.fill(); g.fillStyle = '#e04040'; g.beginPath(); g.arc(0, -36, 1.1, 0, 7); g.fill(); } // plume
+        // weapons
+        if (u.type === 'b_arch') {
+          if (K === 'shah') { g.strokeStyle = '#3a2a1a'; g.lineWidth = 1.8; g.beginPath(); g.moveTo(-2, -15); g.lineTo(14, -19 - work * 2); g.stroke(); if (u.working && Math.sin(t * 6) > 0.85) { g.fillStyle = 'rgba(240,220,160,0.9)'; g.beginPath(); g.arc(15, -19, 2.4, 0, 7); g.fill(); } } // tufang (long musket)
+          else { g.strokeStyle = '#5a3a1a'; g.lineWidth = 1.4; g.beginPath(); g.arc(5, -15, 6.5, -1.3, 1.3); g.stroke(); g.strokeStyle = 'rgba(240,240,240,0.8)'; g.lineWidth = 0.6; g.beginPath(); g.moveTo(5 + Math.cos(-1.3) * 6.5, -15 + Math.sin(-1.3) * 6.5); g.lineTo(5 - work * 3, -15); g.lineTo(5 + Math.cos(1.3) * 6.5, -15 + Math.sin(1.3) * 6.5); g.stroke(); }
+        } else { // curved sabre (shamshir) / mongol lance
+          if (K === 'mongol' && !lord) { g.strokeStyle = '#7a5230'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-4, -18); g.lineTo(18, -24 + work * 3); g.stroke(); g.fillStyle = '#ddd'; g.beginPath(); g.moveTo(18, -24 + work * 3); g.lineTo(15, -22 + work * 3); g.lineTo(15.5, -25.5 + work * 3); g.fill(); }
+          else { const a = -1.1 + work * 1.0; g.strokeStyle = '#e8e8ec'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(4, -14); g.quadraticCurveTo(4 + Math.cos(a - 0.3) * 7, -14 + Math.sin(a - 0.3) * 7, 4 + Math.cos(a) * 12, -14 + Math.sin(a) * 12); g.stroke(); }
+          if (u.type === 'b_inf') { g.fillStyle = shade(color, 0.85); g.strokeStyle = '#c9a030'; g.lineWidth = 1; g.beginPath(); g.arc(-5.5, -13, 4.4, 0, 7); g.fill(); g.stroke(); }
+        }
+        g.restore();
+        if (lord) { // standard-bearer pole with a banner in the boss colour
+          g.strokeStyle = '#3a2a1a'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(-6, -18); g.lineTo(-6, -52); g.stroke();
+          const fl = Math.sin(t * 5) * 1.5; g.fillStyle = color; g.beginPath(); g.moveTo(-6, -52); g.lineTo(-20, -50 + fl); g.lineTo(-18, -44 + fl); g.lineTo(-6, -42); g.closePath(); g.fill();
+          g.fillStyle = '#e8c040'; g.beginPath(); g.arc(-12, -47 + fl / 2, 1.8, 0, 7); g.fill();
+          g.restore();
+        }
+        return true;
+      }
+      case 'kaji': { // ქაჯი: small dark imp with long ears and red eyes
+        const hop = u.moving ? Math.abs(Math.sin(t * 14)) * 3 : 0;
+        g.translate(0, -hop);
+        g.strokeStyle = '#2a2030'; g.lineWidth = 2; leg(-2, 0); leg(2, 3);
+        g.fillStyle = '#3a2e44'; g.beginPath(); g.ellipse(0, -13, 5, 6, 0, 0, 7); g.fill();
+        g.beginPath(); g.arc(0, -21, 4, 0, 7); g.fill();
+        g.beginPath(); g.moveTo(-3, -23); g.lineTo(-8, -29); g.lineTo(-1.5, -24.5); g.fill(); g.beginPath(); g.moveTo(3, -23); g.lineTo(8, -29); g.lineTo(1.5, -24.5); g.fill();
+        g.fillStyle = '#ff3a2a'; g.fillRect(-2.2, -22, 1.4, 1.2); g.fillRect(0.8, -22, 1.4, 1.2);
+        g.strokeStyle = '#3a2e44'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(-4, -10); g.quadraticCurveTo(-10, -8, -9, -3); g.stroke(); // tail
+        const a = -0.6 + work * 1.2; g.strokeStyle = '#9a9aa0'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(4, -14); g.lineTo(4 + Math.cos(a) * 6, -14 + Math.sin(a) * 6); g.stroke();
+        return true;
+      }
+      case 'devi': { // დევი: three-headed giant with a tree-trunk club
+        g.save(); g.scale(2.1, 2.1);
+        const sw = u.moving ? Math.sin(t * 7) : 0;
+        g.strokeStyle = '#5a4a3a'; g.lineWidth = 4; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(-3, -12); g.lineTo(-4 - sw * 2, 0); g.moveTo(3, -12); g.lineTo(4 + sw * 2, 0); g.stroke(); g.lineCap = 'butt';
+        g.fillStyle = '#6e5a46'; g.beginPath(); g.ellipse(0, -19, 8, 9, 0, 0, 7); g.fill(); // torso
+        g.fillStyle = '#5a3a22'; g.fillRect(-8, -14, 16, 4); // hide belt
+        g.fillStyle = 'rgba(0,0,0,0.18)'; g.beginPath(); g.ellipse(3, -18, 5, 8, 0, -1.5, 1.5); g.fill();
+        for (const [hx, hy, r] of [[-5.5, -29, 3.4], [0, -31, 4], [5.5, -29, 3.4]]) { // three heads
+          g.fillStyle = '#7a6650'; g.beginPath(); g.arc(hx, hy, r, 0, 7); g.fill();
+          g.fillStyle = '#3a2a1a'; g.beginPath(); g.arc(hx, hy - r * 0.4, r * 0.9, Math.PI, 0); g.fill(); // shaggy hair
+          g.fillStyle = '#ffd24a'; g.fillRect(hx - 1.6, hy - 0.5, 1.1, 1); g.fillRect(hx + 0.6, hy - 0.5, 1.1, 1);
+          g.fillStyle = '#e8e0c8'; g.fillRect(hx - 1.2, hy + 1.6, 0.8, 1.2); g.fillRect(hx + 0.5, hy + 1.6, 0.8, 1.2); // tusks
+        }
+        const a = -1.9 + work * 1.6; // club
+        g.strokeStyle = '#4a3018'; g.lineWidth = 3.4; g.beginPath(); g.moveTo(7, -20); g.lineTo(7 + Math.cos(a) * 17, -20 + Math.sin(a) * 17); g.stroke();
+        g.fillStyle = '#5a3a1e'; g.beginPath(); g.arc(7 + Math.cos(a) * 17, -20 + Math.sin(a) * 17, 3.6, 0, 7); g.fill();
+        g.restore();
+        return true;
+      }
+      case 'veshapi': { // ვეშაპი: green dragon, wings beating, breathes fire when it attacks
+        g.save(); g.scale(1.6, 1.6);
+        const flap = Math.sin(t * 6), lift = -10 + Math.sin(t * 2) * 1.5;
+        g.translate(0, lift);
+        g.fillStyle = 'rgba(0,0,0,0.0)';
+        g.fillStyle = '#3e6a3a'; g.beginPath(); g.moveTo(-2, -8); g.lineTo(-12, -22 - flap * 8); g.lineTo(-16, -10 - flap * 4); g.lineTo(-6, -4); g.closePath(); g.fill(); // far wing
+        g.strokeStyle = '#3e6a3a'; g.lineWidth = 3; g.beginPath(); g.moveTo(-6, -4); g.quadraticCurveTo(-16, 0, -20, -6 + Math.sin(t * 4) * 2); g.stroke(); // tail
+        g.fillStyle = '#4f8a46'; g.beginPath(); g.ellipse(0, -5, 9, 4.5, -0.15, 0, 7); g.fill(); // body
+        g.fillStyle = '#c8d890'; g.beginPath(); g.ellipse(1, -3, 6, 1.8, -0.15, 0, Math.PI); g.fill(); // belly
+        g.strokeStyle = '#4f8a46'; g.lineWidth = 3.2; g.beginPath(); g.moveTo(6, -7); g.quadraticCurveTo(11, -14, 14, -16); g.stroke(); // neck
+        g.fillStyle = '#4f8a46'; g.beginPath(); g.ellipse(16, -17, 4, 2.6, 0.3, 0, 7); g.fill(); // head
+        g.fillStyle = '#e8e0b0'; g.beginPath(); g.moveTo(14, -19); g.lineTo(12, -23); g.lineTo(15.5, -19.5); g.fill(); // horn
+        g.fillStyle = '#ffd040'; g.fillRect(16.5, -18.4, 1.2, 1);
+        g.fillStyle = '#5ea054'; g.beginPath(); g.moveTo(2, -8); g.lineTo(-6, -26 - flap * 9); g.lineTo(-10, -12 - flap * 4); g.lineTo(-1, -5); g.closePath(); g.fill(); // near wing
+        if (u.working) { for (const [c, l, w] of [['rgba(255,120,30,0.85)', 14, 3.5], ['rgba(255,220,90,0.9)', 9, 2]]) { const f = Math.sin(t * 30) * 1.5; g.fillStyle = c; g.beginPath(); g.moveTo(19, -16); g.lineTo(19 + l, -14 - w + f); g.lineTo(19 + l, -14 + w + f); g.closePath(); g.fill(); } }
+        g.restore();
+        return true;
+      }
       case 'aznauri': { // armoured noble cavalry with caparison
         this.horse(g, t, u.moving, '#5a3a22', null);
         g.fillStyle = color; g.beginPath(); g.moveTo(-11, -15); g.lineTo(11, -15); g.lineTo(12, -8); g.lineTo(-12, -8); g.closePath(); g.fill(); // caparison
@@ -1168,10 +1258,10 @@ export class Renderer {
     const period = moving ? 0.5236 : working ? 0.785 : 1;
     const phase = ((this.time + (u.id % 10) * 0.37) % period) / period;
     const frame = (moving || working) ? Math.floor(phase * 8) : 0;
-    const key = u.type + color + (u.face || 1) + (moving ? 'm' : '') + (working ? 'w' + (u.task || 0) : '') + frame + (u.carry || '');
+    const key = u.type + color + (u.face || 1) + (moving ? 'm' : '') + (working ? 'w' + (u.task || 0) : '') + frame + (u.carry || '') + (u.type[1] === '_' ? this.bossK : '');
     let s = this.spriteCache.get(key);
     if (!s) {
-      const big = BIG.has(u.type), w = big ? 72 : 48, h = big ? 64 : 48, ax = w / 2, ay = h - 10;
+      const huge = HUGE.has(u.type), big = BIG.has(u.type), w = huge ? 130 : big ? 72 : 48, h = huge ? 140 : big ? 64 : 48, ax = w / 2, ay = h - (huge ? 20 : 10);
       const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
       const g = cv.getContext('2d'); g.translate(ax, ay);
       const saved = VIEW.r; VIEW.r = 0;

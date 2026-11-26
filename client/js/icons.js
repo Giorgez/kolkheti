@@ -122,6 +122,18 @@ Object.assign(SVG, {
   close: `<path d="M16 16 L48 48 M48 16 L16 48" stroke="#e8c46a" stroke-width="7" stroke-linecap="round"/>`,
   gear: `<circle cx="32" cy="32" r="12" fill="none" stroke="#e8c46a" stroke-width="7"/><g stroke="#e8c46a" stroke-width="7" stroke-linecap="round">${[0, 45, 90, 135, 180, 225, 270, 315].map(a => { const r = a * Math.PI / 180; return `<path d="M${32 + Math.cos(r) * 18} ${32 + Math.sin(r) * 18} L${32 + Math.cos(r) * 25} ${32 + Math.sin(r) * 25}"/>`; }).join('')}</g>`,
 });
+Object.assign(SVG, {
+  wx_clear: `<circle cx="32" cy="32" r="12" fill="#f4c542"/><g stroke="#f4c542" stroke-width="5" stroke-linecap="round">${[0, 45, 90, 135, 180, 225, 270, 315].map(a => { const r = a * Math.PI / 180; return `<path d="M${32 + Math.cos(r) * 18} ${32 + Math.sin(r) * 18} L${32 + Math.cos(r) * 26} ${32 + Math.sin(r) * 26}"/>`; }).join('')}</g>`,
+  wx_rain: `<path d="M16 34 a10 10 0 0 1 4 -19 a13 13 0 0 1 24 2 a9 9 0 0 1 4 17 z" fill="#c6d2de"/><g stroke="#6fb0ff" stroke-width="4" stroke-linecap="round"><path d="M20 42 l-3 9"/><path d="M32 42 l-3 9"/><path d="M44 42 l-3 9"/><path d="M26 52 l-2 6"/><path d="M38 52 l-2 6"/></g>`,
+  wx_snow: `<g stroke="#e8f2ff" stroke-width="4.5" stroke-linecap="round">${[0, 60, 120].map(a => { const r = a * Math.PI / 180, c = Math.cos(r) * 22, d = Math.sin(r) * 22; return `<path d="M${32 - c} ${32 - d} L${32 + c} ${32 + d}"/>`; }).join('')}</g><circle cx="32" cy="32" r="5" fill="#9fc6ff"/>`,
+  wx_wind: `<g fill="none" stroke="#dfe8ee" stroke-width="5" stroke-linecap="round"><path d="M8 24 H40 a7 7 0 1 0 -7 -7"/><path d="M8 34 H50 a7 7 0 1 1 -7 7"/><path d="M8 44 H28"/></g>`,
+  road: `<path d="M8 56 L26 8 H38 L56 56 Z" fill="#b8996a"/><g fill="#8f7854"><circle cx="30" cy="20" r="3"/><circle cx="36" cy="34" r="3.5"/><circle cx="26" cy="44" r="4"/></g>`,
+  bridge: `<rect x="2" y="40" width="60" height="18" fill="#3a7cb8"/><path d="M4 40 Q32 14 60 40" fill="none" stroke="#9a6a3c" stroke-width="8"/><path d="M4 30 Q32 6 60 30" fill="none" stroke="#5a3a1e" stroke-width="3"/>`,
+  post: `<g stroke="#6e4a2a" stroke-width="5"><path d="M18 60 L24 22"/><path d="M46 60 L40 22"/><path d="M20 46 L44 32 M44 46 L20 32"/></g><rect x="16" y="16" width="32" height="8" fill="#a87648"/><path d="M12 18 L32 4 L52 18 Z" fill="#6a4a2a"/>`,
+  well: `<ellipse cx="32" cy="50" rx="18" ry="7" fill="#a89c84"/><rect x="14" y="38" width="36" height="12" fill="#c9bea6"/><ellipse cx="32" cy="38" rx="18" ry="7" fill="#2a4a6a"/><g stroke="#5a3a1e" stroke-width="4"><path d="M16 38 V14 M48 38 V14"/></g><path d="M10 16 L32 4 L54 16 Z" fill="#9a4a2a"/>`,
+  campfire: `<g stroke="#6e4a2a" stroke-width="6" stroke-linecap="round"><path d="M14 56 L50 44"/><path d="M14 44 L50 56"/></g><path d="M32 48 C18 40 24 24 30 12 C34 22 44 26 40 38 C46 34 46 28 46 26 C52 38 46 50 32 48 Z" fill="#ff8a2a"/><path d="M32 48 C26 44 28 34 32 28 C36 36 40 40 32 48 Z" fill="#ffe070"/>`,
+  sign: `<path d="M30 60 V6" stroke="#5a3a1e" stroke-width="6"/><path d="M33 12 H52 L58 19 L52 26 H33 Z" fill="#b8884e"/><path d="M27 32 H12 L6 39 L12 46 H27 Z" fill="#a07040"/>`,
+});
 SVG.atk1 = SVG.atk2 = SVG.atk3 = SVG.atk;
 SVG.banners = SVG.flag; SVG.royalsteel = SVG.atk; SVG.irrigation = SVG.plough; SVG.wheelbarrow = SVG.basket;
 SVG.arm1 = SVG.arm2 = SVG.arm3 = SVG.arm;

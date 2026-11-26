@@ -22,6 +22,14 @@ export const UNITS = {
   bandit: { cls: 'inf', hp: 60, atk: 7, range: 0.9, cd: 1.4, speed: 1.6, sight: 7, loot: 25, wild: true, hunts: true },
   scout: { cls: 'cav', hp: 45, atk: 0, range: 0.9, cd: 1.5, speed: 2.9, sight: 18, cost: { f: 60, g: 30 }, time: 18, bvs: 0 },
   goldram: { cls: 'animal', hp: 140, atk: 0, range: 0.9, cd: 1.5, speed: 2.2, sight: 8, food: 0, wild: true },
+  // boss armies (owned by the "boss" system player, started by the admin). They never damage town halls.
+  b_cav: { cls: 'cav', hp: 100, atk: 9, range: 0.9, cd: 1.6, speed: 2.3, sight: 8, bvs: 1.3, armor: 1, boss: true },
+  b_arch: { cls: 'arch', hp: 45, atk: 6, range: 5, cd: 1.8, speed: 2.0, sight: 8, bvs: 0.4, boss: true },
+  b_inf: { cls: 'inf', hp: 80, atk: 9, range: 0.9, cd: 1.4, speed: 1.5, sight: 7, bvs: 1.6, armor: 1, boss: true },
+  b_lord: { cls: 'cav', hp: 1600, atk: 24, range: 1.2, cd: 1.5, speed: 2.0, sight: 9, bvs: 3, armor: 4, boss: true, lord: true },
+  devi: { cls: 'inf', hp: 2600, atk: 40, range: 1.5, cd: 2.2, speed: 1.3, sight: 9, bvs: 4, armor: 5, boss: true, lord: true },
+  kaji: { cls: 'inf', hp: 40, atk: 6, range: 0.9, cd: 1.1, speed: 2.0, sight: 7, bvs: 1, boss: true },
+  veshapi: { cls: 'cav', hp: 1500, atk: 16, range: 4, cd: 2, speed: 1.8, sight: 9, bvs: 2.5, armor: 3, boss: true, firebreath: true },
 };
 export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
 export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram'];
@@ -62,7 +70,15 @@ export const BUILDINGS = {
   sign: { size: 1, hp: 100, cost: { w: 20 }, time: 5, limit: 5, sign: true, small: true },      // ნიშანი: new units gather here, label on the map
 };
 // events, started by the admin. top 3 by score get a gift box, an upgrade card offer and a title for the week
-export const EVENTS = { bandits: { min: 60 }, fleece: { min: 60 }, festival: { min: 60 }, fair: { min: 60 } };
+export const EVENTS = { bandits: { min: 60 }, fleece: { min: 60 }, festival: { min: 60 }, fair: { min: 60 },
+  shah: { min: 45, boss: true }, jalal: { min: 45, boss: true }, mongol: { min: 60, boss: true }, devi: { min: 45, boss: true } };
+// boss armies: where they come from (dir), colour, and the mix of troops per 8 soldiers of strength
+export const BOSSES = {
+  shah: { year: 1616, dir: [1, 0.2], color: '#9c2a24', lord: 'b_lord', mix: { b_cav: 4, b_arch: 2, b_inf: 2 } },      // შაჰ-აბასი, კახეთი
+  jalal: { year: 1226, dir: [0.2, 1], color: '#2f6b3a', lord: 'b_lord', mix: { b_cav: 5, b_arch: 3 } },                 // ჯალალ ად-დინი, თბილისი
+  mongol: { year: 1236, dir: [1, 0], color: '#2b3550', lord: 'b_lord', mix: { b_arch: 5, b_cav: 3 }, edge: true, waves: true }, // მონღოლთა ურდო
+  devi: { year: 0, dir: [-0.1, -1], color: '#4a2a5a', lord: 'devi', mix: { kaji: 8 }, dragon: 3 },                      // დევი და ვეშაპი
+};
 // cosmetics: bought with real money (bank transfer, approved by the admin); owned forever, survive wipes
 export const SHOP = {
   skin_svan: { k: 'skin', gel: 6 }, skin_royal: { k: 'skin', gel: 10 }, skin_colchis: { k: 'skin', gel: 6 },
@@ -71,6 +87,8 @@ export const SHOP = {
   fr_wood: { k: 'frame', gel: 2 }, fr_gold: { k: 'frame', gel: 4 }, fr_royal: { k: 'frame', gel: 6 },
   pass: { k: 'pass', gel: 5, days: 7 }, // season pass: +1 gift box a day + pass banner and frame for a week
 };
+// weather: chance of each kind when the sky changes on its own
+export const WEATHER = { clear: 40, rain: 25, wind: 20, snow: 15 };
 export const DECOS = Object.keys(BUILDINGS).filter(k => BUILDINGS[k].deco);
 
 // Upgrades. req = must be researched first.
@@ -129,6 +147,8 @@ export const RULES = {
   revealSec: 120,
   truceGold: 1000, truceMin: 60, truceCooldownMin: 5,  // ზავი: 1 hour of protection for 1000 gold
   maxDecos: 15, mineEvery: 10,
+  weatherMin: [20, 40],   // automatic weather changes every 20–40 minutes
+  rainFarm: 0.1, rainRange: 0.85, snowSpeed: 0.85, windMiss: 0.12,
   maxBridge: 12, wellRadius: 6, wellBonus: 0.1, fireRadius: 4, fireHeal: 1, signLen: 24,                          // mine: each worker gives 1 gold + 2 stone every 10 s
 };
 

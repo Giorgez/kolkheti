@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
-import { TECH_LIST } from './defs.js';
+import { TECH_LIST, UNITS } from './defs.js';
 import { W, H, CITIES, REGIONS } from './map.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -232,6 +232,7 @@ async function handle(c, m) {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
       players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
+      wx: [game.wx.k, game.wx.ang],
     });
     c.plAt = c.mmAt = -1e9;
     sendMe(c, p);
@@ -307,10 +308,12 @@ function adminCmd(c, p, m) {
     case 'save': save(); ok('save'); break;
     case 'restart': ok('restart'); setTimeout(shutdown, 500); break;
     case 'wipe': doWipe(); break;
-    case 'event': ok(JSON.stringify(game.startEvent(String(m.k || ''), Math.max(5, Math.min(240, m.min | 0 || 60))))); break;
+    case 'event': { const r = game.startEvent(String(m.k || ''), Math.max(5, Math.min(240, m.min | 0 || 60)), { target: m.target | 0, str: m.str | 0, gold: m.gold | 0 }); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('event'); break; }
+    case 'boss': { const r = game.bossCmd(String(m.b || ''), m); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('boss'); break; }
     case 'eventEnd': game.endEvent(); ok('end'); break;
     case 'grant': if (who && game.grantItem(who, String(m.item || ''))) ok('grant'); break;
     case 'reqs': send(c.ws, { t: 'reqs', list: [...game.players.values()].filter(q => q.shopReq).map(q => [q.id, q.name, q.shopReq.item, q.shopReq.at]) }); break;
+    case 'weather': if (game.setWeather(String(m.k), Math.max(1, Math.min(240, +m.min || 30)), true)) ok('weather'); break;
     case 'bolt': { // ⚡ lightning destroys one building
       const b = game.ents.get(m.id | 0);
       if (b && b.k === 'b') { game.events.push({ e: 'bolt', x: b.x + b.size / 2, y: b.y + b.size / 2 }); game.removeEnt(b, 0); }
@@ -353,7 +356,9 @@ process.on('uncaughtException', (e) => { console.error('uncaught', e && e.stack 
 process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
 
 function broadcast() {
+  const wxNews = game.weatherNews;
   if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'event', ...n }); }
+  if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'boss', ...n }); }
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
   let pl = null;
@@ -386,9 +391,13 @@ function broadcast() {
     if (sendPl) { msg.pl = pl; msg.co = game.cityOwner; c.plAt = tickN; }
     if (sendMM) { msg.mm = game.minimap(p); c.mmAt = tickN; }
     if (p._rv && (p._rv.length || c.rvSent)) { msg.rv = p._rv; c.rvSent = p._rv.length > 0; }
+    if (tickN % 10 === 0 || game.weatherNews) msg.wx = [game.wx.k, Math.round(game.wx.ang * 100) / 100];
+    if (game.boss && tickN % 10 === 0) { const b = game.boss, l = game.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (game.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
     if (game.event && tickN % 10 === 0) { const ev = game.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[p.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(game.players.get(+id) || {}).name || '?', v])]; }
+    if (wxNews) msg.wxn = wxNews;
     send(c.ws, msg);
   }
+  if (wxNews) game.weatherNews = null;
 }
 
 function shutdown() { console.log('saving…'); try { save(); } catch (e) { console.error(e); } process.exit(0); }
