@@ -6,6 +6,7 @@ import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMo
 import { Weather } from './weather.js';
 import { icon as art, ico, TIER } from './icons.js';
 import { drawGeorgia } from './georgia.js';
+import { menuArt } from './menuart.js';
 
 const $ = (id) => document.getElementById(id);
 // touch devices: phones & tablets
@@ -128,6 +129,25 @@ function onMsg(m) {
   }
 }
 
+function showTip(el) {
+  const t = $('tip'); t.innerHTML = el.dataset.tip; t.classList.remove('hidden');
+  const r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+  t.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px';
+  t.style.top = Math.max(6, r.top - h - 8) + 'px';
+}
+function hideTip() { const t = $('tip'); if (t) t.classList.add('hidden'); }
+function updateIdleBar() {
+  const v = (S.idle[0] || []).length / 3, m = (S.idle[1] || []).length / 3;
+  $('idle-v').classList.toggle('hidden', !v); $('idle-m').classList.toggle('hidden', !m);
+  $('idle-v').innerHTML = `<img src="${icon('villager')}"><b>${v}</b>`; $('idle-m').innerHTML = `<img src="${icon('swordsman')}"><b>${m}</b>`;
+}
+function tileState(id, on, txt) { const b = $(id); if (!b) return; b.classList.toggle('off', !on); const st = b.querySelector('.mstate'); if (st) st.textContent = txt || (on ? KA.menu.on : KA.menu.off); }
+function renderLog() {
+  if ($('logdlg').classList.contains('hidden')) return;
+  const now = Date.now();
+  $('log-list').innerHTML = S.log.length ? S.log.map((l, i) => { const a = Math.round((now - l.at) / 1000); const ago = a < 60 ? a + 'წმ' : Math.floor(a / 60) + 'წთ'; return `<div class="logrow ${l.kind}"><span class="ago">${ago} ${KA.log.ago}</span><span class="txt">${esc(l.text)}</span>${l.x != null ? `<button data-log="${i}">${KA.log.go}</button>` : ''}</div>`; }).join('') : `<p class="muted">${KA.log.empty}</p>`;
+  $('log-list').querySelectorAll('[data-log]').forEach(b => b.onclick = () => { const l = S.log[+b.dataset.log]; closeOverlays(); centerOn(l.x, l.y); });
+}
 // event log: last 20 things that happened (attacks are clickable and jump the camera there)
 S.log = [];
 function logEvent(text, x, y, kind = '') {
@@ -217,7 +237,7 @@ function onSnap(m) {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
       const wasDone = e.progress >= 100;
-      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '' });
+      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '', rep: r[12] != null ? UNIT_TYPES[r[12]] : null });
       if (e.owner === S.me && e.housed && now - S.lastHousedToast > 20000) { S.lastHousedToast = now; toast(KA.housed, 'warn'); voice('housed'); }
       void wasDone;
     }
@@ -229,9 +249,12 @@ function onSnap(m) {
   if (m.bs) S.bs = m.bs; else if (m.evt && !EVENTS[m.evt[0]].boss) S.bs = null;
   R.bossK = (S.bs && S.bs[0]) || (S.evt && S.evt[0]) || R.bossK;
   if (m.wx) setWeather(m.wx[0], m.wx[1], !!m.wxn);
-  if (m.nb) { if (!WALLS.has(m.nb)) { sfx(m.nb === 'church' ? 'bell' : 'built'); voice('built'); toast(`${KA.blds[m.nb]} ${KA.built}`); } else sfx('place'); }
-  if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); }
-  if (m.nr) { sfx('research'); voice('research'); toast(m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`); }
+  if (m.nb) { if (!WALLS.has(m.nb) && !BUILDINGS[m.nb].tile) { sfx(m.nb === 'church' ? 'bell' : 'built'); voice('built'); toast(`${KA.blds[m.nb]} ${KA.built}`); logEvent(`${KA.blds[m.nb]} ${KA.built}`); } else sfx('place'); }
+  if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); logEvent(`${KA.units[m.nt]} — ${KA.log.trained}`); }
+  if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
+  if (m.idl) S.idle = m.idl;
+  if (S.pendSel && now < S.pendSel.until) { for (const id of S.pendSel.ids) if (S.ents.has(id)) S.sel.add(id); updatePanel(true); } else S.pendSel = null;
+  if (S.groups) for (const ids of Object.values(S.groups)) for (const id of ids) { const e = S.ents.get(id); if (e) S.gpos[id] = [e.x, e.y]; }
   if (m.n) {
     const n = m.n;
     if (n.e === 'decay') { sfx('alarm'); toast(KA.decayWarn, 'warn'); }
@@ -246,7 +269,11 @@ function onSnap(m) {
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
   if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   if (m.n && m.n.e === 'underAttack') S.fightAt = now;
-  if (m.n && m.n.e === 'underAttack') { sfx('alarm'); voice('under_attack'); toast(KA.underAttack, 'warn'); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
+  if (m.n && m.n.e === 'underAttack') {
+    const { x, y } = m.n; S.lastAttack = [x, y];
+    sfx('alarm'); voice('under_attack'); toast(KA.underAttack + ' — ' + KA.log.go + ' ▸', 'warn', () => centerOn(x, y)); S.pings.push({ x, y, t: now });
+    logEvent(KA.log.attack, x, y, 'attack');
+  }
   updateTop();
   updatePanel();
 }
@@ -349,7 +376,13 @@ addEventListener('keydown', e => {
   if (e.key === 'Enter') { $('chat-input').focus(); e.preventDefault(); }
   else if (e.key === 'Escape') { if (S.build) { S.build = null; S.lineStart = null; } else S.sel.clear(); closeOverlays(); updatePanel(true); }
   else if (e.code === 'KeyH') { if (S.home) centerOn(S.home[0], S.home[1]); }
-  else if (e.code === 'Period') idleVillager();
+  else if (e.code === 'Period') idleJump(0);
+  else if (e.code === 'Comma') idleJump(1);
+  else if (e.code === 'Space') { if (S.lastAttack) centerOn(S.lastAttack[0], S.lastAttack[1]); e.preventDefault(); }
+  else if (e.code === 'KeyL') { openDlg('logdlg'); renderLog(); }
+  else if (e.key === 'F1' || e.key === '?') { openDlg('keysdlg'); e.preventDefault(); }
+  else if (/^Digit[1-9]$/.test(e.code) && (e.ctrlKey || e.altKey || e.metaKey)) { setGroup(+e.code[5]); e.preventDefault(); }
+  else if (/^Digit[1-9]$/.test(e.code) && S.groups[+e.code[5]] && S.groups[+e.code[5]].length) recallGroup(+e.code[5]);
   else if (e.code === 'KeyR') rotateView(e.shiftKey ? -1 : 1);
   else if (e.code === 'KeyM') openGeorgia();
   else if (e.key === 'Delete') { for (const id of S.sel) send({ t: 'del', id }); }
@@ -491,11 +524,31 @@ function ghost() {
   return { x, y, s, ok };
 }
 
-function idleVillager() {
-  const idle = [...S.ents.values()].filter(e => e.k === 'u' && e.owner === S.me && e.type === 'villager' && e.st === 0);
-  if (!idle.length) return;
-  const e = idle[(idleVillager.i = ((idleVillager.i || 0) + 1)) % idle.length];
-  S.sel.clear(); S.sel.add(e.id); centerOn(e.rx, e.ry); updatePanel(true);
+S.groups = {}; S.gpos = {}; S.idle = [[], []];
+function idleJump(kind) { // kind 0 = villagers, 1 = soldiers (lists come from the server: id, x, y ...)
+  const l = S.idle[kind] || []; if (!l.length) { toast(kind ? KA.idleM : KA.idleV); return; }
+  const n = l.length / 3, i = (idleJump['i' + kind] = ((idleJump['i' + kind] || 0) + 1)) % n;
+  const id = l[i * 3], x = l[i * 3 + 1], y = l[i * 3 + 2];
+  S.sel.clear(); if (S.ents.has(id)) S.sel.add(id); else S.pendSel = { ids: [id], until: performance.now() + 2500 };
+  centerOn(x, y); updatePanel(true); sfx('click');
+}
+function idleVillager() { idleJump(0); }
+function setGroup(n) {
+  const ids = selectedOwn().map(e => e.id); if (!ids.length) return;
+  S.groups[n] = ids; for (const id of ids) { const e = S.ents.get(id); if (e) S.gpos[id] = [e.x, e.y]; }
+  toast(KA.groupSet.replace('{n}', n)); sfx('ack');
+}
+function recallGroup(n) {
+  const ids = S.groups[n] || []; const now = performance.now();
+  const here = ids.filter(id => S.ents.has(id));
+  const again = recallGroup.last === n && now - (recallGroup.at || 0) < 400; recallGroup.last = n; recallGroup.at = now;
+  S.sel.clear(); for (const id of here) S.sel.add(id);
+  if (again || !here.length) { // centre on the group (last known positions)
+    const pts = ids.map(id => { const e = S.ents.get(id); return e ? [e.rx, e.ry] : S.gpos[id]; }).filter(Boolean);
+    if (pts.length) centerOn(pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length);
+    S.pendSel = { ids, until: now + 2500 };
+  }
+  updatePanel(true); sfx('click');
 }
 
 // ---------------- touch controls ----------------
@@ -590,8 +643,9 @@ $('btn-chat').onclick = () => { document.body.classList.toggle('chat-open'); if 
 $('rotate-ok').onclick = () => { $('rotate').classList.add('dismissed'); };
 
 // ---------------- UI ----------------
-function toast(text, kind = '') {
-  const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = text;
+function toast(text, kind = '', onClick = null) {
+  const d = document.createElement('div'); d.className = 'toast ' + kind + (onClick ? ' click' : ''); d.textContent = text;
+  if (onClick) d.onclick = () => { onClick(); d.remove(); };
   $('toasts').appendChild(d);
   setTimeout(() => d.classList.add('out'), 2600); setTimeout(() => d.remove(), 3200);
   while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
@@ -715,11 +769,14 @@ function updatePanel(force) {
     info.appendChild(box);
   }
   let hot = 1;
-  const btn = (label, img, cost, fn, title = '') => {
+  const btn = (label, img, cost, fn, title = '', extra = '') => {
     const b = document.createElement('button'); if (hot <= 9) b.dataset.hot = hot;
-    b.innerHTML = `${img ? `<img src="${img}">` : ''}<span class="lbl">${label}</span>${cost ? `<span class="cost">${cost}</span>` : ''}${hot <= 9 ? `<kbd>${hot}</kbd>` : ''}`; hot++;
-    b.title = title; b.onclick = () => { initAudio(); sfx('click'); fn(); }; act.appendChild(b);
+    b.innerHTML = `${img ? `<img src="${img}">` : ''}<span class="lbl">${label}</span>${cost ? `<span class="cost">${cost}</span>` : ''}${hot <= 9 ? `<kbd>${hot}</kbd>` : ''}`;
+    // rich tooltip: name, cost, what it does, hotkey
+    b.dataset.tip = `<b>${label}</b>${cost ? `<div class="tcost">${cost}</div>` : ''}${title ? `<div>${title}</div>` : ''}${extra ? `<div class="muted">${extra}</div>` : ''}${hot <= 9 ? `<div class="muted">${KA.hotkeyWord}: <kbd>${hot}</kbd></div>` : ''}`; hot++;
+    b.onclick = (ev) => { initAudio(); sfx('click'); hideTip(); fn(ev); }; act.appendChild(b);
     if (title) b.oncontextmenu = (ev) => { ev.preventDefault(); toast(`${label.replace(/<[^>]+>/g, '')}: ${title}`); };
+    if (!TOUCH) { b.onmouseenter = () => showTip(b); b.onmouseleave = hideTip; }
     return b;
   };
   const vills = own.filter(e => e.k === 'u' && e.type === 'villager');
@@ -734,7 +791,14 @@ function updatePanel(force) {
     btn(KA.signName, icon('sign'), '', () => { const v = prompt(KA.signAsk, sg.label || ''); if (v !== null) send({ t: 'sign', id: sg.id, text: v.slice(0, RULES.signLen) }); });
   }
   if (own.length === 1 && own[0].k === 'b' && own[0].progress >= 100 && BUILDINGS[own[0].type].trains) {
-    for (const t of BUILDINGS[own[0].type].trains) btn(KA.units[t], icon(t), costStr(UNITS[t].cost), () => send({ t: 'train', id: own[0].id, type: t }), KA.desc[t]);
+    const bb = own[0];
+    for (const t of BUILDINGS[bb.type].trains) {
+      const b = btn(KA.units[t], icon(t), costStr(UNITS[t].cost), (ev) => { S.lastTrain = t; send({ t: 'train', id: bb.id, type: t, n: ev && ev.shiftKey ? 5 : 1 }); }, KA.desc[t], KA.batchHint);
+      if (bb.rep === t) b.classList.add('repeat');
+    }
+    const rt = bb.rep || (BUILDINGS[bb.type].trains.includes(S.lastTrain) ? S.lastTrain : BUILDINGS[bb.type].trains[0]);
+    const rb = btn(`↻ ${KA.repeat}`, icon(rt), '', () => { send({ t: 'repeat', id: bb.id, type: bb.rep ? null : rt }); toast(bb.rep ? KA.repeatOff : KA.repeatOn.replace('{u}', KA.units[rt])); }, KA.repeatHelp);
+    rb.classList.toggle('on', !!bb.rep);
   }
   if (own.length === 1 && own[0].k === 'b' && own[0].progress >= 100 && BUILDINGS[own[0].type].researches) {
     for (const t of BUILDINGS[own[0].type].researches) {
@@ -780,7 +844,7 @@ function icon(type) {
 }
 
 // leaderboard / help / login
-function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop']) $(id).classList.add('hidden'); }
+function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg']) $(id).classList.add('hidden'); hideTip(); }
 $('btn-board').onclick = () => {
   const rows = [...S.players.values()].sort((a, b) => b.glory - a.glory);
   const myTeam = S.team;
@@ -789,13 +853,12 @@ $('btn-board').onclick = () => {
 };
 $('btn-help').onclick = () => $('help').classList.toggle('hidden');
 function updateAudioBtns() {
-  $('btn-sound').innerHTML = `<img src="${art(audio.muted ? 'mute' : 'sound')}">`;
-  $('btn-music').innerHTML = `<img src="${art(music.on ? 'music' : 'musicoff')}">`;
+  tileState('btn-sound', !audio.muted); tileState('btn-music', music.on);
 }
 $('btn-sound').onclick = () => { initAudio(); setMuted(!audio.muted); localStorage.setItem('kolkheti_muted', audio.muted ? '1' : '0'); updateAudioBtns(); };
 $('btn-music').onclick = () => { initAudio(); setMusic(!music.on); localStorage.setItem('kolkheti_music', music.on ? '1' : '0'); updateAudioBtns(); };
 $('btn-rotate').onclick = () => rotateView(1);
-function updateGfxBtn() { const b = $('btn-gfx'); b.textContent = R.hi ? 'HD' : 'SD'; b.classList.toggle('lo', !R.hi); b.title = R.hi ? KA.gfxHi : KA.gfxLo; }
+function updateGfxBtn() { const b = $('btn-gfx'); tileState('btn-gfx', R.hi, R.hi ? 'HD' : 'SD'); b.title = R.hi ? KA.gfxHi : KA.gfxLo; }
 // ---------------- shop ----------------
 $('btn-shop').onclick = () => { openDlg('shop'); send({ t: 'me' }); renderShop(); };
 function renderShop(buying) {
@@ -1401,14 +1464,27 @@ $('defeat-title').textContent = KA.defeated; $('defeat-sub').textContent = KA.de
 $('board-title').textContent = KA.leaderboard; $('help-title').textContent = KA.helpTitle;
 $('board-head').innerHTML = `<tr><th>#</th><th></th><th>${KA.glory}</th><th title="${KA.townhalls}">${KA.cities}</th><th title="${KA.destroyed}">${KA.kills}</th></tr>`;
 $('chat-input').placeholder = KA.chatPh;
-$('btn-surrender').innerHTML = `<img src="${art('flag')}"> <span class="lbl-s">${KA.surrender}</span>`; $('btn-surrender').title = KA.surrenderSub;
+$('btn-surrender').title = KA.surrenderSub;
 $('surrender-title').textContent = `${KA.surrender} — ${KA.surrenderSub}`; $('surrender-text').textContent = KA.surrenderAsk;
 $('surrender-yes').textContent = KA.surrenderYes; $('surrender-no').textContent = KA.surrenderNo;
 $('wipe-l').textContent = KA.wipeIn; $('prot-l').textContent = KA.protection;
 'fwgs'.split('').forEach(k => { $('ri-' + k).innerHTML = ico(k); $('ri-' + k).parentElement.title = KA.res[k]; });
 $('ri-pop').innerHTML = ico('pop'); $('ri-glory').innerHTML = ico('glory'); $('ri-shield').innerHTML = ico('shield'); $('ri-hour').innerHTML = ico('hourglass');
-for (const [id, ic, tt] of [['btn-rotate', 'rotate', KA.rotateBtn], ['btn-map', 'map', KA.mapBtn], ['btn-chat', 'chat', ''], ['btn-board', 'trophy', KA.leaderboard], ['btn-help', 'help', KA.helpTitle], ['btn-full', 'full', ''], ['btn-logout', 'logout', KA.logout]]) { $(id).innerHTML = `<img src="${art(ic)}">`; if (tt) $(id).title = tt; }
-for (const [id, ic, tt] of [['btn-gift', 'gift', KA.giftBtn], ['btn-team', 'team', KA.teamBtn], ['btn-donate', 'heart', KA.donateBtn]]) { $(id).innerHTML = `<img src="${art(ic)}">`; $(id).title = tt; }
+// main menu: one big button in the top bar opens a grid of illustrated tiles
+for (const k of ['gift', 'shop', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
+  $('btn-' + k).innerHTML = `<img src="${menuArt(k)}" alt=""><span class="mlbl">${KA.menu[k]}</span><span class="mstate"></span>`;
+}
+$('menu-lbl').textContent = KA.menu.btn; $('menu-title').textContent = KA.menu.title;
+$('log-title').textContent = KA.log.title; $('keys-title').textContent = KA.hotkeys.title;
+$('keys-list').innerHTML = KA.hotkeys.rows.map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join('');
+$('btn-menu').onclick = () => { initAudio(); sfx('click'); if ($('menu').classList.contains('hidden')) openDlg('menu'); else closeOverlays(); };
+$('menu').addEventListener('click', (e) => { const t = e.target.closest('.mtile'); if (t && !t.classList.contains('keep')) $('menu').classList.add('hidden'); }, true);
+$('btn-log').onclick = () => { openDlg('logdlg'); renderLog(); };
+$('btn-keys').onclick = () => openDlg('keysdlg');
+$('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
+$('idle-v').title = KA.idleV; $('idle-m').title = KA.idleM;
+setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);
+setInterval(() => { const hot = $('btn-gift').classList.contains('hot') || $('btn-team').classList.contains('hot'); $('menu-badge').classList.toggle('hidden', !hot); $('btn-menu').classList.toggle('hot', hot); }, 700);
 $('chat-x').innerHTML = `<img src="${art('close')}">`; $('chat-x').title = KA.chatClose;
 $('panel-toggle').innerHTML = `<img src="${art('chevdown')}">`; $('panel-toggle').title = KA.panelToggle;
 $('market-title').textContent = KA.marketTitle; $('offers-title').textContent = KA.offersTitle; $('team-title').textContent = KA.teamTitle; $('box-title').textContent = KA.boxTitle;

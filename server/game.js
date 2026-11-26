@@ -1027,17 +1027,29 @@ export class Game {
     return { boxResult: { picked: i, all: box.map(b => ({ k: b.k, n: b.n, res: b.res })) } };
   }
 
-  cmdTrain(p, bid, type) {
+  cmdTrain(p, bid, type, n = 1) {
     const b = this.ents.get(bid);
     if (!b || b.k !== 'b' || b.owner !== p.id || b.progress < 1) return;
     const d = BUILDINGS[b.type];
     if (!d.trains || !d.trains.includes(type)) return;
-    if (b.q.length >= RULES.maxQueue) return { err: 'queueFull' };
-    const c = UNITS[type].cost;
-    if (!this.canAfford(p, c)) return { err: 'noRes' };
-    this.pay(p, c);
-    b.q.push({ type, t: UNITS[type].time });
+    n = Math.max(1, Math.min(RULES.maxQueue, n | 0));
+    let added = 0;
+    for (let i = 0; i < n; i++) {
+      if (b.q.length >= RULES.maxQueue) { if (!added) return { err: 'queueFull' }; break; }
+      const c = UNITS[type].cost;
+      if (!this.canAfford(p, c)) { if (!added) return { err: 'noRes' }; break; }
+      this.pay(p, c);
+      b.q.push({ type, t: UNITS[type].time });
+      added++;
+    }
     return { ack: 'train' };
+  }
+  cmdRepeat(p, bid, type) { // keep training this unit whenever the queue runs empty (off when type is empty)
+    const b = this.ents.get(bid);
+    if (!b || b.k !== 'b' || b.owner !== p.id) return;
+    const d = BUILDINGS[b.type];
+    b.rep = type && d.trains && d.trains.includes(type) ? type : null;
+    return { ack: 'repeat' };
   }
 
   cmdCancel(p, bid) {
@@ -1252,6 +1264,17 @@ export class Game {
     if (ev.k === 'bandits' && !ev.waveAt) ev.waveAt = Date.now();
   }
   // slow updates: decay of bases without a town hall, card income, wild life, market prices
+  idleTick() { // idle villagers / soldiers per player, for the finder buttons
+    const L = new Map();
+    for (const e of this.ents.values()) {
+      if (e.k !== 'u' || e.owner <= 0 || e.st !== ST.idle || e.auto) continue;
+      const v = e.type === 'villager', m = MILITARY.has(e.type) || e.type === 'scout';
+      if (!v && !m) continue;
+      let l = L.get(e.owner); if (!l) L.set(e.owner, l = [[], []]);
+      const a = l[v ? 0 : 1]; if (a.length < 60) a.push(e.id, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10);
+    }
+    for (const p of this.players.values()) if (!p.sys) p._idle = L.get(p.id) || [[], []];
+  }
   auraTick() { // wells: villagers work faster, fires go out; campfires: units heal slowly
     for (const id of this.auraB) {
       const b = this.ents.get(id); if (!b) { this.auraB.delete(id); continue; }
@@ -1317,6 +1340,7 @@ export class Game {
     }
     this.auraTick();
     this.weatherTick(now);
+    this.idleTick();
     if (this.time - (this.wildT || -99) > 5) { this.wildT = this.time; this.updateWild(); }
     for (const r of ['f', 'w', 's']) this.market[r] += (MARKET.base[r] - this.market[r]) * 0.002;
     const cut = now - 2 * 3600e3;
@@ -1374,7 +1398,10 @@ export class Game {
           if (u) p.notifyTrained = it.type;
         }
       }
-    } else b.housed = false;
+    } else {
+      b.housed = false;
+      if (b.rep) { const p = this.players.get(b.owner); if (p && p.pop < p.popCap && this.canAfford(p, UNITS[b.rep].cost)) { this.pay(p, UNITS[b.rep].cost); b.q.push({ type: b.rep, t: UNITS[b.rep].time }); } }
+    }
     if (b.upgT > 0) { b.upgT -= dt; if (b.upgT <= 0) { b.upgT = 0; b.rock = true; const op = this.players.get(b.owner); if (op) op.notifyTech = 'rock'; } }
     if (b.rock) {
       b.rcd = (b.rcd || 0) - dt;
@@ -1718,6 +1745,7 @@ export class Game {
           Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
+        if (e.owner === p.id && e.rep) { while (rec.length < 12) rec.push(rec.length === 11 ? '' : 0); rec.push(UNIT_TYPES.indexOf(e.rep)); }
         if (e.type === 'sign' && e.label) { while (rec.length < 11) rec.push(rec.length === 7 ? [] : 0); rec.push(e.label); }
         out.push(rec);
       }
@@ -1755,7 +1783,7 @@ export class Game {
       teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
       tiles: Buffer.from(this.tiles).toString('base64'),
       res: Buffer.from(new Uint8Array(this.res.buffer)).toString('base64'),
-      players: [...this.players.values()].filter(p => !p.sys).map(({ notify, notifyBuilt, notifyTrained, notifyTech, notifyHunt, online, mods, explored, _rv, ...p }) => ({ ...p, exB: explored ? Game.packBits(explored) : null })),
+      players: [...this.players.values()].filter(p => !p.sys).map(({ notify, notifyBuilt, notifyTrained, notifyTech, notifyHunt, online, mods, explored, _rv, _idle, ...p }) => ({ ...p, exB: explored ? Game.packBits(explored) : null })),
       ents: [...this.ents.values()].map(({ bk, inQ, path, pi, bad, ...e }) => e),
     };
   }

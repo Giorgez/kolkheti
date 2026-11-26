@@ -62,25 +62,51 @@
     <div class="spacer"></div>
     <div id="wx-pill" class="pill"><span id="wx-ico"></span> <b id="wx-name"></b></div>
     <div id="prot" class="pill hidden"><span id="ri-shield"></span> <span id="prot-l"></span> <b id="prot-t"></b></div>
-    <div class="pill"><span id="ri-hour"></span> <span id="wipe-l"></span> <b id="wipe-t"></b></div>
     <div id="freeb" class="pill hidden"></div>
-    <button id="btn-gift" class="icon-btn hot"></button>
-    <button id="btn-team" class="icon-btn"></button>
-    <button id="btn-donate" class="icon-btn"></button>
-    <button id="btn-surrender" class="surrender-btn"></button>
-    <button id="btn-rotate" class="icon-btn"></button>
-    <button id="btn-map" class="icon-btn"></button>
-    <button id="btn-chat" class="icon-btn touch-only"></button>
-    <button id="btn-board" class="icon-btn"></button>
-    <button id="btn-help" class="icon-btn"></button>
-    <button id="btn-shop" class="icon-btn" title="მაღაზია">🛒</button>
-    <button id="btn-admin" class="icon-btn hidden" title="ადმინი">⚡</button>
-    <button id="btn-gfx" class="icon-btn gfx-btn"></button>
-    <button id="btn-music" class="icon-btn"></button>
-    <button id="btn-sound" class="icon-btn"></button>
-    <button id="btn-full" class="icon-btn touch-only"></button>
-    <button id="btn-logout" class="icon-btn"></button>
+    <button id="btn-menu" class="menu-btn"><span class="burger"><i></i><i></i><i></i></span><span id="menu-lbl"></span><span id="menu-badge" class="badge hidden">!</span></button>
   </div>
+  <div id="menu" class="overlay hidden">
+    <div class="card menu-card">
+      <button class="close">✕</button>
+      <div class="menu-head"><h2 id="menu-title"></h2><div class="pill"><span id="ri-hour"></span> <span id="wipe-l"></span> <b id="wipe-t"></b></div></div>
+      <div class="menu-grid">
+        <button id="btn-gift" class="mtile hot"></button>
+        <button id="btn-shop" class="mtile"></button>
+        <button id="btn-team" class="mtile"></button>
+        <button id="btn-map" class="mtile"></button>
+        <button id="btn-board" class="mtile"></button>
+        <button id="btn-log" class="mtile"></button>
+        <button id="btn-chat" class="mtile touch-only"></button>
+        <button id="btn-help" class="mtile"></button>
+        <button id="btn-keys" class="mtile"></button>
+        <button id="btn-rotate" class="mtile"></button>
+        <button id="btn-gfx" class="mtile keep"></button>
+        <button id="btn-music" class="mtile keep"></button>
+        <button id="btn-sound" class="mtile keep"></button>
+        <button id="btn-full" class="mtile touch-only"></button>
+        <button id="btn-donate" class="mtile"></button>
+        <button id="btn-admin" class="mtile hidden"></button>
+        <button id="btn-surrender" class="mtile warn"></button>
+        <button id="btn-logout" class="mtile"></button>
+      </div>
+    </div>
+  </div>
+  <div id="logdlg" class="overlay hidden">
+    <div class="card" style="max-width:520px;width:92vw">
+      <button class="close">✕</button>
+      <h2 id="log-title"></h2>
+      <div id="log-list"></div>
+    </div>
+  </div>
+  <div id="keysdlg" class="overlay hidden">
+    <div class="card" style="max-width:560px;width:92vw">
+      <button class="close">✕</button>
+      <h2 id="keys-title"></h2>
+      <table id="keys-list" class="keys"></table>
+    </div>
+  </div>
+  <div id="tip" class="hidden"></div>
+  <div id="idlebar"><button id="idle-v" class="idle-btn"></button><button id="idle-m" class="idle-btn"></button></div>
 
   <div id="decay" class="hidden"></div>
   <div id="ann" class="hidden"></div>

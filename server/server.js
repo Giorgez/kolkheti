@@ -259,7 +259,8 @@ async function handle(c, m) {
     case 'me': sendMe(c, p); break;
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
     case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
-    case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type))); break;
+    case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type), m.n | 0 || 1)); break;
+    case 'repeat': reply(c, game.cmdRepeat(p, m.id | 0, m.type ? String(m.type) : null)); break;
     case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
     case 'research': reply(c, game.cmdResearch(p, m.id | 0, String(m.tech))); break;
     case 'surrender': if (!p.defeated) game.cmdSurrender(p); break;
@@ -392,6 +393,7 @@ function broadcast() {
     if (sendMM) { msg.mm = game.minimap(p); c.mmAt = tickN; }
     if (p._rv && (p._rv.length || c.rvSent)) { msg.rv = p._rv; c.rvSent = p._rv.length > 0; }
     if (tickN % 10 === 0 || game.weatherNews) msg.wx = [game.wx.k, Math.round(game.wx.ang * 100) / 100];
+    if (tickN % 10 === 0 && p._idle) msg.idl = p._idle;
     if (game.boss && tickN % 10 === 0) { const b = game.boss, l = game.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (game.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
     if (game.event && tickN % 10 === 0) { const ev = game.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[p.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(game.players.get(+id) || {}).name || '?', v])]; }
     if (wxNews) msg.wxn = wxNews;
