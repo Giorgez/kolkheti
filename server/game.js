@@ -45,6 +45,7 @@ export class Game {
     this.occ = new Int32Array(W * H);
     this.gateOwner = new Int32Array(W * H);
     this.walkCache = new Map();
+    this.auraB = new Set(); // finished wells and campfires
     this.buckets = Array.from({ length: BW * BH }, () => new Set());
     this.ents.clear();
     this.cityOwner = CITIES.map(() => 0);
@@ -411,6 +412,14 @@ export class Game {
 
   onBuilt(b) {
     const p = this.players.get(b.owner);
+    const d = BUILDINGS[b.type];
+    if (d.tile) { // the foundation becomes a road / bridge tile that everyone can use
+      const i = b.y * W + b.x;
+      this.removeEnt(b, 0, true);
+      this.tiles[i] = T[d.tile]; this.res[i] = 0; this.tileChanges.push([i, this.tiles[i]]);
+      return;
+    }
+    if (d.heal || d.well) this.auraB.add(b.id);
     this.recalcPop(p);
     if (b.type === 'tc') { this.countTC(p); if (p.tcCount > 0 && p.decayAt) { p.decayAt = 0; p.notify = { e: 'decayStop' }; } }
   }
@@ -424,16 +433,17 @@ export class Game {
     p.popCap = Math.min(RULES.maxPop, cap);
   }
 
-  removeEnt(e, killerOwner = 0) {
+  removeEnt(e, killerOwner = 0, quiet = false) {
     if (!this.ents.has(e.id)) return;
     this.ents.delete(e.id);
+    this.auraB.delete(e.id);
     this.buckets[e.bk].delete(e.id);
     const p = this.players.get(e.owner);
     if (e.k === 'b') {
       for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) if (this.occ[y * W + x] === e.id) { this.occ[y * W + x] = 0; this.gateOwner[y * W + x] = 0; }
       for (const it of e.q) if (it.tech) p.researching = (p.researching || []).filter(t => t !== it.tech);
       p.nb--; if (BUILDINGS[e.type].deco) p.nd = Math.max(0, (p.nd || 0) - 1); this.bset(p).delete(e.id); this.recalcPop(p);
-      this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2 });
+      if (!quiet) this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2 });
     } else {
       p.pop--;
       this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type });
@@ -482,7 +492,18 @@ export class Game {
     if (!spot) return null;
     const u = this.createUnit(p, type, spot[0] + 0.3 + Math.random() * 0.4, spot[1] + 0.3 + Math.random() * 0.4);
     if (b.rally) this.cmdRally(u, b.rally);
+    else { const sg = this.signFor(p, b); if (sg) this.cmdRally(u, [sg.x + 0.5 + (Math.random() - 0.5) * 2, sg.y + 1.5 + Math.random()]); }
     return u;
+  }
+  signFor(p, b) { // nearest finished signpost within 60 tiles
+    let best = null, bd = 60;
+    for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === 'sign' && e.progress >= 1) { const d = Math.hypot(e.x - b.x, e.y - b.y); if (d < bd) { bd = d; best = e; } } }
+    return best;
+  }
+  cmdSign(p, id, text) {
+    const b = this.ents.get(id);
+    if (!b || b.owner !== p.id || b.type !== 'sign') return;
+    b.label = String(text || '').replace(/[<>&"]/g, '').slice(0, RULES.signLen).trim();
   }
 
   freeTileNear(x0, y0, x1, y1) {
@@ -554,7 +575,15 @@ export class Game {
     return { ack: 'move' };
   }
 
-  cmdRally(u, [x, y]) { this.setMove(u, x, y); }
+  cmdRally(u, [x, y]) { // a rally point on a resource puts new villagers straight to work
+    const tx = Math.floor(x), ty = Math.floor(y);
+    if (u.type === 'villager' && tx >= 0 && ty >= 0 && tx < W && ty < H) {
+      const i = ty * W + tx, o = this.ents.get(this.occ[i]);
+      if (this.res[i] > 0 && RES_OF[this.tiles[i]]) { this.setGather(u, tx, ty); return; }
+      if (o && o.type === 'farm' && o.owner === u.owner && o.progress >= 1) { this.setGatherFarm(u, o); return; }
+    }
+    this.setMove(u, x, y);
+  }
 
   setMove(u, x, y) {
     x = Math.max(0, Math.min(W - 0.01, x)); y = Math.max(0, Math.min(H - 0.01, y));
@@ -583,9 +612,17 @@ export class Game {
     if (x < 0 || y < 0 || x + size > W || y + size > H) return false;
     for (let yy = y; yy < y + size; yy++) for (let xx = x; xx < x + size; xx++) {
       const i = yy * W + xx, t = this.tiles[i];
-      if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP) || this.occ[i]) return false;
+      if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP || t === T.ROAD) || this.occ[i]) return false;
     }
     return true;
+  }
+  canPlaceType(type, x, y) { // roads go on open ground (not on roads), bridges on river water
+    const d = BUILDINGS[type];
+    if (!d.tile) return this.canPlace(x, y, d.size);
+    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    const i = y * W + x, t = this.tiles[i];
+    if (this.occ[i]) return false;
+    return d.onWater ? (t === T.WATER || t === T.FORD) : (t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP);
   }
 
   countType(p, type) { let n = 0; for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === type) n++; } return n; }
@@ -625,6 +662,7 @@ export class Game {
       this.pay(p, d.cost); this.createBuilding(p, type, x, y, true);
       return { ack: 'build' };
     }
+    if (d.line) return this.cmdBuildLine(p, ids, type, [[x, y]]);
     if (d.mine && !this.rocky(Math.floor(x), Math.floor(y), d.size)) return { err: 'needRock' };
     const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
     if (!units.length) return { err: 'needVillager' };
@@ -642,7 +680,7 @@ export class Game {
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
     if (!units.some(u => Math.hypot(u.x - x, u.y - y) < RULES.buildRadius)) return { err: 'tooFar' };
     if (p.nb - (p.nd || 0) >= RULES.maxBuildings) return { err: 'bldLimit' };
-    const free = p.freeBuilds > 0 && !d.wall;
+    const free = p.freeBuilds > 0 && !d.wall && !d.small;
     if (!free && !this.canAfford(p, d.cost)) return { err: 'noRes' };
     if (free) p.freeBuilds--;
     const b = this.placeAt(p, type, x, y, free);
@@ -653,23 +691,24 @@ export class Game {
   // fences & walls placed as a line of 1x1 segments
   cmdBuildLine(p, ids, type, tiles) {
     const d = BUILDINGS[type];
-    if (!d || !d.wall || !Array.isArray(tiles) || !tiles.length) return;
+    if (!d || !(d.wall || d.line) || !Array.isArray(tiles) || !tiles.length) return;
     const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
     if (!units.length) return { err: 'needVillager' };
-    tiles = tiles.slice(0, RULES.maxWallLine).map(t => [Math.floor(+t[0]), Math.floor(+t[1])]).filter(t => Number.isFinite(t[0]) && Number.isFinite(t[1]));
+    tiles = tiles.slice(0, d.onWater ? RULES.maxBridge : RULES.maxWallLine).map(t => [Math.floor(+t[0]), Math.floor(+t[1])]).filter(t => Number.isFinite(t[0]) && Number.isFinite(t[1]));
     const [fx, fy] = tiles[0];
     if (!units.some(u => Math.hypot(u.x - fx, u.y - fy) < RULES.buildRadius)) return { err: 'tooFar' };
     const placed = [];
     let poor = false;
     for (const [x, y] of tiles) {
       if (Math.abs(x - fx) > RULES.maxWallLine || Math.abs(y - fy) > RULES.maxWallLine) continue;
-      if (!this.canPlace(x, y, 1)) continue;
+      if (!this.canPlaceType(type, x, y)) continue;
       if (!this.canAfford(p, d.cost)) { poor = true; break; }
       if (p.nb - (p.nd || 0) >= RULES.maxBuildings) break;
       placed.push(this.placeAt(p, type, x, y));
     }
     if (!placed.length) return { err: poor ? 'noRes' : 'badPlace' };
-    units.forEach((u, k) => this.setBuild(u, placed[Math.min(placed.length - 1, Math.floor(k * placed.length / units.length))]));
+    if (d.onWater) units.forEach(u => this.setBuild(u, placed[0])); // bridges are laid from the bank outwards
+    else units.forEach((u, k) => this.setBuild(u, placed[Math.min(placed.length - 1, Math.floor(k * placed.length / units.length))]));
     return poor ? { err: 'noRes', ack: 'build' } : { ack: 'build' };
   }
 
@@ -1089,6 +1128,24 @@ export class Game {
     if (ev.k === 'bandits' && !ev.waveAt) ev.waveAt = Date.now();
   }
   // slow updates: decay of bases without a town hall, card income, wild life, market prices
+  auraTick() { // wells: villagers work faster, fires go out; campfires: units heal slowly
+    for (const id of this.auraB) {
+      const b = this.ents.get(id); if (!b) { this.auraB.delete(id); continue; }
+      const d = BUILDINGS[b.type], r = d.well ? RULES.wellRadius : RULES.fireRadius, cx = b.x + 0.5, cy = b.y + 0.5;
+      this.query(cx - r, cy - r, cx + r, cy + r, (e) => {
+        if (!this.allies(b.owner, e.owner)) return;
+        if (e.k === 'u') {
+          if (Math.hypot(e.x - cx, e.y - cy) > r) return;
+          if (d.well && e.type === 'villager') e.wellT = this.time + 1.6;
+          if (d.heal) { const mx = UNITS[e.type].hp; if (e.hp < mx) e.hp = Math.min(mx, e.hp + RULES.fireHeal); }
+        } else if (d.well && e.progress >= 1) { // put out the fire: burning buildings (below 60%) recover to 60%
+          const mx = BUILDINGS[e.type].hp;
+          if (e.hp < mx * 0.6 && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= r + e.size / 2) e.hp = Math.min(mx * 0.6, e.hp + mx * 0.02);
+        }
+      });
+    }
+  }
+
   everySecond() {
     const now = Date.now();
     for (const p of this.players.values()) {
@@ -1101,6 +1158,7 @@ export class Game {
         for (const id of [...this.bset(p)]) { const b = this.ents.get(id); if (b && b.hp <= 0) this.removeEnt(b); }
       }
     }
+    this.auraTick();
     if (this.time - (this.wildT || -99) > 5) { this.wildT = this.time; this.updateWild(); }
     for (const r of ['f', 'w', 's']) this.market[r] += (MARKET.base[r] - this.market[r]) * 0.002;
     const cut = now - 2 * 3600e3;
@@ -1263,7 +1321,7 @@ export class Game {
         }
         u.failN = 0;
         u.gt += dt;
-        let gt = task.farm ? RULES.farmGatherTime * p.mods.farm : RULES.gatherTime[task.r] * (task.r === 'w' ? p.mods.wood : (task.r === 'g' || task.r === 's') ? p.mods.mine : 1);
+        let gt = (u.wellT > this.time ? 1 / (1 + RULES.wellBonus) : 1) * (task.farm ? RULES.farmGatherTime * p.mods.farm : RULES.gatherTime[task.r] * (task.r === 'w' ? p.mods.wood : (task.r === 'g' || task.r === 's') ? p.mods.mine : 1));
         if (task.farm) { if (u.blessT === undefined || this.time - u.blessT > 2) { u.blessT = this.time; u.blessed = this.priestNear(u); } if (u.blessed) gt /= p.mods.auraBoost; if (this.evOn('festival')) gt /= 2; }
         u.working = true;
         if (u.gt >= gt) {
@@ -1497,6 +1555,7 @@ export class Game {
           Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
+        if (e.type === 'sign' && e.label) { while (rec.length < 11) rec.push(rec.length === 7 ? [] : 0); rec.push(e.label); }
         out.push(rec);
       }
     });
@@ -1514,12 +1573,16 @@ export class Game {
   }
 
   minimap(p) {
-    const b = [], u = [];
+    const b = [], u = [], sg = [];
     for (const e of this.ents.values()) {
-      if (e.k === 'b') { if (!BUILDINGS[e.type].wall && this.seesBuilding(p, e)) b.push(e.x, e.y, e.owner); }
+      if (e.k === 'b') {
+        const d = BUILDINGS[e.type];
+        if (d.sign && e.progress >= 1 && this.allies(p.id, e.owner)) sg.push(e.x, e.y, e.label || '');
+        if (!d.wall && !d.tile && this.seesBuilding(p, e)) b.push(e.x, e.y, e.owner);
+      }
       else if (e.owner === p.id) u.push(Math.round(e.x), Math.round(e.y));
     }
-    return { b, u };
+    return { b, u, s: sg };
   }
 
   // ---------- persistence ----------
@@ -1551,7 +1614,7 @@ export class Game {
     this.buckets = Array.from({ length: BW * BH }, () => new Set());
     this.ents.clear(); this.players.clear(); this.tokens.clear();
     this.rnd = mulberry32(this.seed ^ 0x5eed);
-    this.gateOwner = new Int32Array(W * H); this.walkCache = new Map();
+    this.gateOwner = new Int32Array(W * H); this.walkCache = new Map(); this.auraB = new Set();
     this.teams = new Map((s.teams || []).map(t => [t.id, t])); this.nextTeam = s.nextTeam || 1;
     this.market = s.market || { ...MARKET.base }; this.offers = s.offers || []; this.nextOffer = s.nextOffer || 1;
     this.addSystemPlayers();
@@ -1566,7 +1629,7 @@ export class Game {
       e.path = null; e.inQ = false;
       if (e.k === 'u' && e.goal) { this.addEnt(e); this.reqPathRect(e, ...e.goal); continue; }
       this.addEnt(e);
-      if (e.k === 'b') this.bset(this.players.get(e.owner)).add(e.id);
+      if (e.k === 'b') { this.bset(this.players.get(e.owner)).add(e.id); const d = BUILDINGS[e.type]; if ((d.heal || d.well) && e.progress >= 1) this.auraB.add(e.id); }
     }
     for (const p of this.players.values()) if (!p.sys) this.countTC(p);
   }

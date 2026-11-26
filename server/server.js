@@ -278,6 +278,7 @@ async function handle(c, m) {
     case 'boxPick': { const r = game.cmdBoxPick(p, m.i | 0); if (r) send(c.ws, { t: 'boxResult', ...r.boxResult }); break; }
     case 'cancel': game.cmdCancel(p, m.id | 0); break;
     case 'rally': game.cmdSetRally(p, m.id | 0, +m.x, +m.y); break;
+    case 'sign': game.cmdSign(p, m.id | 0, m.text); break;
     case 'stop': game.cmdStop(p, m.ids); break;
     case 'del': game.cmdDelete(p, m.id | 0); break;
     case 'respawn': if (p.defeated) { if (game.spawnPlayer(p, String(m.region || ''))) send(c.ws, { t: 'home', home: p.home }); } break;

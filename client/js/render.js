@@ -1,7 +1,7 @@
 // Isometric renderer: terrain chunks, resources, buildings, units, effects.
 // All art is drawn in code — swap in real sprite sheets later without touching game logic.
 export const HW = 32, HH = 16;                // half tile width / height in world px
-export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11 };
+export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13 };
 export const WALLS = new Set(['fence', 'wall', 'gate']);
 const BIG = new Set(['horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout']);
 
@@ -21,13 +21,15 @@ const BASE = {
   [T.SEA]: [38, 88, 138], [T.WATER]: [58, 124, 178], [T.GRASS]: [112, 156, 62], [T.FOREST]: [78, 116, 44],
   [T.MOUNTAIN]: [128, 118, 104], [T.HILL]: [140, 150, 84], [T.SWAMP]: [88, 106, 68], [T.SAND]: [221, 202, 146],
   [T.FORD]: [120, 158, 178], [T.GOLD]: [126, 148, 70], [T.STONE]: [126, 144, 76], [T.BERRY]: [108, 152, 60],
+  [T.ROAD]: [176, 152, 110], [T.BRIDGE]: [58, 124, 178],
 };
 // which terrain paints over its neighbour at shared edges (soft transitions)
-const PRI = { [T.SEA]: 0, [T.WATER]: 1, [T.FORD]: 2, [T.SAND]: 3, [T.SWAMP]: 4, [T.GRASS]: 5, [T.BERRY]: 5, [T.GOLD]: 5, [T.STONE]: 5, [T.FOREST]: 5.5, [T.HILL]: 6, [T.MOUNTAIN]: 7 };
+const PRI = { [T.SEA]: 0, [T.WATER]: 1, [T.FORD]: 2, [T.SAND]: 3, [T.SWAMP]: 4, [T.GRASS]: 5, [T.BERRY]: 5, [T.GOLD]: 5, [T.STONE]: 5, [T.FOREST]: 5.5, [T.HILL]: 6, [T.MOUNTAIN]: 7, [T.ROAD]: 4.6, [T.BRIDGE]: 1 };
 export const MINI = {
   [T.SEA]: [30, 70, 130], [T.WATER]: [60, 120, 190], [T.GRASS]: [110, 160, 70], [T.FOREST]: [40, 95, 40],
   [T.MOUNTAIN]: [130, 120, 108], [T.HILL]: [140, 150, 80], [T.SWAMP]: [90, 110, 70], [T.SAND]: [220, 200, 140],
   [T.FORD]: [150, 170, 200], [T.GOLD]: [230, 200, 40], [T.STONE]: [170, 170, 170], [T.BERRY]: [200, 60, 90],
+  [T.ROAD]: [196, 170, 120], [T.BRIDGE]: [150, 104, 60],
 };
 
 export function hash(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -168,8 +170,38 @@ export class Renderer {
         g.fillStyle = 'rgba(255,255,220,0.13)'; g.beginPath(); g.ellipse(sx - 4, sy + HH - 2, 16, 6, 0, Math.PI, 0); g.fill();
         g.fillStyle = 'rgba(0,0,0,0.08)'; g.beginPath(); g.ellipse(sx + 4, sy + HH + 3, 16, 6, 0, 0, Math.PI); g.fill();
       }
+    } else if (t === T.ROAD) { // packed earth with cobbles and wheel ruts
+      this.roadDetail(g, x, y);
+    } else if (t === T.BRIDGE) {
+      const wet = (tt) => tt === T.SEA || tt === T.WATER || tt === T.FORD || tt === T.BRIDGE;
+      const alongX = !wet(this.tile(x - 1, y)) || !wet(this.tile(x + 1, y)) || this.tile(x - 1, y) === T.BRIDGE || this.tile(x + 1, y) === T.BRIDGE;
+      this.bridgeDeck(g, x, y, alongX);
     } else if (t === T.SAND) {
       g.fillStyle = 'rgba(160,140,90,0.35)'; for (let k = 0; k < 3; k++) g.fillRect(sx - 10 + hash(x + k, y) * 20, sy + 10 + hash(x, y + k) * 12, 2, 1);
+    }
+  }
+
+  roadDetail(g, x, y) {
+    const [, sy0] = iso(x + 0.5, y + 0.5); void sy0;
+    for (let k = 0; k < 7; k++) {
+      const [px, py] = iso(x + 0.15 + hash(x * 5 + k, y) * 0.7, y + 0.15 + hash(x, y * 5 + k) * 0.7);
+      g.fillStyle = k % 2 ? 'rgba(120,104,80,0.75)' : 'rgba(205,190,160,0.8)'; g.beginPath(); g.ellipse(px, py, 3.4, 1.8, 0, 0, 7); g.fill();
+    }
+    g.strokeStyle = 'rgba(110,86,56,0.35)'; g.lineWidth = 1.6;
+    for (const o of [0.36, 0.64]) { const a = iso(x + o, y), b = iso(x + o, y + 1), c = iso(x, y + o), d = iso(x + 1, y + o); g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.moveTo(...c); g.lineTo(...d); g.stroke(); }
+  }
+  bridgeDeck(g, x, y, alongX) {
+    const P = (a, b) => alongX ? iso(x + a, y + b) : iso(x + b, y + a); // a: along the bridge, b: across
+    g.fillStyle = 'rgba(20,40,60,0.35)'; // shadow on the water
+    { const q = [P(0, 0.12), P(1, 0.12), P(1, 0.98), P(0, 0.98)]; g.beginPath(); g.moveTo(...q[0]); for (const v of q) g.lineTo(...v); g.closePath(); g.fill(); }
+    for (let k = 0; k < 7; k++) { // planks
+      const a0 = k / 7, a1 = (k + 0.86) / 7, q = [P(a0, 0.1), P(a1, 0.1), P(a1, 0.9), P(a0, 0.9)];
+      g.fillStyle = ['#9a6a3c', '#a87648', '#8f6034'][(k + x + y) % 3]; g.beginPath(); g.moveTo(...q[0]); for (const v of q) g.lineTo(...v); g.closePath(); g.fill();
+    }
+    g.strokeStyle = '#5a3a1e'; g.lineWidth = 2;
+    for (const b of [0.1, 0.9]) { // rails on posts
+      const a = P(0, b), c = P(1, b); g.beginPath(); g.moveTo(a[0], a[1] - 7); g.lineTo(c[0], c[1] - 7); g.stroke();
+      for (const t of [0.05, 0.95]) { const q = P(t, b); g.beginPath(); g.moveTo(q[0], q[1]); g.lineTo(q[0], q[1] - 8); g.stroke(); }
     }
   }
 
@@ -276,6 +308,19 @@ export class Renderer {
       g.beginPath(); g.moveTo(...t); g.lineTo(...r); g.lineTo(...bt); g.lineTo(...l); g.closePath(); g.stroke(); g.setLineDash([]);
     }
     if (b.type === '_sel') return;
+    if (b.type === 'road' || b.type === 'bridge') { // foundations (finished ones turn into ground tiles); done = icon
+      const [t, r, bt, l] = this.corners(x, y, 1, 0.04);
+      if (done) {
+        g.fillStyle = b.type === 'road' ? rgb(BASE[T.ROAD]) : rgb(BASE[T.WATER]); g.beginPath(); g.moveTo(...t); g.lineTo(...r); g.lineTo(...bt); g.lineTo(...l); g.closePath(); g.fill();
+        if (b.type === 'road') this.roadDetail(g, x, y); else this.bridgeDeck(g, x, y, true);
+        return;
+      }
+      g.strokeStyle = 'rgba(255,240,200,0.7)'; g.lineWidth = 1.2; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(...t); g.lineTo(...r); g.lineTo(...bt); g.lineTo(...l); g.closePath(); g.stroke(); g.setLineDash([]);
+      const [cx, cy] = iso(x + 0.5, y + 0.5), p = b.progress / 100;
+      if (b.type === 'road') { g.fillStyle = '#9a9080'; for (let k = 0; k < 3 + p * 6; k++) { g.beginPath(); g.ellipse(cx - 10 + hash(k, 3) * 20, cy - 4 + hash(3, k) * 8, 3, 1.8, 0, 0, 7); g.fill(); } }
+      else { g.strokeStyle = '#6a4424'; g.lineWidth = 2.5; for (const [ox, oy] of [[-10, 0], [10, 0], [0, -5], [0, 5]]) { g.beginPath(); g.moveTo(cx + ox, cy + oy); g.lineTo(cx + ox, cy + oy - 6 - p * 6); g.stroke(); } }
+      return;
+    }
     if (!done) { if (WALLS.has(b.type)) this.drawWall(g, b, color, true); else this.drawScaffold(g, b, color); return; }
     if (WALLS.has(b.type)) { this.drawWall(g, b, color, false); return; }
     switch (b.type) {
@@ -549,6 +594,60 @@ export class Renderer {
           else { g.moveTo(cx + 4, top - 22); g.lineTo(cx + 10, top - 26); g.moveTo(cx + 10, top - 36); g.lineTo(cx + 10, top - 14); g.moveTo(cx + 6, top - 31); g.lineTo(cx + 14, top - 31); } // sword held like a cross
           g.stroke();
         }
+        break;
+      }
+      case 'post': { // საგუშაგო: wooden lookout on four legs
+        const [cx, cy] = P(x + 0.5, y + 0.5), H = 50;
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx + 4, cy + 1, 15, 6, 0, 0, 7); g.fill();
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 3;
+        const legs = [[-12, -2], [12, -2], [-7, 4], [7, 4]];
+        for (const [ox, oy] of legs) { g.beginPath(); g.moveTo(cx + ox, cy + oy); g.lineTo(cx + ox * 0.7, cy + oy * 0.7 - H); g.stroke(); }
+        g.lineWidth = 1.5; g.strokeStyle = '#6e4a2a'; g.beginPath(); g.moveTo(cx - 12, cy - 2); g.lineTo(cx + 8, cy - H * 0.5); g.moveTo(cx + 12, cy - 2); g.lineTo(cx - 8, cy - H * 0.5); g.stroke();
+        g.strokeStyle = '#8a6a40'; g.lineWidth = 1.2; for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(cx - 4, cy + 4 - k * 8); g.lineTo(cx + 1, cy + 4 - k * 8); g.stroke(); } // ladder rungs
+        g.fillStyle = '#8f6034'; g.beginPath(); g.moveTo(cx - 13, cy - H); g.lineTo(cx, cy - H - 6); g.lineTo(cx + 13, cy - H); g.lineTo(cx, cy - H + 6); g.closePath(); g.fill();
+        g.fillStyle = '#a87648'; g.fillRect(cx - 13, cy - H - 8, 13, 8); g.fillStyle = '#8a5a30'; g.fillRect(cx, cy - H - 8, 13, 8);
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 1.5; for (const ox of [-11, 11]) { g.beginPath(); g.moveTo(cx + ox, cy - H - 8); g.lineTo(cx + ox, cy - H - 20); g.stroke(); }
+        g.fillStyle = '#6a4a2a'; g.beginPath(); g.moveTo(cx - 16, cy - H - 19); g.lineTo(cx, cy - H - 32); g.lineTo(cx + 16, cy - H - 19); g.closePath(); g.fill();
+        g.fillStyle = '#54381e'; g.beginPath(); g.moveTo(cx, cy - H - 32); g.lineTo(cx + 16, cy - H - 19); g.lineTo(cx + 2, cy - H - 19); g.closePath(); g.fill();
+        this.flag(g, cx, cy - H - 31, 10, color);
+        break;
+      }
+      case 'well': { // ჭა: round stone well with a little roof and a bucket
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx + 3, cy + 2, 15, 6, 0, 0, 7); g.fill();
+        this.drum(g, cx, cy, 12, 12, '#c9bea6', '#a89c84');
+        g.fillStyle = '#b5aa92'; g.beginPath(); g.ellipse(cx, cy - 12, 12, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#2a4a6a'; g.beginPath(); g.ellipse(cx, cy - 12, 8.5, 4, 0, 0, 7); g.fill();
+        g.fillStyle = 'rgba(160,210,255,0.5)'; g.beginPath(); g.ellipse(cx - 2, cy - 13, 3.5, 1.4, 0, 0, 7); g.fill();
+        g.strokeStyle = 'rgba(90,80,64,0.6)'; g.lineWidth = 1; for (const oy of [-4, -8]) { g.beginPath(); g.ellipse(cx, cy + oy, 12, 6, 0, 0.1, Math.PI - 0.1); g.stroke(); }
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 2.4; g.beginPath(); g.moveTo(cx - 11, cy - 12); g.lineTo(cx - 11, cy - 36); g.moveTo(cx + 11, cy - 12); g.lineTo(cx + 11, cy - 36); g.stroke();
+        g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 12, cy - 28); g.lineTo(cx + 12, cy - 28); g.stroke();
+        g.strokeStyle = '#3a2a1a'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(cx + 2, cy - 28); g.lineTo(cx + 2, cy - 20); g.stroke();
+        g.fillStyle = '#7a5030'; g.fillRect(cx - 0.5, cy - 20, 5, 4.5);
+        g.fillStyle = '#9a4a2a'; g.beginPath(); g.moveTo(cx - 16, cy - 33); g.lineTo(cx, cy - 44); g.lineTo(cx + 16, cy - 33); g.lineTo(cx + 16, cy - 31); g.lineTo(cx - 16, cy - 31); g.closePath(); g.fill();
+        g.fillStyle = '#7a3a20'; g.beginPath(); g.moveTo(cx, cy - 44); g.lineTo(cx + 16, cy - 33); g.lineTo(cx + 16, cy - 31); g.lineTo(cx, cy - 31); g.closePath(); g.fill();
+        break;
+      }
+      case 'campfire': { // კოცონის ბანაკი: fire ring, log benches, a small hide tent
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = '#c8b48a'; g.beginPath(); g.moveTo(cx - 22, cy - 2); g.lineTo(cx - 12, cy - 22); g.lineTo(cx - 2, cy - 6); g.closePath(); g.fill(); // tent
+        g.fillStyle = '#a8946a'; g.beginPath(); g.moveTo(cx - 12, cy - 22); g.lineTo(cx - 2, cy - 6); g.lineTo(cx - 8, cy - 4); g.closePath(); g.fill();
+        g.fillStyle = '#4a3420'; g.beginPath(); g.moveTo(cx - 14, cy - 4); g.lineTo(cx - 12, cy - 14); g.lineTo(cx - 9, cy - 5); g.closePath(); g.fill();
+        g.fillStyle = '#6e4a2a'; g.beginPath(); g.ellipse(cx + 14, cy - 1, 7, 2.4, -0.4, 0, 7); g.fill(); g.beginPath(); g.ellipse(cx + 4, cy + 8, 7, 2.4, 0.3, 0, 7); g.fill(); // log benches
+        g.fillStyle = '#7a7268'; for (let k = 0; k < 7; k++) { const a = k / 7 * 6.28; g.beginPath(); g.ellipse(cx + 4 + Math.cos(a) * 7, cy - 1 + Math.sin(a) * 3.2, 2.6, 1.6, 0, 0, 7); g.fill(); }
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 1, cy); g.lineTo(cx + 8, cy - 5); g.moveTo(cx + 9, cy); g.lineTo(cx, cy - 5); g.stroke();
+        this.flame(g, cx + 4, cy - 2, 0.9);
+        break;
+      }
+      case 'sign': { // ნიშანი: signpost with a rally banner in the owner's colour
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx + 2, cy + 1, 8, 3, 0, 0, 7); g.fill();
+        g.fillStyle = '#9a9080'; g.beginPath(); g.ellipse(cx, cy, 5, 2.4, 0, 0, 7); g.fill();
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy - 34); g.stroke();
+        g.fillStyle = '#b8884e'; g.beginPath(); g.moveTo(cx + 1, cy - 26); g.lineTo(cx + 16, cy - 26); g.lineTo(cx + 20, cy - 22); g.lineTo(cx + 16, cy - 18); g.lineTo(cx + 1, cy - 18); g.closePath(); g.fill();
+        g.fillStyle = '#a07040'; g.beginPath(); g.moveTo(cx - 1, cy - 16); g.lineTo(cx - 14, cy - 16); g.lineTo(cx - 18, cy - 12); g.lineTo(cx - 14, cy - 8); g.lineTo(cx - 1, cy - 8); g.closePath(); g.fill();
+        g.strokeStyle = 'rgba(60,40,20,0.7)'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + 4, cy - 22); g.lineTo(cx + 14, cy - 22); g.moveTo(cx - 4, cy - 12); g.lineTo(cx - 12, cy - 12); g.stroke();
+        this.flag(g, cx, cy - 34, 10, color);
         break;
       }
       case 'tower': { // Svan tower

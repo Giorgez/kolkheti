@@ -197,7 +197,7 @@ function onSnap(m) {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
       const wasDone = e.progress >= 100;
-      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0 });
+      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '' });
       if (e.owner === S.me && e.housed && now - S.lastHousedToast > 20000) { S.lastHousedToast = now; toast(KA.housed, 'warn'); voice('housed'); }
       void wasDone;
     }
@@ -406,14 +406,14 @@ function onRightClick(px, py) {
   S.fx.push({ k: 'marker', x: tx, y: ty, t: performance.now(), d: 500, c: enemy ? '#ff4040' : '#7fff7f' });
 }
 
-const isLine = (t) => t === 'fence' || t === 'wall';
+const isLine = (t) => t === 'fence' || t === 'wall' || !!(BUILDINGS[t] && BUILDINGS[t].line);
 function lineTiles(a, b) {
   const dx = b[0] - a[0], dy = b[1] - a[1], out = [];
   const adx = Math.abs(dx), ady = Math.abs(dy), sx = Math.sign(dx), sy = Math.sign(dy);
   if (adx > 2 * ady) for (let i = 0; i <= adx; i++) out.push([a[0] + i * sx, a[1]]);
   else if (ady > 2 * adx) for (let i = 0; i <= ady; i++) out.push([a[0], a[1] + i * sy]);
   else for (let i = 0; i <= Math.min(adx, ady); i++) out.push([a[0] + i * sx, a[1] + i * sy]);
-  return out.slice(0, RULES.maxWallLine);
+  return out.slice(0, S.build === 'bridge' ? RULES.maxBridge : RULES.maxWallLine);
 }
 function placeBuilding(keep) {
   const vills = selectedOwn().filter(e => e.k === 'u' && e.type === 'villager');
@@ -435,7 +435,9 @@ function placeBuilding(keep) {
 function tileFree(xx, yy) {
   if (xx < 0 || yy < 0 || xx >= S.W || yy >= S.H) return false;
   const t = S.tiles[yy * S.W + xx];
-  if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP)) return false;
+  if (S.build === 'bridge') { if (!(t === T.WATER || t === T.FORD)) return false; }
+  else if (S.build === 'road') { if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP)) return false; }
+  else if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP || t === T.ROAD)) return false;
   for (const e of S.ents.values()) if (e.k === 'b' && xx >= e.x && xx < e.x + e.size && yy >= e.y && yy < e.y + e.size) {
     if (S.build === 'gate' && e.owner === S.me && (e.type === 'fence' || e.type === 'wall')) continue; // gate replaces a wall piece
     return false;
@@ -696,6 +698,10 @@ function updatePanel(force) {
       if (S.build === t) b.classList.add('active');
     }
   }
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'sign' && own[0].progress >= 100) {
+    const sg = own[0];
+    btn(KA.signName, icon('sign'), '', () => { const v = prompt(KA.signAsk, sg.label || ''); if (v !== null) send({ t: 'sign', id: sg.id, text: v.slice(0, RULES.signLen) }); });
+  }
   if (own.length === 1 && own[0].k === 'b' && own[0].progress >= 100 && BUILDINGS[own[0].type].trains) {
     for (const t of BUILDINGS[own[0].type].trains) btn(KA.units[t], icon(t), costStr(UNITS[t].cost), () => send({ t: 'train', id: own[0].id, type: t }), KA.desc[t]);
   }
@@ -729,7 +735,7 @@ function icon(type) {
   const color = S.players.get(S.me)?.color || '#d33c3c';
   if (BUILDINGS[type]) {
     const s = BUILDINGS[type].size;
-    const tall = { tc: 92, house: 40, camp: 30, farm: 16, barracks: 56, stable: 46, tower: 88, fence: 26, wall: 40, gate: 50, smithy: 56, church: 118, market: 40, fortress: 110, palace: 140 }[type] || 80;
+    const tall = { tc: 92, house: 40, camp: 30, farm: 16, barracks: 56, stable: 46, tower: 88, fence: 26, wall: 40, gate: 50, road: 4, bridge: 10, post: 70, well: 30, campfire: 22, sign: 40, smithy: 56, church: 118, market: 40, fortress: 110, palace: 140 }[type] || 80;
     const sc = Math.min(84 / (s * 32 + tall), 88 / (s * 64));
     const [bx, by] = iso(s, s);
     g.translate(48, 92); g.scale(sc, sc); g.translate(-bx, -by);
@@ -988,6 +994,13 @@ function drawMinimap() {
   const sx = 1, sy = 1; void sx; void sy;
   const b = S.layers.blds ? S.mm.b : [];
   for (let i = 0; i < b.length; i += 3) { const [x, y] = mmPt(b[i] + 1, b[i + 1] + 1); mmG.fillStyle = colorOf(b[i + 2]); mmG.fillRect(x - 2, y - 1.5, 4, 3); }
+  const sg = S.mm.s || [];
+  mmG.font = 'bold 9px sans-serif'; mmG.textAlign = 'left';
+  for (let i = 0; i < sg.length; i += 3) {
+    const [x, y] = mmPt(sg[i] + 0.5, sg[i + 1] + 0.5);
+    mmG.fillStyle = '#ffd34a'; mmG.beginPath(); mmG.moveTo(x, y); mmG.lineTo(x, y - 7); mmG.lineTo(x + 5, y - 5); mmG.lineTo(x, y - 3); mmG.fill();
+    if (sg[i + 2]) { mmG.lineWidth = 2.5; mmG.strokeStyle = 'rgba(0,0,0,0.8)'; mmG.strokeText(sg[i + 2], x + 6, y - 2); mmG.fillStyle = '#ffe9a8'; mmG.fillText(sg[i + 2], x + 6, y - 2); }
+  }
   mmG.fillStyle = '#fff';
   const u = S.layers.units ? S.mm.u : []; for (let i = 0; i < u.length; i += 2) { const [x, y] = mmPt(u[i], u[i + 1]); mmG.fillRect(x, y, 1.5, 1.5); }
   S.cities.forEach((c, i) => {
@@ -1185,6 +1198,17 @@ function draw(now) {
     g.strokeStyle = 'rgba(255,215,110,0.7)'; g.lineWidth = 1.5; g.setLineDash([8, 6]);
     g.beginPath(); g.ellipse(x, y, r * HW * Math.SQRT2, r * HH * Math.SQRT2, 0, 0, 7); g.stroke(); g.setLineDash([]);
   }
+  // well / campfire reach, signpost labels
+  for (const e of selectedOwn()) if (e.k === 'b' && (e.type === 'well' || e.type === 'campfire')) {
+    const r = e.type === 'well' ? RULES.wellRadius : RULES.fireRadius, [x, y] = iso(e.x + 0.5, e.y + 0.5);
+    g.strokeStyle = e.type === 'well' ? 'rgba(120,190,255,0.75)' : 'rgba(255,160,80,0.75)'; g.lineWidth = 1.5; g.setLineDash([8, 6]);
+    g.beginPath(); g.ellipse(x, y, r * HW * Math.SQRT2, r * HH * Math.SQRT2, 0, 0, 7); g.stroke(); g.setLineDash([]);
+  }
+  g.textAlign = 'center'; g.font = '600 12px "Noto Sans Georgian", sans-serif';
+  for (const e of S.ents.values()) if (e.k === 'b' && e.type === 'sign' && e.label) {
+    const [x, y] = iso(e.x + 0.5, e.y + 0.5), w = g.measureText(e.label).width + 12;
+    g.fillStyle = 'rgba(60,40,20,0.8)'; g.fillRect(x - w / 2, y - 62, w, 17); g.fillStyle = '#ffe9a8'; g.fillText(e.label, x, y - 49);
+  }
   // city names
   g.textAlign = 'center'; g.font = '600 13px "Noto Sans Georgian", sans-serif';
   S.cities.forEach((c, i) => {
@@ -1351,4 +1375,4 @@ $('r-pop').parentElement.title = KA.pop; $('r-glory').parentElement.title = KA.g
 initLogin();
 connect();
 requestAnimationFrame(frame);
-window.__S = S; window.__R = R; // for debugging
+window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn }; // for debugging

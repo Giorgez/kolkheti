@@ -53,6 +53,13 @@ export const BUILDINGS = {
   d_hay: { size: 1, hp: 100, cost: { g: 500 }, deco: true }, d_cross: { size: 1, hp: 300, cost: { g: 1200 }, deco: true },
   d_tree: { size: 1, hp: 200, cost: { g: 1200 }, deco: true }, d_horse: { size: 1, hp: 400, cost: { g: 1500 }, deco: true },
   d_david: { size: 1, hp: 500, cost: { g: 2000 }, deco: true }, d_tamar: { size: 1, hp: 500, cost: { g: 2000 }, deco: true },
+  // v1.0 useful little buildings. road/bridge: drag a line, villagers lay it, then it turns into ground everyone walks on
+  road: { size: 1, hp: 60, cost: { s: 2 }, time: 2, line: true, tile: 'ROAD', small: true },
+  bridge: { size: 1, hp: 200, cost: { w: 15, s: 10 }, time: 8, line: true, tile: 'BRIDGE', onWater: true, small: true },
+  post: { size: 1, hp: 300, cost: { w: 60 }, time: 15, sight: 15, small: true },                 // საგუშაგო: sees far, no attack
+  well: { size: 1, hp: 400, cost: { s: 60 }, time: 15, well: true, small: true },                // ჭა: villagers nearby +10%, puts out fires
+  campfire: { size: 1, hp: 200, cost: { w: 50 }, time: 10, heal: true, small: true },           // კოცონი: nearby units heal slowly
+  sign: { size: 1, hp: 100, cost: { w: 20 }, time: 5, limit: 5, sign: true, small: true },      // ნიშანი: new units gather here, label on the map
 };
 // events, started by the admin. top 3 by score get a gift box, an upgrade card offer and a title for the week
 export const EVENTS = { bandits: { min: 60 }, fleece: { min: 60 }, festival: { min: 60 }, fair: { min: 60 } };
@@ -95,7 +102,7 @@ export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'church', 'tower', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'road', 'bridge', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'church', 'tower', 'post', 'well', 'campfire', 'sign', 'fortress', 'palace', 'market', 'table', 'tc'];
 
 export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
 export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index
@@ -121,7 +128,8 @@ export const RULES = {
   rockCost: { w: 150, s: 100, g: 50 }, rockTime: 45,  // შურდული per-tower upgrade
   revealSec: 120,
   truceGold: 1000, truceMin: 60, truceCooldownMin: 5,  // ზავი: 1 hour of protection for 1000 gold
-  maxDecos: 15, mineEvery: 10,                          // mine: each worker gives 1 gold + 2 stone every 10 s
+  maxDecos: 15, mineEvery: 10,
+  maxBridge: 12, wellRadius: 6, wellBonus: 0.1, fireRadius: 4, fireHeal: 1, signLen: 24,                          // mine: each worker gives 1 gold + 2 stone every 10 s
 };
 
 // upgrade cards, won by destroying an enemy town hall. r: c=common, r=rare, e=epic, l=legendary
