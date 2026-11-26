@@ -129,7 +129,7 @@ function onMsg(m) {
 function onInit(m) {
   S.me = m.you; S.token = m.token; S.name = m.name; S.joined = true;
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
-  S.W = m.W; S.H = m.H; S.cities = m.cities; S.wipeAt = m.wipeAt; S.home = m.home;
+  S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
   S.seeAll = !!m.all; S.admin = !!m.adm; S.evt = m.evt ? [m.evt[0], m.evt[1], 0, []] : null; S.evtAt = performance.now(); setTimeout(updateEventHud, 100); $('btn-admin').classList.toggle('hidden', !S.admin); S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
@@ -650,6 +650,11 @@ function updatePanel(force) {
     info.innerHTML = `<div class="multi">${Object.entries(counts).map(([t, n]) => `<div><img src="${icon(t)}"><b>${n}</b></div>`).join('')}</div>`;
   }
   const own = sel.filter(e => e.owner === S.me);
+  if (S.admin && sel.length === 1 && sel[0].k === 'b' && sel[0].owner !== S.me) { // ⚡ admin lightning on someone else's building
+    const b = document.createElement('button'); b.className = 'danger'; b.innerHTML = `<img src="${art('bolt')}"><span class="lbl">${KA.adm.bolt}</span>`;
+    b.onclick = () => { if (confirm(KA.adm.boltSure)) { send({ t: 'adm', a: 'bolt', id: sel[0].id }); sfx('click'); } };
+    act.appendChild(b);
+  }
   if (!own.length) return;
   const vs = own.filter(e => e.k === 'u' && e.type === 'villager');
   if (vs.length) {
@@ -709,7 +714,6 @@ function updatePanel(force) {
   }
   if (own.length === 1 && BUILDINGS[own[0].type].truce && own[0].progress >= 100) { const b = btn(KA.truceBtn, art('truce'), costStr({ g: RULES.truceGold }), () => send({ t: 'truce', id: own[0].id }), KA.truceDesc); b.classList.add('tech'); }
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
-  if (S.admin && sel.length === 1 && sel[0].k === 'b' && sel[0].owner !== S.me) { const b = btn(KA.adm.bolt, art('bolt'), '', () => { if (confirm(KA.adm.boltSure)) send({ t: 'adm', a: 'bolt', id: sel[0].id }); }); b.classList.add('danger'); }
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
 }
@@ -851,7 +855,7 @@ function openGeorgia() {
   const ov = $('georgia'); ov.classList.toggle('hidden');
   if (ov.classList.contains('hidden')) return;
   const c = $('georgia-map'); c.width = Math.min(1900, c.clientWidth * dpr()); c.height = c.width * 0.525;
-  const m = drawGeorgia(c, { tiles: S.tiles, W: S.W, H: S.H, blds: S.mm.b, colorOf, lock: lockImg, soon: KA.soon });
+  const m = drawGeorgia(c, { tiles: S.tiles, W: S.W, H: S.H, blds: S.mm.b, colorOf, regions: S.regions || [] });
   c.onclick = (e) => {
     const r = c.getBoundingClientRect();
     const p = m.toPlay((e.clientX - r.left) / r.width * c.width, (e.clientY - r.top) / r.height * c.height);
@@ -879,12 +883,12 @@ function initLogin() {
     $('continue').textContent = `${KA.continueAs} ${S.name}`; $('continue').disabled = true;
     $('other').textContent = KA.otherAccount;
   }
-  $('continue').onclick = () => { initAudio(); send({ t: 'join', token: S.token }); };
+  $('continue').onclick = () => { initAudio(); send({ t: 'join', token: S.token, region: $('region').value }); };
   $('other').onclick = () => { S.token = ''; localStorage.removeItem('kolkheti_token'); showForm(); };
   const go = () => {
     initAudio();
     S.name = $('name').value.trim();
-    send({ t: 'join', name: S.name, pass: $('pass').value });
+    send({ t: 'join', name: S.name, pass: $('pass').value, region: $('region').value });
   };
   $('play').onclick = go;
   $('pass').onkeydown = e => { if (e.key === 'Enter') go(); };
@@ -899,17 +903,27 @@ function initLogin() {
   const paintLogin = (data) => {
     lm.width = lm.clientWidth * dpr(); lm.height = lm.clientHeight * dpr();
     const tiles = data ? Uint8Array.from(atob(data.map), c => c.charCodeAt(0)) : null;
-    drawGeorgia(lm, { tiles, W: data && data.W, H: data && data.H, lock: lockImg, soon: KA.soon, sea: '#0f2438' });
+    loginMap = drawGeorgia(lm, { tiles, W: data && data.W, H: data && data.H, sea: '#0f2438', regions: (data && data.regions) || [], pick: $('region').value });
+    if (data && data.regions && $('region').options.length <= 1) {
+      $('region').innerHTML = `<option value="">${KA.regionAny}</option>` + data.regions.map(r => `<option value="${r.id}">${r.ka}</option>`).join('');
+      const saved = localStorage.getItem('kolkheti_region'); if (saved) $('region').value = saved;
+    }
   };
   let mapData = null;
   fetch('/map.json').then(r => r.json()).then(d => { mapData = d; paintLogin(d); }).catch(() => paintLogin(null));
   addEventListener('resize', () => { if (!S.joined) paintLogin(mapData); });
-  $('login-map-label').textContent = `${KA.mapPlayable} · ${KA.mapSoon}`;
+  $('region').onchange = () => { localStorage.setItem('kolkheti_region', $('region').value); paintLogin(mapData); };
+  $('login-map').addEventListener('click', (ev) => { // tap a region on the map to choose it
+    if (!loginMap || !loginMap.nearestRegion) return;
+    const c = $('login-map'), r = c.getBoundingClientRect(), id = loginMap.nearestRegion((ev.clientX - r.left) * c.width / r.width, (ev.clientY - r.top) * c.height / r.height);
+    if (id) { $('region').value = id; localStorage.setItem('kolkheti_region', id); paintLogin(mapData); }
+  });
+  $('login-map-label').textContent = KA.regionHint;
 }
 
 // ---------------- minimap ----------------
 const mmCv = $('minimap'), mmG = mmCv.getContext('2d');
-let mmBase = null, mmImg = null;
+let mmBase = null, mmImg = null, loginMap = null;
 let fogCv = null, fogImg = null;
 const circCache = new Map();
 function circ(r) { let c = circCache.get(r); if (!c) { c = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) c.push(dx, dy); circCache.set(r, c); } return c; }
@@ -1327,7 +1341,9 @@ $('chat-x').innerHTML = `<img src="${art('close')}">`; $('chat-x').title = KA.ch
 $('panel-toggle').innerHTML = `<img src="${art('chevdown')}">`; $('panel-toggle').title = KA.panelToggle;
 $('market-title').textContent = KA.marketTitle; $('offers-title').textContent = KA.offersTitle; $('team-title').textContent = KA.teamTitle; $('box-title').textContent = KA.boxTitle;
 $('donate-title').textContent = KA.donateTitle; $('donate-text').textContent = KA.donateText; $('donate-acc').textContent = KA.donateAcc; $('donate-name').textContent = KA.donateName; $('donate-note').textContent = KA.donateNote; $('donate-copy').textContent = KA.copy;
-$('georgia-title').textContent = KA.mapTitle; $('georgia-note').textContent = `${KA.mapPlayable}. ${KA.mapSoon}.`;
+$('georgia-title').textContent = KA.mapTitle; $('georgia-note').textContent = KA.mapPlayable;
+$('region-label').textContent = KA.regionLabel; $('region').title = KA.regionHint;
+$('region').innerHTML = `<option value="">${KA.regionAny}</option>`;
 document.querySelector('#rotate .rot-icon').innerHTML = `<img src="${art('rotate')}">`;
 if (localStorage.getItem('kolkheti_muted') === '1') audio.muted = true;
 buildLayerButtons(); updateAudioBtns();

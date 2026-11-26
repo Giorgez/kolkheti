@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
 import { TECH_LIST } from './defs.js';
-import { W, H, CITIES } from './map.js';
+import { W, H, CITIES, REGIONS } from './map.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 8080;
@@ -86,7 +86,7 @@ const server = http.createServer((req, res) => {
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
   if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576) });
   if (p === '/map.json') {
-    if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES }) };
+    if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
   }
   if (p === '/halloffame.json') { let h = '[]'; try { h = fs.readFileSync(HOF_FILE, 'utf8'); } catch { } res.writeHead(200, { 'Content-Type': MIME['.json'] }); return res.end(h); }
@@ -227,10 +227,10 @@ async function handle(c, m) {
     if (p.banned) return send(c.ws, { t: 'err', e: 'banned' });
     for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
     c.p = p; p.online = true;
-    if (p.defeated && !game.spawnPlayer(p)) return send(c.ws, { t: 'err', e: 'full' });
+    if (p.defeated && !game.spawnPlayer(p, String(m.region || ''))) return send(c.ws, { t: 'err', e: 'full' });
     send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
-      map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, wipeAt: game.wipeAt, home: p.home,
+      map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
       players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
     });
     c.plAt = c.mmAt = -1e9;
@@ -280,7 +280,7 @@ async function handle(c, m) {
     case 'rally': game.cmdSetRally(p, m.id | 0, +m.x, +m.y); break;
     case 'stop': game.cmdStop(p, m.ids); break;
     case 'del': game.cmdDelete(p, m.id | 0); break;
-    case 'respawn': if (p.defeated) { if (game.spawnPlayer(p)) send(c.ws, { t: 'home', home: p.home }); } break;
+    case 'respawn': if (p.defeated) { if (game.spawnPlayer(p, String(m.region || ''))) send(c.ws, { t: 'home', home: p.home }); } break;
     case 'chat': {
       const text = String(m.text || '').slice(0, 140).trim();
       if (!text || Date.now() - (c.lastChat || 0) < 1000) break;
@@ -392,9 +392,9 @@ function broadcast() {
 
 function shutdown() { console.log('saving…'); try { save(); } catch (e) { console.error(e); } process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
-// when running as the background game process (cPanel), restart automatically after an update:
-// if any server file changes on disk, save the world and exit; the next web request starts the new version.
-if (process.env.HOST) {
+// when running as the background game process (cPanel) or under pm2, restart automatically after an update:
+// if any server file changes on disk, save the world and exit; app.js / pm2 starts the new version.
+if (process.env.HOST || process.env.pm_id !== undefined) {
   const files = ['server.js', 'game.js', 'defs.js', 'map.js', 'pathfind.js'].map(f => path.join(__dirname, f));
   const stamp = () => files.map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join(',');
   const start = stamp();

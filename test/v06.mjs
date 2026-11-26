@@ -1,14 +1,14 @@
 // v0.6: stances (aggressive chase limit + return, defensive hold, passive) and inspect stats
 import { Game } from '../server/game.js';
-import { T, PASSABLE } from '../server/map.js';
+import { T, PASSABLE, W } from '../server/map.js';
 const g = new Game();
 const a = g.addPlayer('A', 'ta'), b = g.addPlayer('B', 'tb');
 g.spawnPlayer(a); g.spawnPlayer(b); a.protUntil = b.protUntil = 0;
 const run = (s) => { for (let t = 0; t < s; t += 0.1) g.tick(0.1); };
 // find an open grass area for a clean arena
 let ax = 0, ay = 0;
-outer: for (let y = 40; y < 240; y += 3) for (let x = 40; x < 280; x += 3) {
-  let ok = true; for (let dy = 8; dy < 13 && ok; dy++) for (let dx = 2; dx < 30; dx++) if (!PASSABLE[g.tiles[(y + dy) * 320 + x + dx]]) { ok = false; break; }
+outer: for (let y = 40; y < 400; y += 3) for (let x = 200; x < 840; x += 3) {
+  let ok = true; for (let dy = 8; dy < 13 && ok; dy++) for (let dx = 2; dx < 30; dx++) if (!PASSABLE[g.tiles[(y + dy) * W + x + dx]]) { ok = false; break; }
   if (ok) { let near = false; for (const e of g.ents.values()) if (Math.abs(e.x - x - 14) < 20 && Math.abs(e.y - y - 10) < 20) { near = true; break; } if (!near) { ax = x; ay = y; break outer; } }
 }
 console.log('arena', ax, ay);

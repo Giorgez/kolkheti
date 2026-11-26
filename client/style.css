@@ -353,3 +353,6 @@ body.panel-hidden #panel-toggle { bottom: 0; }
 em.ttl { font-style: normal; font-size: 11px; background: #8a5a20; color: #ffe8a0; border-radius: 3px; padding: 0 4px; white-space: nowrap; }
 
 #shop .card, #admin .card { max-height: 86vh; overflow-y: auto; }
+
+.region-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 13px; color: #5a3a1a; }
+.region-row select { flex: 1; padding: 7px; border-radius: 6px; border: 1px solid #b08a5a; background: #fffaf0; font-family: inherit; }

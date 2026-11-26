@@ -1,13 +1,13 @@
 import { Game } from '../server/game.js';
 import { PASSABLE } from '../server/map.js';
-const W = 320;
+import { W } from '../server/map.js';
 const g = new Game();
 const a = g.addPlayer('A', 'ta'), b = g.addPlayer('B', 'tb');
 g.spawnPlayer(a); g.spawnPlayer(b); a.protUntil = b.protUntil = 0;
 const run = (s) => { for (let t = 0; t < s; t += 0.1) { g.tick(0.1); g.tickN = (g.tickN || 0) + 1; if (g.tickN % 5 === 0) g.updateVision(new Set([a.id, b.id])); } };
 let ax = 0, ay = 0;
-outer: for (let y = 40; y < 240; y += 3) for (let x = 40; x < 280; x += 3) {
-  let ok = true; for (let dy = 0; dy < 14 && ok; dy++) for (let dx = 0; dx < 30; dx++) if (!PASSABLE[g.tiles[(y + dy) * W + x + dx]]) { ok = false; break; }
+outer: for (let y = 40; y < 400; y += 3) for (let x = 200; x < 840; x += 3) {
+  let ok = true; for (let dy = 4; dy < 11 && ok; dy++) for (let dx = 0; dx < 28; dx++) if (!PASSABLE[g.tiles[(y + dy) * W + x + dx]]) { ok = false; break; }
   if (ok) { let near = false; for (const e of g.ents.values()) if (Math.abs(e.x - x - 14) < 25 && Math.abs(e.y - y - 7) < 25) { near = true; break; } if (!near) { ax = x; ay = y; break outer; } }
 }
 console.log('arena', ax, ay);

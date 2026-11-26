@@ -1,5 +1,5 @@
 // Authoritative world simulation for კოლხეთი.
-import { W, H, T, PASSABLE, SPEED, RES_OF, CITIES, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
+import { W, H, T, PASSABLE, SPEED, RES_OF, CITIES, REGIONS, MAP_VERSION, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
 import { findPath, stats as pathStats } from './pathfind.js';
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP } from './defs.js';
 
@@ -80,8 +80,8 @@ export class Game {
     return p;
   }
 
-  spawnPlayer(p) {
-    const spot = this.findSpawn();
+  spawnPlayer(p, region) {
+    const spot = this.findSpawn(region);
     if (!spot) return false;
     const [sx, sy] = spot;
     p.res = { ...RULES.startRes }; p.tech = []; p.researching = []; p.cards = []; p.cardOffers = []; p.mods = techMods([]); p.decayAt = 0; p.freeBuilds = 0;
@@ -110,11 +110,15 @@ export class Game {
     return n;
   }
 
-  findSpawn() {
+  findSpawn(region) {
     const tcs = [...this.ents.values()].filter(e => e.k === 'b' || (e.k === 'u' && e.owner === BANDITS));
-    for (const spacing of [30, 24, 18, 13, 10]) {
-      for (let tries = 0; tries < 900; tries++) {
-        const x = 8 + Math.floor(Math.random() * (W - 16)), y = 8 + Math.floor(Math.random() * (H - 16));
+    const rg = REGIONS.find(r => r.id === region);
+    // a chosen region is searched first (within ~45 tiles of its centre); otherwise / then the whole map
+    for (const area of rg ? [rg, null] : [null]) for (const spacing of [30, 24, 18, 13, 10]) {
+      for (let tries = 0; tries < (area ? 500 : 1500); tries++) {
+        const x = area ? Math.round(area.x + (Math.random() * 2 - 1) * 45) : 8 + Math.floor(Math.random() * (W - 16));
+        const y = area ? Math.round(area.y + (Math.random() * 2 - 1) * 30) : 8 + Math.floor(Math.random() * (H - 16));
+        if (x < 8 || y < 8 || x >= W - 8 || y >= H - 8) continue;
         let ok = true;
         const ar = spacing > 12 ? 4 : 3;
         for (let dy = -ar; dy <= ar && ok; dy++) for (let dx = -ar; dx <= ar && ok; dx++) {
@@ -243,9 +247,9 @@ export class Game {
     if (!c) { c = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) c.push(dx, dy); c = Int16Array.from(c); this._circ.set(r, c); }
     return c;
   }
-  stamp(vis, x, y, r) {
+  stamp(vis, x, y, r, list) {
     const c = this.circle(Math.round(r)), cx = Math.floor(x), cy = Math.floor(y);
-    for (let i = 0; i < c.length; i += 2) { const tx = cx + c[i], ty = cy + c[i + 1]; if (tx >= 0 && ty >= 0 && tx < W && ty < H) vis[ty * W + tx] = 1; }
+    for (let i = 0; i < c.length; i += 2) { const tx = cx + c[i], ty = cy + c[i + 1]; if (tx >= 0 && ty >= 0 && tx < W && ty < H) { const k = ty * W + tx; if (!vis[k]) { vis[k] = 1; if (list) list.push(k); } } }
   }
   updateVision(onlineIds) {
     this.vis = this.vis || new Map();
@@ -253,12 +257,18 @@ export class Game {
     for (const id of onlineIds) { const p = this.players.get(id); if (!p || p.sys) continue; const g = this.gid(p); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
     const ownerG = new Map(); // owner id -> gid (team members of online players count too)
     for (const p of this.players.values()) if (!p.sys && groups.has(this.gid(p))) ownerG.set(p.id, this.gid(p));
-    for (const g of groups.keys()) { let v = this.vis.get(g); if (!v) { v = new Uint8Array(W * H); this.vis.set(g, v); } else v.fill(0); }
+    this.visList = this.visList || new Map();
+    for (const g of groups.keys()) {
+      let v = this.vis.get(g); if (!v) { v = new Uint8Array(W * H); this.vis.set(g, v); }
+      const old = this.visList.get(g); if (old) for (const k of old) v[k] = 0;
+      this.visList.set(g, []);
+    }
+    for (const g of [...this.visList.keys()]) if (!groups.has(g)) this.visList.delete(g);
     for (const g of [...this.vis.keys()]) if (!groups.has(g)) this.vis.delete(g);
     for (const e of this.ents.values()) {
       const g = ownerG.get(e.owner); if (!g) continue;
-      if (e.k === 'b') this.stamp(this.vis.get(g), e.x + e.size / 2, e.y + e.size / 2, this.sightOf(e) + e.size / 2);
-      else this.stamp(this.vis.get(g), e.x, e.y, this.sightOf(e, this.players.get(e.owner)));
+      if (e.k === 'b') this.stamp(this.vis.get(g), e.x + e.size / 2, e.y + e.size / 2, this.sightOf(e) + e.size / 2, this.visList.get(g));
+      else this.stamp(this.vis.get(g), e.x, e.y, this.sightOf(e, this.players.get(e.owner)), this.visList.get(g));
     }
     const now = Date.now();
     for (const [g, members] of groups) {
@@ -266,9 +276,10 @@ export class Game {
       for (const p of members) { // map reveal reward: the target's city for 2 minutes
         p.reveals = (p.reveals || []).filter(r => r.until > now && this.players.has(r.pid));
         p._rv = [];
-        for (const r of p.reveals) for (const id of this.bset(this.players.get(r.pid))) { const b = this.ents.get(id); if (b && !BUILDINGS[b.type].wall) { this.stamp(v, b.x + b.size / 2, b.y + b.size / 2, b.size + 6); p._rv.push([b.x + b.size / 2, b.y + b.size / 2, b.size + 6]); } }
+        for (const r of p.reveals) for (const id of this.bset(this.players.get(r.pid))) { const b = this.ents.get(id); if (b && !BUILDINGS[b.type].wall) { this.stamp(v, b.x + b.size / 2, b.y + b.size / 2, b.size + 6, this.visList.get(g)); p._rv.push([b.x + b.size / 2, b.y + b.size / 2, b.size + 6]); } }
       }
-      for (const p of members) { const ex = p.explored || (p.explored = new Uint8Array(W * H)); for (let i = 0; i < v.length; i++) if (v[i]) ex[i] = 1; }
+      const list = this.visList.get(g);
+      for (const p of members) { const ex = p.explored || (p.explored = new Uint8Array(W * H)); for (const k of list) ex[k] = 1; }
     }
   }
   seesUnit(p, e) { // fog check for one unit
@@ -1514,7 +1525,7 @@ export class Game {
   // ---------- persistence ----------
   serialize() {
     return {
-      v: 2, seed: this.seed, nextId: this.nextId, nextPid: this.nextPid, wipeAt: this.wipeAt,
+      v: 2, mapV: MAP_VERSION, seed: this.seed, nextId: this.nextId, nextPid: this.nextPid, wipeAt: this.wipeAt,
       teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
       tiles: Buffer.from(this.tiles).toString('base64'),
       res: Buffer.from(new Uint8Array(this.res.buffer)).toString('base64'),
@@ -1524,6 +1535,14 @@ export class Game {
   }
 
   load(s) {
+    if ((s.mapV || 1) !== MAP_VERSION) { // new map: keep accounts, cosmetics and titles; reset the world
+      this.newWorld(Math.floor(Math.random() * 1e9));
+      this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt;
+      for (const p of s.players) { delete p.exB; p.online = false; p.tech = []; p.cards = []; p.mods = this.modsOf(p); p.team = 0; p.tcKills = p.tcKills || 0; this.players.set(p.id, p); this.tokens.set(p.token, p.id); }
+      this.wipe();
+      this.mapReset = true;
+      return;
+    }
     this.seed = s.seed; this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt;
     this.tiles = new Uint8Array(Buffer.from(s.tiles, 'base64'));
     const rb = Buffer.from(s.res, 'base64');

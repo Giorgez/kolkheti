@@ -1,4 +1,4 @@
-// Full map of Georgia: the playable Kolkheti region in colour, the rest locked "coming soon".
+// Full map of Georgia (all of it playable since v1.0): real terrain, region names, players' towns.
 import { MINI } from './render.js';
 
 // simplified national border (lon, lat)
@@ -8,7 +8,7 @@ const BORDER = [[40.00, 43.38], [40.55, 43.52], [41.05, 43.42], [41.60, 43.23], 
   [44.25, 41.20], [43.80, 41.15], [43.45, 41.13], [43.15, 41.30], [42.85, 41.55], [42.50, 41.50], [42.00, 41.50], [41.55, 41.52],
   [41.62, 41.64], [41.77, 41.85], [41.66, 42.15], [41.56, 42.39], [41.35, 42.70], [41.00, 42.95], [40.55, 43.10], [40.25, 43.25]];
 // playable area bounds (must match server/map.js)
-const PLAY = { lon0: 41.45, lon1: 43.75, lat0: 41.45, lat1: 42.95 };
+const PLAY = { lon0: 39.9, lon1: 46.8, lat0: 41.0, lat1: 43.65 };
 const REGIONS = [
   ['აფხაზეთი', 40.85, 43.08], ['სვანეთი', 42.55, 43.02], ['შიდა ქართლი', 44.05, 42.12], ['მცხეთა-მთიანეთი', 44.75, 42.42],
   ['თბილისი', 44.80, 41.72], ['ქვემო ქართლი', 44.35, 41.40], ['სამცხე-ჯავახეთი', 43.40, 41.45], ['კახეთი', 45.75, 41.80],
@@ -42,7 +42,6 @@ export function drawGeorgia(cv, opts = {}) {
     g.imageSmoothingEnabled = true; g.drawImage(im, px0, py0, px1 - px0, py1 - py0);
   } else { g.fillStyle = '#6f9a3c'; g.fillRect(px0, py0, px1 - px0, py1 - py0); }
   g.restore();
-  g.strokeStyle = '#e8c46a'; g.lineWidth = 2.5; g.setLineDash([7, 5]); g.strokeRect(px0, py0, px1 - px0, py1 - py0); g.setLineDash([]);
   outline(); g.strokeStyle = '#f1e4c3'; g.lineWidth = 2; g.stroke();
   // buildings of players
   if (opts.blds && opts.colorOf) for (let i = 0; i < opts.blds.length; i += 3) {
@@ -52,17 +51,18 @@ export function drawGeorgia(cv, opts = {}) {
   // labels
   const fs = Math.max(10, Math.min(15, w / 60));
   g.textAlign = 'center'; g.font = `700 ${fs + 3}px "Noto Serif Georgian", serif`;
-  g.fillStyle = '#ffe9a8'; g.shadowColor = '#000'; g.shadowBlur = 4;
-  g.fillText(opts.playLabel || 'კოლხეთი', (px0 + px1) / 2, (py0 + py1) / 2 + 4);
+  g.shadowColor = '#000'; g.shadowBlur = 4;
   g.font = `600 ${fs - 1}px "Noto Sans Georgian", sans-serif`;
-  for (const [name, lo, la] of REGIONS) {
-    const [x, y] = P(lo, la);
-    if (x > px0 && x < px1 && y > py0 && y < py1) continue;
-    g.fillStyle = '#e6dcc4'; g.fillText(name, x, y);
-    g.fillStyle = '#c8b890'; g.font = `${fs - 3}px "Noto Sans Georgian", sans-serif`; g.fillText(opts.soon || 'მალე', x, y + fs);
-    g.font = `600 ${fs - 1}px "Noto Sans Georgian", sans-serif`;
-    if (opts.lock) g.drawImage(opts.lock, x - fs * 0.7, y - fs * 2.4, fs * 1.4, fs * 1.4);
+  const regs = opts.regions || [];
+  const toScr = (tx, ty) => [px0 + tx / (opts.W || 880) * (px1 - px0), py0 + ty / (opts.H || 440) * (py1 - py0)];
+  for (const r of regs) {
+    const [x, y] = toScr(r.x, r.y), on = opts.pick === r.id;
+    if (on) { g.fillStyle = 'rgba(255,215,90,0.35)'; g.beginPath(); g.arc(x, y - fs * 0.3, fs * 2.6, 0, 7); g.fill(); }
+    g.fillStyle = on ? '#ffe070' : '#f4ead0'; g.font = `${on ? 700 : 600} ${on ? fs + 1 : fs - 1}px "Noto Sans Georgian", sans-serif`; g.fillText(r.ka, x, y);
   }
   g.shadowBlur = 0;
-  return { toPlay: (cx, cy) => (cx >= px0 && cx <= px1 && cy >= py0 && cy <= py1) ? [(cx - px0) / (px1 - px0), (cy - py0) / (py1 - py0)] : null };
+  return {
+    toPlay: (cx, cy) => (cx >= px0 && cx <= px1 && cy >= py0 && cy <= py1) ? [(cx - px0) / (px1 - px0), (cy - py0) / (py1 - py0)] : null,
+    nearestRegion: (cx, cy) => { let best = null, bd = 1e9; for (const r of regs) { const [x, y] = toScr(r.x, r.y), d = Math.hypot(x - cx, y - cy); if (d < bd) { bd = d; best = r.id; } } return bd < Math.max(60, w / 10) ? best : null; },
+  };
 }

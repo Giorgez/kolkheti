@@ -1,6 +1,6 @@
 import { Game } from '../server/game.js';
 import { T, PASSABLE } from '../server/map.js';
-const W = 320;
+import { W } from '../server/map.js';
 const g = new Game();
 const a = g.addPlayer('A', 'ta'), b = g.addPlayer('B', 'tb');
 g.spawnPlayer(a); g.spawnPlayer(b); a.protUntil = b.protUntil = 0;
@@ -20,7 +20,7 @@ console.log('after attacking B: protected?', g.isProt(a.id), 'notify', JSON.stri
 console.log('buy right after a fight:', JSON.stringify(g.cmdTruce(a, tb.id)));
 // --- mine: needs rocky ground
 let rock = null, bad = null;
-for (let y = 5; y < 270; y++) for (let x = 5; x < 310; x++) if (g.canPlace(x, y, 2)) { if (g.rocky(x, y, 2)) { if (!rock) rock = [x, y]; } else if (!bad) bad = [x, y]; }
+for (let y = 5; y < 430; y++) for (let x = 5; x < 870; x++) if (g.canPlace(x, y, 2)) { if (g.rocky(x, y, 2)) { if (!rock) rock = [x, y]; } else if (!bad) bad = [x, y]; }
 const near = (p) => { const u = vills[0]; u.x = p[0] + 0.5; u.y = p[1] + 3.5; };
 near(bad); console.log('mine on plain grass:', JSON.stringify(g.cmdBuild(a, [vills[0].id], 'mine', bad[0], bad[1])));
 near(rock); console.log('mine by the rocks:', JSON.stringify(g.cmdBuild(a, [vills[0].id], 'mine', rock[0], rock[1])));
