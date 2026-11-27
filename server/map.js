@@ -1,10 +1,12 @@
-// კოლხეთი — full Georgia map generator (v1.0).
+// კოლხეთი — full Georgia map generator (v1.1: an island in the sea, 70% of the v1.0 land area).
 // Geography (border, coast, mountains, rivers, lakes, cities) is fixed and based on real
 // coordinates; forests and resources are re-rolled every weekly wipe.
 
-export const W = 880, H = 440;
-const LON0 = 39.9, LON1 = 46.8, LAT0 = 41.0, LAT1 = 43.65;
-export const MAP_VERSION = 2; // a save from another map version is reset on load (accounts are kept)
+// S: tiles per degree compared with v1.0 (√0.7 ≈ 0.837 → 70% of the land area). Distances in tiles below are multiplied by S.
+const S = 0.837;
+const LON0 = 39.7, LON1 = 46.9, LAT0 = 40.9, LAT1 = 43.72; // a band of open sea all around the border
+export const W = Math.round((LON1 - LON0) * 127.5 * S), H = Math.round((LAT1 - LAT0) * 166 * S);
+export const MAP_VERSION = 3; // a save from another map version is reset on load (accounts are kept)
 
 export const T = {
   SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5,
@@ -103,7 +105,7 @@ const RIVERS = [
   [[43.32, 40.80], [43.22, 40.45], [43.20, 40.30]], // ბზიფი
 ].map(r => r.map(([lat, lon]) => toTile(lat, lon)));
 const LAKES = [[42.115, 41.74, 6.5, 5], [41.45, 43.80, 6, 4], [41.65, 43.63, 4, 3], [41.44, 45.17, 4, 3], [42.03, 44.68, 4, 3], [41.77, 44.82, 3, 2], [43.47, 40.53, 3, 2]]
-  .map(([lat, lon, rx, ry]) => { const [x, y] = toTile(lat, lon); return [x, y, rx, ry]; });
+  .map(([lat, lon, rx, ry]) => { const [x, y] = toTile(lat, lon); return [x, y, Math.max(2.5, rx * S), Math.max(2, ry * S)]; });
 // high mountain valleys that keep the northern towns reachable (Kazbegi road, Khevsureti, Abano pass to Tusheti, upper Svaneti, Racha)
 const VALLEYS = [
   [[42.35, 44.69], [42.47, 44.48], [42.55, 44.52], [42.66, 44.64]],
@@ -185,50 +187,42 @@ export function generateMap(weekSeed) {
   const land = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inside(BORDER, x + 0.5, y + 0.5)) land[y * W + x] = 1;
   const wob = new Float32Array(W * H * 2);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k = (y * W + x) * 2; wob[k] = (geo(x * 0.08, y * 0.08, 2) - 0.5) * 3; wob[k + 1] = (geo(x * 0.08 + 50, y * 0.08, 2) - 0.5) * 3; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k = (y * W + x) * 2; wob[k] = (geo(x * 0.08 / S, y * 0.08 / S, 2) - 0.5) * 3 * S; wob[k + 1] = (geo(x * 0.08 / S + 50, y * 0.08 / S, 2) - 0.5) * 3 * S; }
   const riverD = distField(RIVERS, 8, wob);
-  const northD = distField([NORTH], 80, null), southD = distField([SOUTH], 50, null), coastD = distField([COASTL], 70, null), likhiD = distField([LIKHI], 10, null);
+  const northD = distField([NORTH], 80 * S, null), southD = distField([SOUTH], 50 * S, null), coastD = distField([COASTL], 70 * S, null), likhiD = distField([LIKHI], 10 * S, null);
   const valleyD = distField(VALLEYS, 8, wob);
   const [, rikotiY] = toTile(42.02, 43.5);
-  // sea edge per row: follow the coast; north of the Psou and south of Sarpi keep its end points
-  const seaX = new Float32Array(H), cl = COASTL.slice().sort((a, b) => a[1] - b[1]);
-  for (let y = 0; y < H; y++) {
-    if (y <= cl[0][1]) { seaX[y] = cl[0][0]; continue; }
-    if (y >= cl[cl.length - 1][1]) { seaX[y] = cl[cl.length - 1][0] + 4; continue; }
-    for (let k = 0; k < cl.length - 1; k++) if (y >= cl[k][1] && y <= cl[k + 1][1]) { const [ax, ay] = cl[k], [bx, by] = cl[k + 1]; seaX[y] = ax + (bx - ax) * (y - ay) / Math.max(1e-6, by - ay) + 3; break; }
-  }
-
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
     const lat = LAT1 - y / H * (LAT1 - LAT0), lon = LON0 + x / W * (LON1 - LON0);
-    if (!land[i]) { tiles[i] = x < seaX[y] ? T.SEA : T.MOUNTAIN; continue; } // Black Sea, or impassable border ranges
+    if (!land[i]) { tiles[i] = T.SEA; continue; } // Georgia is an island: sea all around
     let lake = false;
-    for (const [lx, ly, rx, ry] of LAKES) if (((x - lx) / rx) ** 2 + ((y - ly) / ry) ** 2 < 1 + (geo(x * 0.3, y * 0.3) - 0.5) * 0.4) { lake = true; break; }
+    for (const [lx, ly, rx, ry] of LAKES) if (((x - lx) / rx) ** 2 + ((y - ly) / ry) ** 2 < 1 + (geo(x * 0.3 / S, y * 0.3 / S) - 0.5) * 0.4) { lake = true; break; }
     if (lake) { tiles[i] = T.WATER; continue; }
 
     // elevation: Greater Caucasus in the north, Lesser Caucasus / Javakheti in the south, Likhi ridge in the middle
     const nd = northD[i], sd = southD[i];
-    const eN = (44 - nd) / 20; // the Greater Caucasus wall: ~24 tiles of peaks, then foothills
+    const eN = (44 * S - nd) / (20 * S); // the Greater Caucasus wall: ~24 tiles of peaks, then foothills
     const southK = lon < 41.9 ? 0.6 : lon < 43.0 ? 1.15 : lon < 44.3 ? 0.95 : 0.25; // Ajara/Meskheti high, Javakheti plateau, Kvemo Kartli/Kakheti low
-    const eS = (40 - sd) / 22 * southK;
-    const eL = Math.abs(y - rikotiY) < 5 ? 0 : (6 - likhiD[i]) / 4;
-    let elev = Math.max(eN, eS, eL) + (geo(x * 0.07, y * 0.07, 4) - 0.5) * 0.9;
+    const eS = (40 * S - sd) / (22 * S) * southK;
+    const eL = Math.abs(y - rikotiY) < 5 * S ? 0 : (6 * S - likhiD[i]) / (4 * S);
+    let elev = Math.max(eN, eS, eL) + (geo(x * 0.07 / S, y * 0.07 / S, 4) - 0.5) * 0.9;
     const rd = riverD[i];
-    if (rd < 7) elev -= (7 - rd) * 0.22; // river valleys cut through mountains
-    if (valleyD[i] < 7) elev -= (7 - valleyD[i]) * 0.26;
+    if (rd < 7 * S) elev -= (7 * S - rd) * 0.22 / S; // river valleys cut through mountains
+    if (valleyD[i] < 7 * S) elev -= (7 * S - valleyD[i]) * 0.26 / S;
     if (rd < 1.0) { tiles[i] = T.WATER; continue; }
     if (coastD[i] < 2.2 && lon < 42.0) { tiles[i] = T.SAND; continue; }
     if (elev > 1.0) { tiles[i] = T.MOUNTAIN; continue; }
-    const f = wk(x * 0.09, y * 0.09, 4);
+    const f = wk(x * 0.09 / S, y * 0.09 / S, 4);
     const steppe = lon > 44.9 && lat < 41.62; // Gareji / Shiraki semi-desert
     if (elev > 0.45) {
       const plateau = lon > 43.2 && lon < 44.3 && lat < 41.7; // Javakheti: open highland
       tiles[i] = !plateau && f > 0.47 ? T.FOREST : T.HILL;
     } else if (steppe) {
-      tiles[i] = geo(x * 0.1 + 7, y * 0.1, 3) > 0.62 ? T.SAND : f > 0.78 ? T.FOREST : T.GRASS;
+      tiles[i] = geo(x * 0.1 / S + 7, y * 0.1 / S, 3) > 0.62 ? T.SAND : f > 0.78 ? T.FOREST : T.GRASS;
     } else {
-      const lowland = coastD[i] < 55 + (geo(x * 0.05 + 3, y * 0.05, 2) - 0.5) * 30 && lat > 41.95 && lat < 42.55; // Kolkheti lowland
-      const sw = geo(x * 0.12 + 99, y * 0.12, 3);
+      const lowland = coastD[i] < (55 + (geo(x * 0.05 / S + 3, y * 0.05 / S, 2) - 0.5) * 30) * S && lat > 41.95 && lat < 42.55; // Kolkheti lowland
+      const sw = geo(x * 0.12 / S + 99, y * 0.12 / S, 3);
       if (lowland && sw > 0.5 && f < 0.6) tiles[i] = T.SWAMP;
       else tiles[i] = f > 0.6 ? T.FOREST : T.GRASS;
     }
@@ -243,7 +237,7 @@ export function generateMap(weekSeed) {
       const len = Math.hypot(bx - ax, by - ay);
       for (let t = 0; t < len; t += 1) {
         acc += 1;
-        if (acc >= 22) { acc = 0; fords.push([ax + (bx - ax) * t / len, ay + (by - ay) * t / len]); }
+        if (acc >= 20) { acc = 0; fords.push([ax + (bx - ax) * t / len, ay + (by - ay) * t / len]); }
       }
     }
   }
@@ -281,9 +275,9 @@ export function generateMap(weekSeed) {
       }
     }
   };
-  cluster(T.GOLD, 300, 6, true);
-  cluster(T.STONE, 300, 6, true);
-  cluster(T.BERRY, 680, 6, false);
+  cluster(T.GOLD, 220, 6, true);
+  cluster(T.STONE, 220, 6, true);
+  cluster(T.BERRY, 480, 6, false);
   // historic bonuses: Vani (gold of Colchis), Chiatura (manganese → gold), Tkibuli (stone)
   for (const [name, type] of [['Vani', T.GOLD], ['Chiatura', T.GOLD], ['Tkibuli', T.STONE], ['Gelati', T.STONE], ['Dmanisi', T.GOLD], ['Uplistsikhe', T.STONE], ['Mestia', T.STONE], ['Vardzia', T.STONE]]) {
     const c = CITIES.find(c => c.en === name);

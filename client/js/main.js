@@ -1231,7 +1231,7 @@ function draw(now) {
   g.setTransform(d * z, 0, 0, d * z, d * (innerWidth / 2 - S.cam.x * z), d * (innerHeight / 2 - S.cam.y * z));
   g.imageSmoothingEnabled = z < 1;
   const [tx0, ty0, tx1, ty1] = viewTiles(1);
-  R.buildBudget = TOUCH ? 2 : 4;
+  R.buildUntil = performance.now() + (TOUCH ? 4 : 6); R.built = 0;
   const far = S.cam.z < 0.55; // zoomed out: trees are baked into terrain chunks
   R.far = far; R.mid = S.cam.z < 0.8;
   const tDraw = performance.now();
@@ -1245,6 +1245,11 @@ function draw(now) {
     const { ox, oy } = R.chunkBox(cx, cy);
     if (ox > wx1 || ox + 1024 < wx0 || oy > wy1 || oy + 556 < wy0) continue;
     const c = R.chunk(cx, cy, far); if (c) g.drawImage(c.cv, c.ox, c.oy, c.w, c.h);
+  }
+  // build the chunks just outside the view ahead of time, so panning doesn't show holes
+  for (let cy = cy0 - 1; cy <= cy1 + 1; cy++) for (let cx = cx0 - 1; cx <= cx1 + 1; cx++) {
+    if (cx < 0 || cy < 0 || cx * 16 >= S.W || cy * 16 >= S.H || performance.now() > R.buildUntil) continue;
+    if (cy === cy0 - 1 || cy === cy1 + 1 || cx === cx0 - 1 || cx === cx1 + 1) R.chunk(cx, cy, far);
   }
   // build ghost (on the ground)
   const gh = ghost();

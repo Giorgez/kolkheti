@@ -41,12 +41,12 @@ const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[
 export class Renderer {
   constructor(canvas) {
     this.cv = canvas; this.ctx = canvas.getContext('2d');
-    this.chunks = new Map();
+    this.chunks = new Map(); this.deepC = new Map();
     this.sprites = new Map();
     this.spriteCache = new Map();
     this.time = 0; this.hi = true; this.far = false; this.mid = false;
   }
-  setMap(tiles, W, H) { this.tiles = tiles; this.W = W; this.H = H; VIEW.W = W; VIEW.H = H; this.chunks.clear(); }
+  setMap(tiles, W, H) { this.tiles = tiles; this.W = W; this.H = H; VIEW.W = W; VIEW.H = H; this.chunks.clear(); this.deepC.clear(); }
   clearChunks() { this.chunks.clear(); this.spriteCache.clear(); }
   tile(x, y) { return (x < 0 || y < 0 || x >= this.W || y >= this.H) ? T.SEA : this.tiles[y * this.W + x]; }
   invalidate(i) {
@@ -66,9 +66,13 @@ export class Renderer {
     const key = cy * 1000 + cx + (far ? 500000 : 0);
     let c = this.chunks.get(key);
     if (c) { c.used = this.time; return c; }
-    if (this.buildBudget !== undefined && this.buildBudget-- <= 0) return null; // spread work over frames
-    const x0 = cx * CH, y0 = cy * CH;
     const { ox, oy } = this.chunkBox(cx, cy);
+    // open sea far from land looks the same everywhere: one shared picture for all of it (most of the island map)
+    const deep = this.isDeep(cx, cy), shared = deep ? this.chunks.get(far ? -2 : -1) : null;
+    if (shared) return { cv: shared.cv, ox, oy, w: shared.w, h: shared.h };
+    if (this.buildUntil && this.built > 0 && performance.now() > this.buildUntil) return null; // spread work over frames (time budget)
+    this.built = (this.built || 0) + 1;
+    const x0 = cx * CH, y0 = cy * CH;
     const cv = document.createElement('canvas'), k = far ? 0.5 : 1; // zoomed out: half-resolution chunks (4x fewer pixels to blit)
     cv.width = CH * 2 * HW * k; cv.height = (CH * 2 * HH + 44) * k;
     const g = cv.getContext('2d');
@@ -82,6 +86,7 @@ export class Renderer {
     for (const [x, y] of list) if (this.tile(x, y) === T.MOUNTAIN) this.drawMountain(g, x, y);
     if (far) for (const [x, y] of list) { const keep = this.far; this.far = true; const o = this.resObject(x, y); this.far = keep; if (o) g.drawImage(o.s.cv, o.x - o.s.ax, o.y - o.s.ay); } // zoomed out: trees baked in
     c = { cv, ox, oy, used: this.time, w: CH * 2 * HW, h: CH * 2 * HH + 44 };
+    if (deep) { this.chunks.set(far ? -2 : -1, { cv, w: c.w, h: c.h, used: Infinity }); return c; }
     this.chunks.set(key, c);
     if (this.chunks.size > (this.maxChunks || 140)) { // evict least recently used
       const arr = [...this.chunks.entries()].sort((a, b) => a[1].used - b[1].used);
@@ -90,6 +95,16 @@ export class Renderer {
     return c;
   }
 
+  isDeep(cx, cy) { // the chunk and 4 tiles around it are all sea
+    const k = cy * 1000 + cx;
+    let v = this.deepC.get(k);
+    if (v === undefined) {
+      v = true;
+      for (let y = cy * CH - 4; y < cy * CH + CH + 4 && v; y++) for (let x = cx * CH - 4; x < cx * CH + CH + 4; x++) if (this.tile(x, y) !== T.SEA) { v = false; break; }
+      this.deepC.set(k, v);
+    }
+    return v;
+  }
   seaDepth(x, y) { // 0 = next to land, 1 = deep
     for (let r = 1; r <= 3; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
