@@ -1,5 +1,5 @@
 // Authoritative world simulation for კოლხეთი.
-import { W, H, T, PASSABLE, SPEED, RES_OF, CITIES, REGIONS, MAP_VERSION, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
+import { W, H, T, PASSABLE, NAV, SPEED, RES_OF, CITIES, REGIONS, MAP_VERSION, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
 import { findPath, stats as pathStats } from './pathfind.js';
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP, WEATHER, BOSSES } from './defs.js';
 
@@ -10,7 +10,7 @@ export const NATURE = -1, BANDITS = -2, BOSS = -3; // system players
 const WILD_TARGET = { deer: 140, boar: 50, wolf: 40, bear: 14, bandit: 30 };
 let errLogT = 0;
 const logErr = (e) => { if (Date.now() - errLogT > 60000) { errLogT = Date.now(); console.error('sim error', e && e.stack || e); } };
-const ST = { idle: 0, move: 1, gather: 2, ret: 3, build: 4, attack: 5, heal: 6 };
+const ST = { idle: 0, move: 1, gather: 2, ret: 3, build: 4, attack: 5, heal: 6, board: 7 };
 
 export class Game {
   constructor() {
@@ -54,6 +54,8 @@ export class Game {
   }
 
   walk = (i) => PASSABLE[this.tiles[i]] === 1 && this.occ[i] === 0;
+  sail = (i) => NAV[this.tiles[i]] === 1 && this.occ[i] === 0; // boats
+  walkOf(u) { return UNITS[u.type].naval ? this.sail : this.walkFor(u.owner); }
   // per-player walkability: your own gates are open for you
   walkFor(owner) {
     let f = this.walkCache.get(owner);
@@ -548,6 +550,7 @@ export class Game {
 
   removeEnt(e, killerOwner = 0, quiet = false) {
     if (!this.ents.has(e.id)) return;
+    if (e.cargo && e.cargo.length) { const c = e.cargo; e.cargo = []; for (const u of c) { this.ents.set(u.id, u); u.x = e.x; u.y = e.y; u.bk = this.bucketOf(u); this.buckets[u.bk].add(u.id); this.removeEnt(u, killerOwner, true); } }
     this.ents.delete(e.id);
     this.auraB.delete(e.id);
     this.buckets[e.bk].delete(e.id);
@@ -602,7 +605,7 @@ export class Game {
 
   spawnUnitNear(b, type) {
     const p = this.players.get(b.owner);
-    const spot = this.freeTileNear(b.x, b.y, b.x + b.size - 1, b.y + b.size - 1);
+    const spot = this.freeTileNear(b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, UNITS[type].naval ? this.sail : this.walk);
     if (!spot) return null;
     const u = this.createUnit(p, type, spot[0] + 0.3 + Math.random() * 0.4, spot[1] + 0.3 + Math.random() * 0.4);
     if (b.rally) this.cmdRally(u, b.rally);
@@ -620,13 +623,13 @@ export class Game {
     b.label = String(text || '').replace(/[<>&"]/g, '').slice(0, RULES.signLen).trim();
   }
 
-  freeTileNear(x0, y0, x1, y1) {
+  freeTileNear(x0, y0, x1, y1, ok = this.walk) {
     for (let r = 1; r < 12; r++) {
       const cands = [];
       for (let y = y0 - r; y <= y1 + r; y++) for (let x = x0 - r; x <= x1 + r; x++) {
         if (x > x0 - r && x < x1 + r && y > y0 - r && y < y1 + r) continue;
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        if (this.walk(y * W + x)) cands.push([x, y]);
+        if (ok(y * W + x)) cands.push([x, y]);
       }
       if (cands.length) return cands[Math.floor(Math.random() * cands.length)];
     }
@@ -653,6 +656,19 @@ export class Game {
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
     const target = targetId ? this.ents.get(targetId) : null;
     for (const u of units) { u.auto = null; u.bad = null; }
+    // walkers clicking their own transport get on board
+    if (target && target.k === 'u' && target.type === 'transport' && target.owner === p.id) {
+      const riders = units.filter(u => !UNITS[u.type].naval);
+      for (const u of riders) { u.st = ST.board; u.target = target.id; u.task = null; u.path = null; u.repath = 0; }
+      if (riders.length) return { ack: 'board' };
+    }
+    const boats = units.filter(u => UNITS[u.type].naval);
+    if (boats.length) {
+      const rest = units.filter(u => !UNITS[u.type].naval);
+      const r = this.boatOrder(p, boats, x, y, target);
+      if (!rest.length) return r;
+      units.length = 0; units.push(...rest);
+    }
     if (target && !this.allies(p.id, target.owner)) {
       if (this.isProt(target.owner)) return { msg: 'protected' };
       if (target.owner > 0) { p.protUntil = 0; this.breakTruce(p); } // attacking a player ends your own protection (a truce is lost with its gold)
@@ -675,7 +691,7 @@ export class Game {
       return { ack: 'move' };
     }
     const t = this.tiles[ty * W + tx];
-    if (RES_OF[t]) {
+    if (RES_OF[t] && t !== T.FISH) {
       let any = false;
       for (const u of units) {
         if (u.type === 'villager') { this.setGather(u, tx, ty); any = true; }
@@ -692,6 +708,65 @@ export class Game {
     });
     return { ack: 'move' };
   }
+
+  // ---------- boats ----------
+  nearestSail(x, y, maxR = 8) { // nearest open water tile to (x, y)
+    const tx = Math.floor(x), ty = Math.floor(y);
+    for (let r = 0; r <= maxR; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const xx = tx + dx, yy = ty + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      if (this.sail(yy * W + xx)) return [xx, yy];
+    }
+    return null;
+  }
+  boatOrder(p, boats, x, y, target) {
+    const tx = Math.floor(x), ty = Math.floor(y), t = this.tiles[ty * W + tx];
+    if (target && !this.allies(p.id, target.owner)) {
+      if (this.isProt(target.owner)) return { msg: 'protected' };
+      if (target.owner > 0) { p.protUntil = 0; this.breakTruce(p); }
+      for (const u of boats) this.setAttack(u, target);
+      return { ack: 'attack' };
+    }
+    if (target && target.owner === p.id && target.k === 'b' && BUILDINGS[target.type].boatDrop) { // back to the port with the catch
+      for (const u of boats) if (u.carryN > 0) { u.st = ST.ret; u.dropId = target.id; u.path = null; } else { const s = this.nearestSail(target.x + 1, target.y + 1, 4); if (s) this.setMove(u, s[0] + 0.5, s[1] + 0.5); }
+      return { ack: 'move' };
+    }
+    let any = false;
+    for (const u of boats) {
+      if (t === T.FISH && UNITS[u.type].fisher) { this.setGather(u, tx, ty); any = true; continue; }
+      if (NAV[t]) { this.setMove(u, x + (Math.random() - 0.5) * Math.min(3, boats.length * 0.3), y + (Math.random() - 0.5) * Math.min(3, boats.length * 0.3)); continue; }
+      // clicked on land: sail to the nearest water there; a loaded transport drops its troops on that shore
+      const s = this.nearestSail(x, y, 10);
+      if (!s) continue;
+      this.setMove(u, s[0] + 0.5, s[1] + 0.5);
+      if (u.type === 'transport' && u.cargo && u.cargo.length) u.unloadAt = [tx, ty];
+    }
+    return { ack: any ? 'gather' : 'move' };
+  }
+  loadUnit(boat, u) { // the unit leaves the map and rides inside the boat
+    if ((boat.cargo = boat.cargo || []).length >= UNITS.transport.cap) return false;
+    this.ents.delete(u.id); this.buckets[u.bk].delete(u.id);
+    u.st = ST.idle; u.path = null; u.task = null; u.target = 0; u.inQ = false; u.bad = null; u.goal = null;
+    boat.cargo.push(u);
+    return true;
+  }
+  unload(boat, tx, ty) { // put everyone ashore near (tx, ty), or near the boat
+    if (!boat.cargo || !boat.cargo.length) return 0;
+    const cx = tx != null ? tx : Math.floor(boat.x), cy = ty != null ? ty : Math.floor(boat.y);
+    let n = 0;
+    for (let r = 0; r <= 5 && boat.cargo.length; r++) for (let dy = -r; dy <= r && boat.cargo.length; dy++) for (let dx = -r; dx <= r && boat.cargo.length; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = cx + dx, y = cy + dy; if (x < 0 || y < 0 || x >= W || y >= H || !this.walk(y * W + x)) continue;
+      if (Math.hypot(x + 0.5 - boat.x, y + 0.5 - boat.y) > 3.5) continue; // only the shore next to the boat
+      const u = boat.cargo.shift();
+      u.x = x + 0.3 + Math.random() * 0.4; u.y = y + 0.3 + Math.random() * 0.4; u.st = ST.idle; u.path = null;
+      this.ents.set(u.id, u); u.bk = this.bucketOf(u); this.buckets[u.bk].add(u.id); n++;
+    }
+    if (n) this.events.push({ e: 'splash', x: boat.x, y: boat.y });
+    return n;
+  }
+  cmdUnload(p, ids) { for (const u of this.ownUnits(p, ids)) if (u.type === 'transport') { if (!this.unload(u)) { const s = this.nearestLand(u.x, u.y); if (s) { u.unloadAt = s; } } } return { ack: 'move' }; }
+  nearestLand(x, y) { const tx = Math.floor(x), ty = Math.floor(y); for (let r = 1; r <= 4; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const xx = tx + dx, yy = ty + dy; if (xx >= 0 && yy >= 0 && xx < W && yy < H && this.walk(yy * W + xx)) return [xx, yy]; } return null; }
 
   cmdRally(u, [x, y]) { // a rally point on a resource puts new villagers straight to work
     const tx = Math.floor(x), ty = Math.floor(y);
@@ -726,6 +801,16 @@ export class Game {
   setAttack(u, t) { if (!UNITS[u.type].atk || (UNITS[u.type].onlyBuildings && t.k !== 'b')) { this.setMove(u, t.k === 'b' ? t.x : t.x, t.k === 'b' ? t.y : t.y); return; } u.st = ST.attack; u.target = t.id; u.task = null; u.path = null; u.repath = 0; u.autoAtk = false; }
   setHeal(u, t) { u.st = ST.heal; u.target = t.id; u.task = null; u.path = null; u.repath = 0; }
 
+  onShore(x, y, size) { // at least 2 sea/lake tiles touch the building
+    let n = 0;
+    for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) {
+      if (xx >= x && xx < x + size && yy >= y && yy < y + size) continue;
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      const t = this.tiles[yy * W + xx]; if (t === T.SEA || t === T.FISH || (t === T.WATER && this.lakeish(xx, yy))) n++;
+    }
+    return n >= 2;
+  }
+  lakeish(x, y) { let n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const t = this.tiles[(y + dy) * W + x + dx]; if (t === T.WATER || t === T.SEA || t === T.FISH) n++; } return n >= 5; } // open water, not a 1-tile river
   canPlace(x, y, size) {
     if (x < 0 || y < 0 || x + size > W || y + size > H) return false;
     for (let yy = y; yy < y + size; yy++) for (let xx = x; xx < x + size; xx++) {
@@ -734,8 +819,9 @@ export class Game {
     }
     return true;
   }
-  canPlaceType(type, x, y) { // roads go on open ground (not on roads), bridges on river water
+  canPlaceType(type, x, y) { // roads go on open ground (not on roads), bridges on river water, ports on the shore
     const d = BUILDINGS[type];
+    if (d.shore) return this.canPlace(x, y, d.size) && this.onShore(x, y, d.size);
     if (!d.tile) return this.canPlace(x, y, d.size);
     if (x < 0 || y < 0 || x >= W || y >= H) return false;
     const i = y * W + x, t = this.tiles[i];
@@ -796,6 +882,7 @@ export class Game {
     if (d.limit && this.countType(p, type) >= d.limit) return { err: 'onlyOne' };
     if (d.needs && !this.hasDone(p, d.needs)) return { err: 'needPalace' };
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
+    if (d.shore && !this.onShore(x, y, d.size)) return { err: 'needShore' };
     if (!units.some(u => Math.hypot(u.x - x, u.y - y) < RULES.buildRadius)) return { err: 'tooFar' };
     if (p.nb - (p.nd || 0) >= RULES.maxBuildings) return { err: 'bldLimit' };
     const free = p.freeBuilds > 0 && !d.wall && !d.small;
@@ -1093,11 +1180,11 @@ export class Game {
       if (!u.goal) continue;
       const [x0, y0, x1, y1, r] = u.goal;
       const sx = Math.floor(u.x), sy = Math.floor(u.y);
-      const key = u.goal.join(',') + '|' + (sx >> 2) + ',' + (sy >> 2) + '|' + u.owner;
+      const key = u.goal.join(',') + '|' + (sx >> 2) + ',' + (sy >> 2) + '|' + u.owner + (UNITS[u.type].naval ? 'n' : '');
       let p = cache.get(key);
       if (p === undefined) {
         const limit = u.type === 'villager' && (u.failN || 0) > 0 ? 12000 : 5000;
-        p = findPath(sx, sy, x0, y0, x1, y1, r, this.walkFor(u.owner), limit);
+        p = findPath(sx, sy, x0, y0, x1, y1, r, this.walkOf(u), limit);
         nodeBudget -= pathStats.expanded + 50;
         cache.set(key, p);
       }
@@ -1113,7 +1200,7 @@ export class Game {
   follow(u, dt) {
     if (!u.path) return false; // waiting for path
     const def = UNITS[u.type];
-    const walk = this.walkFor(u.owner);
+    const walk = this.walkOf(u);
     const pm = this.players.get(u.owner).mods;
     const vs = u.type === 'villager' ? pm.vspeed : MILITARY.has(u.type) ? pm.milSpeed * (def.cls === 'cav' ? pm.cavSpeed : 1) : 1;
     let spd = def.speed * vs;
@@ -1153,7 +1240,8 @@ export class Game {
       const e = this.ents.get(id);
       if (!e || e.progress < 1) continue;
       const bd0 = BUILDINGS[e.type];
-      if (!bd0.drop && !(anyDrop && !bd0.wall && !bd0.farm)) continue;
+      if (UNITS[u.type].naval) { if (!bd0.boatDrop) continue; }
+      else if (!bd0.drop && !(anyDrop && !bd0.wall && !bd0.farm && !bd0.boatDrop)) continue;
       if (exclude && exclude === e.id) continue;
       const d = this.distTo(u, e);
       if (d < bd) { bd = d; best = e; }
@@ -1161,7 +1249,7 @@ export class Game {
     return best;
   }
 
-  nearestRes(x, y, r, type, bad = null) {
+  nearestRes(x, y, r, type, bad = null, fisher = false) {
     let best = null, bd = 1e9;
     const cx = Math.floor(x), cy = Math.floor(y);
     for (let yy = cy - r; yy <= cy + r; yy++) for (let xx = cx - r; xx <= cx + r; xx++) {
@@ -1169,6 +1257,8 @@ export class Game {
       const i = yy * W + xx;
       if (RES_OF[this.tiles[i]] !== type) continue;
       if (bad && bad.has(i)) continue;
+      if ((this.tiles[i] === T.FISH) !== fisher) continue; // fish are for boats, the rest for villagers
+      if (fisher) { const d = (xx - cx) ** 2 + (yy - cy) ** 2; if (d < bd) { bd = d; best = [xx, yy]; } continue; }
       // must have a walkable neighbour, otherwise nobody can reach it (deep inside a forest)
       if (!(this.walk(i - 1) || this.walk(i + 1) || this.walk(i - W) || this.walk(i + W) || this.walk(i - W - 1) || this.walk(i - W + 1) || this.walk(i + W - 1) || this.walk(i + W + 1))) continue;
       const d = (xx - cx) ** 2 + (yy - cy) ** 2;
@@ -1442,7 +1532,7 @@ export class Game {
             if (u.stance !== 2) {
               const hold = u.stance === 1, r = hold ? (def.range > 2 ? def.range + p.mods.range * (def.cls === 'arch' ? 1 : 0) + (u.type === 'archer' ? p.mods.bowRange : 0) : 1.3) : def.sight + (u.type === 'archer' ? p.mods.bowRange : 0);
               const t = this.findEnemy(u.x, u.y, r, u.owner);
-              if (t && !(def.onlyBuildings && t.k !== 'b')) this.autoEngage(u, t);
+              if (t && !(def.onlyBuildings && t.k !== 'b') && !(t.k === 'u' && UNITS[t.type].naval && !def.naval && this.distTo(u, t) > (def.range > 2 ? def.range : 1.3))) this.autoEngage(u, t);
             }
           }
         } else if (u.type === 'nun') {
@@ -1452,7 +1542,19 @@ export class Game {
         break;
       }
       case ST.move: {
-        if (this.follow(u, dt)) { u.st = ST.idle; u.path = null; if (u.auto) u.scan = 0.2; }
+        if (this.follow(u, dt)) {
+          u.st = ST.idle; u.path = null; if (u.auto) u.scan = 0.2;
+          if (u.unloadAt) { const [ax, ay] = u.unloadAt; u.unloadAt = null; if (!this.unload(u, ax, ay)) this.unload(u); }
+        }
+        break;
+      }
+      case ST.board: { // walk to the transport and climb in
+        const b = this.ents.get(u.target);
+        if (!b || b.owner !== u.owner) { u.st = ST.idle; break; }
+        if (Math.hypot(b.x - u.x, b.y - u.y) < 1.9) { if (!this.loadUnit(b, u)) { u.st = ST.idle; p.notify = { e: 'boatFull', x: b.x, y: b.y }; } break; }
+        u.repath -= dt;
+        if ((!u.path && !u.inQ) || u.repath <= 0) { u.repath = 1.5; this.reqPathRect(u, Math.floor(b.x), Math.floor(b.y), Math.floor(b.x), Math.floor(b.y), 1); }
+        else if (u.path && this.follow(u, dt) && Math.hypot(b.x - u.x, b.y - u.y) >= 1.9) { u.path = null; u.boardFail = (u.boardFail || 0) + 1; if (u.boardFail > 3) { u.boardFail = 0; u.st = ST.idle; } }
         break;
       }
       case ST.gather: {
@@ -1477,8 +1579,8 @@ export class Game {
           rect = [f.x, f.y, f.x + f.size - 1, f.y + f.size - 1];
         } else {
           const i = task.ty * W + task.tx;
-          if (RES_OF[this.tiles[i]] !== task.r) {
-            const n = this.nearestRes(u.x, u.y, 12, task.r, u.bad);
+          if (RES_OF[this.tiles[i]] !== task.r || (this.tiles[i] === T.FISH) !== !!def.fisher) {
+            const n = this.nearestRes(u.x, u.y, 12, task.r, u.bad, !!def.fisher);
             if (!n) { if (u.carryN > 0) { u.st = ST.ret; u.path = null; u.dropId = 0; } else { u.st = ST.idle; u.scan = 0.3; if (!u.auto) u.auto = task.r === 'f' ? null : task.r; } break; }
             task.tx = n[0]; task.ty = n[1];
             this.reqPathRect(u, n[0], n[1], n[0], n[1], 1);
@@ -1496,7 +1598,7 @@ export class Game {
               if (!task.farm) {
                 (u.bad = u.bad || new Set()).add(task.ty * W + task.tx);
                 if (u.bad.size > 40) u.bad = new Set([task.ty * W + task.tx]);
-                const n = this.nearestRes(u.x, u.y, 12, task.r, u.bad);
+                const n = this.nearestRes(u.x, u.y, 12, task.r, u.bad, !!def.fisher);
                 if (n) { task.tx = n[0]; task.ty = n[1]; this.reqPathRect(u, n[0], n[1], n[0], n[1], 1); }
                 else { u.st = ST.idle; u.scan = 0.5; }
               } else { u.st = ST.idle; u.scan = 0.5; }
@@ -1517,7 +1619,7 @@ export class Game {
             this.res[i]--;
             if (this.res[i] <= 0) {
               const old = this.tiles[i];
-              this.tiles[i] = (old === T.FOREST || old === T.BERRY) ? T.GRASS : (old === T.GOLD || old === T.STONE) ? T.HILL : T.GRASS;
+              this.tiles[i] = old === T.FISH ? ([i - 1, i + 1, i - W, i + W].some(j => this.tiles[j] === T.SEA) ? T.SEA : T.WATER) : (old === T.FOREST || old === T.BERRY) ? T.GRASS : (old === T.GOLD || old === T.STONE) ? T.HILL : T.GRASS;
               this.tileChanges.push([i, this.tiles[i]]);
             }
           }
@@ -1603,6 +1705,7 @@ export class Game {
           if (u.stance === 1) { u.st = ST.idle; u.path = null; u.scan = 0.3; break; } // hold ground: never step out
           if (Math.hypot(u.x - u.ax, u.y - u.ay) > 8) { this.setMove(u, u.ax, u.ay); u.autoAtk = false; break; } // chased 8 tiles: go back
         }
+        if (t.k === 'u' && !!UNITS[t.type].naval !== !!def.naval && !def.naval && d > rng + 1) { u.st = ST.idle; u.path = null; break; } // can't follow a boat onto the water
         // chase too far → give up (unless explicitly ordered on a building)
         if (t.k === 'u' && d > 25) { u.st = ST.idle; break; }
         if (u.type === 'villager' && t.k === 'u' && d > 14) { u.st = ST.idle; u.scan = 0.2; break; }
@@ -1704,8 +1807,10 @@ export class Game {
         if (d2 > 0.16 || d2 === 0) continue;
         const d = Math.sqrt(d2), push = (0.4 - d) * 0.25;
         const nx = dx / d * push, ny = dy / d * push;
-        if (!a.moving && this.walk(Math.floor(a.y - ny) * W + Math.floor(a.x - nx))) { a.x -= nx; a.y -= ny; }
-        if (!b.moving && this.walk(Math.floor(b.y + ny) * W + Math.floor(b.x + nx))) { b.x += nx; b.y += ny; }
+        if (!!UNITS[a.type].naval !== !!UNITS[b.type].naval) continue; // boats and walkers don't push each other
+        const wk = UNITS[a.type].naval ? this.sail : this.walk;
+        if (!a.moving && wk(Math.floor(a.y - ny) * W + Math.floor(a.x - nx))) { a.x -= nx; a.y -= ny; }
+        if (!b.moving && wk(Math.floor(b.y + ny) * W + Math.floor(b.x + nx))) { b.x += nx; b.y += ny; }
       }
     }
   }
@@ -1737,7 +1842,7 @@ export class Game {
         if (e.x < x0 - m || e.x > x1 + m || e.y < y0 - m || e.y > y1 + m) return;
         if (!this.seesUnit(p, e)) return;
         out.push([e.id, UNIT_TYPES.indexOf(e.type), e.owner, Math.round(e.x * 20), Math.round(e.y * 20),
-          Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5) | ((e.stance || 0) << 9)]);
+          Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5) | ((e.stance || 0) << 9) | ((e.cargo ? e.cargo.length : 0) << 11)]);
       } else {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
         if (!this.seesBuilding(p, e)) return;

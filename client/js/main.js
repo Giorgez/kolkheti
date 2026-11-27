@@ -232,7 +232,7 @@ function onSnap(m) {
         const sdx = iso(e.vx, e.vy)[0] - iso(0, 0)[0];
         if (Math.abs(sdx) > 0.01) e.face = sdx > 0 ? 1 : -1;
       }
-      Object.assign(e, { type: UNIT_TYPES[r[1]], owner: r[2], x, y, hp: r[5], st: r[6], moving: !!(r[7] & 1), working: !!(r[7] & 2), carry: ((r[7] >> 2) & 7) ? 'fwgs'[((r[7] >> 2) & 7) - 1] : null, task: (r[7] >> 5) & 15, stance: (r[7] >> 9) & 3, t: now });
+      Object.assign(e, { type: UNIT_TYPES[r[1]], owner: r[2], x, y, hp: r[5], st: r[6], moving: !!(r[7] & 1), working: !!(r[7] & 2), carry: ((r[7] >> 2) & 7) ? 'fwgs'[((r[7] >> 2) & 7) - 1] : null, task: (r[7] >> 5) & 15, stance: (r[7] >> 9) & 3, cargo: (r[7] >> 11) & 15, t: now });
     } else {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
@@ -267,6 +267,7 @@ function onSnap(m) {
   if (m.n && m.n.e === 'granted') { sfx('research'); toast(KA.shop.granted.replace('{item}', KA.shop.items[m.n.item] || m.n.item)); send({ t: 'me' }); }
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
+  if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
   if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   if (m.n && m.n.e === 'underAttack') S.fightAt = now;
   if (m.n && m.n.e === 'underAttack') {
@@ -528,6 +529,11 @@ function ghost() {
   const x = Math.floor(tx - s / 2 + 0.5), y = Math.floor(ty - s / 2 + 0.5);
   let ok = true;
   for (let yy = y; yy < y + s; yy++) for (let xx = x; xx < x + s; xx++) if (!tileFree(xx, yy)) ok = false;
+  if (ok && BUILDINGS[S.build].shore) { // port: needs sea or a lake right next to it
+    let n = 0;
+    for (let yy = y - 1; yy <= y + s; yy++) for (let xx = x - 1; xx <= x + s; xx++) { if (xx >= x && xx < x + s && yy >= y && yy < y + s) continue; const t = S.tiles[yy * S.W + xx]; if (t === T.SEA || t === T.FISH || t === T.WATER) n++; }
+    ok = n >= 2;
+  }
   if (ok && BUILDINGS[S.build].mine) { ok = false; for (let yy = y - 1; yy <= y + s && !ok; yy++) for (let xx = x - 1; xx <= x + s; xx++) { const t = S.tiles[yy * S.W + xx]; if (t === T.MOUNTAIN || t === T.STONE || t === T.GOLD) { ok = true; break; } } }
   return { x, y, s, ok };
 }
@@ -793,6 +799,11 @@ function updatePanel(force) {
       const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t]);
       if (S.build === t) b.classList.add('active');
     }
+  }
+  const trs = own.filter(e => e.k === 'u' && e.type === 'transport');
+  if (trs.length) {
+    const n = trs.reduce((a, e) => a + (e.cargo || 0), 0);
+    btn(`${KA.unload} (${n}/${UNITS.transport.cap * trs.length})`, icon('transport'), '', () => send({ t: 'unload', ids: trs.map(e => e.id) }), KA.unloadHelp);
   }
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'sign' && own[0].progress >= 100) {
     const sg = own[0];

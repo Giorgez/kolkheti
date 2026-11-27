@@ -37,7 +37,7 @@ export function drawGeorgia(cv, opts = {}) {
     const { tiles, W, H } = opts;
     const im = document.createElement('canvas'); im.width = W; im.height = H;
     const ig = im.getContext('2d'), d = ig.createImageData(W, H);
-    for (let i = 0; i < W * H; i++) { const c = MINI[tiles[i]]; d.data[i * 4] = c[0]; d.data[i * 4 + 1] = c[1]; d.data[i * 4 + 2] = c[2]; d.data[i * 4 + 3] = tiles[i] === 0 ? 0 : 255; }
+    for (let i = 0; i < W * H; i++) { const c = MINI[tiles[i]]; d.data[i * 4] = c[0]; d.data[i * 4 + 1] = c[1]; d.data[i * 4 + 2] = c[2]; d.data[i * 4 + 3] = tiles[i] === 0 || tiles[i] === 14 ? 0 : 255; }
     ig.putImageData(d, 0, 0);
     g.imageSmoothingEnabled = true; g.drawImage(im, px0, py0, px1 - px0, py1 - py0);
   } else { g.fillStyle = '#6f9a3c'; g.fillRect(px0, py0, px1 - px0, py1 - py0); }

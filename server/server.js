@@ -266,6 +266,7 @@ async function handle(c, m) {
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
     case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
     case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type), m.n | 0 || 1)); break;
+    case 'unload': reply(c, game.cmdUnload(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [])); break;
     case 'repeat': reply(c, game.cmdRepeat(p, m.id | 0, m.type ? String(m.type) : null)); break;
     case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
     case 'research': reply(c, game.cmdResearch(p, m.id | 0, String(m.tech))); break;

@@ -10,15 +10,19 @@ export const MAP_VERSION = 3; // a save from another map version is reset on loa
 
 export const T = {
   SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5,
-  SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13,
+  SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13, FISH: 14,
 };
 // which tiles units can walk on
 export const PASSABLE = new Uint8Array(16);
 for (const t of [T.GRASS, T.HILL, T.SWAMP, T.SAND, T.FORD, T.ROAD, T.BRIDGE]) PASSABLE[t] = 1;
 export const SPEED = new Float32Array(16).fill(1);
+// where boats can sail
+export const NAV = new Uint8Array(16);
+for (const t of [T.SEA, T.WATER, T.FISH]) NAV[t] = 1;
+SPEED[T.SEA] = 1; SPEED[T.WATER] = 0.85; SPEED[T.FISH] = 1;
 SPEED[T.SWAMP] = 0.6; SPEED[T.HILL] = 0.8; SPEED[T.FORD] = 0.7; SPEED[T.ROAD] = 1.35; SPEED[T.BRIDGE] = 1.25;
-export const RES_OF = { [T.FOREST]: 'w', [T.GOLD]: 'g', [T.STONE]: 's', [T.BERRY]: 'f' };
-const RES_AMOUNT = { [T.FOREST]: 100, [T.GOLD]: 600, [T.STONE]: 500, [T.BERRY]: 150 };
+export const RES_OF = { [T.FOREST]: 'w', [T.GOLD]: 'g', [T.STONE]: 's', [T.BERRY]: 'f', [T.FISH]: 'f' };
+const RES_AMOUNT = { [T.FOREST]: 100, [T.GOLD]: 600, [T.STONE]: 500, [T.BERRY]: 150, [T.FISH]: 250 };
 
 export function toTile(lat, lon) {
   return [(lon - LON0) / (LON1 - LON0) * W, (LAT1 - lat) / (LAT1 - LAT0) * H];
@@ -284,6 +288,17 @@ export function generateMap(weekSeed) {
     placeCluster(tiles, c.x + 4, c.y + 3, type, 10, rnd);
   }
 
+  // fish: shoals in the sea a few tiles off the coast, and a few in lakes
+  const nearLand = (x, y, r) => { for (let k = 0; k < 16; k++) { const a = k / 16 * 6.283, xx = Math.round(x + Math.cos(a) * r), yy = Math.round(y + Math.sin(a) * r); if (xx >= 0 && yy >= 0 && xx < W && yy < H && tiles[yy * W + xx] !== T.SEA) return true; } return false; };
+  let shoals = 0;
+  for (let tries = 0; tries < 20000 && shoals < 170; tries++) {
+    const x = 3 + Math.floor(rnd() * (W - 6)), y = 3 + Math.floor(rnd() * (H - 6));
+    if (tiles[y * W + x] !== T.SEA || nearLand(x, y, 2) || !nearLand(x, y, 9)) continue;
+    let cx = x, cy = y;
+    for (let k = 0; k < 4; k++) { if (tiles[cy * W + cx] === T.SEA && !nearLand(cx, cy, 1.5)) tiles[cy * W + cx] = T.FISH; cx += Math.floor(rnd() * 3) - 1; cy += Math.floor(rnd() * 3) - 1; }
+    shoals++;
+  }
+  for (const [lx, ly] of LAKES) { const x = Math.round(lx), y = Math.round(ly); if (tiles[y * W + x] === T.WATER) tiles[y * W + x] = T.FISH; }
   for (let i = 0; i < W * H; i++) if (RES_AMOUNT[tiles[i]]) res[i] = RES_AMOUNT[tiles[i]];
   return { tiles, res };
 }

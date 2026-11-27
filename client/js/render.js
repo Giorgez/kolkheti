@@ -1,9 +1,10 @@
 // Isometric renderer: terrain chunks, resources, buildings, units, effects.
 // All art is drawn in code — swap in real sprite sheets later without touching game logic.
 export const HW = 32, HH = 16;                // half tile width / height in world px
-export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13 };
+export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13, FISH: 14 };
 export const WALLS = new Set(['fence', 'wall', 'gate']);
-const HUGE = new Set(['devi', 'veshapi', 'b_lord']);
+const HUGE = new Set(['devi', 'veshapi', 'b_lord', 'transport', 'warboat', 'fireboat']);
+const SHIPS = new Set(['fishboat', 'transport', 'warboat', 'fireboat']);
 const BIG = new Set(['horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout', 'b_cav', 'b_lord', 'b_arch', 'devi', 'veshapi']);
 
 // ---- view rotation (0..3 quarter turns) ----
@@ -30,7 +31,7 @@ export const MINI = {
   [T.SEA]: [30, 70, 130], [T.WATER]: [60, 120, 190], [T.GRASS]: [110, 160, 70], [T.FOREST]: [40, 95, 40],
   [T.MOUNTAIN]: [130, 120, 108], [T.HILL]: [140, 150, 80], [T.SWAMP]: [90, 110, 70], [T.SAND]: [220, 200, 140],
   [T.FORD]: [150, 170, 200], [T.GOLD]: [230, 200, 40], [T.STONE]: [170, 170, 170], [T.BERRY]: [200, 60, 90],
-  [T.ROAD]: [196, 170, 120], [T.BRIDGE]: [150, 104, 60],
+  [T.ROAD]: [196, 170, 120], [T.BRIDGE]: [150, 104, 60], [T.FISH]: [80, 150, 200],
 };
 
 export function hash(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -48,7 +49,7 @@ export class Renderer {
   }
   setMap(tiles, W, H) { this.tiles = tiles; this.W = W; this.H = H; VIEW.W = W; VIEW.H = H; this.chunks.clear(); this.deepC.clear(); }
   clearChunks() { this.chunks.clear(); this.spriteCache.clear(); }
-  tile(x, y) { return (x < 0 || y < 0 || x >= this.W || y >= this.H) ? T.SEA : this.tiles[y * this.W + x]; }
+  tile(x, y) { if (x < 0 || y < 0 || x >= this.W || y >= this.H) return T.SEA; const t = this.tiles[y * this.W + x]; return t === T.FISH ? T.SEA : t; } // fish shoals look like sea, plus a detail
   invalidate(i) {
     const x = i % this.W, y = (i / this.W) | 0;
     // neighbours' transitions change too
@@ -161,6 +162,14 @@ export class Renderer {
     const t = this.tile(x, y);
     const [sx, sy0] = iso(x + 0.5, y + 0.5), sy = sy0 - HH; // sy = top corner
     const r = hash(x + 7, y + 3);
+    if (this.tiles[y * this.W + x] === T.FISH) { // a shoal: dark fish shapes under rippling rings
+      g.strokeStyle = 'rgba(220,240,255,0.45)'; g.lineWidth = 1.1;
+      for (const [ox, oy, rr] of [[-8, -2, 7], [9, 3, 5], [-1, 6, 4]]) { g.beginPath(); g.ellipse(sx + ox * (0.8 + r * 0.4), sy0 + oy, rr, rr * 0.45, 0, 0, 7); g.stroke(); }
+      g.fillStyle = 'rgba(20,40,60,0.55)';
+      for (let k = 0; k < 5; k++) { const fx = sx + (hash(x * 3 + k, y) - 0.5) * 34, fy = sy0 + (hash(x, y * 3 + k) - 0.5) * 14; g.beginPath(); g.ellipse(fx, fy, 4, 1.6, 0.3, 0, 7); g.fill(); g.beginPath(); g.moveTo(fx - 4, fy); g.lineTo(fx - 7, fy - 2); g.lineTo(fx - 7, fy + 2); g.fill(); }
+      g.fillStyle = 'rgba(200,230,255,0.7)'; g.beginPath(); g.ellipse(sx + 6, sy0 - 3, 2.2, 1, -0.5, 0, 7); g.fill(); // a fin breaking the water
+      return;
+    }
     if (t === T.SEA || t === T.WATER) {
       if (r > 0.55) {
         g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1.2;
@@ -356,6 +365,32 @@ export class Renderer {
         g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(kx + 2, ky, 6, 2.5, 0, 0, 7); g.fill();
         g.fillStyle = '#2f5a2a'; g.beginPath(); g.ellipse(kx, ky - 16, 5, 17, 0, 0, 7); g.fill(); g.fillStyle = '#3f7236'; g.beginPath(); g.ellipse(kx - 1.5, ky - 18, 2.2, 13, 0, 0, 7); g.fill();
         void ll;
+        break;
+      }
+      case 'port': { // პორტი: stone quay, timber warehouse, crane, and a jetty out over the water
+        const ws = b.wside || 0; // which side the water is on: 0 +x, 1 -x, 2 +y, 3 -y
+        const J = (a, c) => ws === 0 ? P(x + s + a - 0.4, y + c) : ws === 1 ? P(x - a + 0.4, y + c) : ws === 2 ? P(x + c, y + s + a - 0.4) : P(x + c, y - a + 0.4); // a: out over the water, c: across
+        // jetty (planks on posts)
+        g.fillStyle = 'rgba(10,30,50,0.35)'; { const q = [J(0, 1.05), J(1.9, 1.05), J(1.9, 2.0), J(0, 2.0)]; g.beginPath(); g.moveTo(q[0][0], q[0][1] + 4); for (const v of q) g.lineTo(v[0], v[1] + 4); g.fill(); }
+        for (let k = 0; k < 9; k++) { const a0 = k * 0.21, a1 = a0 + 0.18, q = [J(a0, 1.1), J(a1, 1.1), J(a1, 1.95), J(a0, 1.95)]; g.fillStyle = ['#9a6a3c', '#a87648', '#8f6034'][k % 3]; g.beginPath(); g.moveTo(...q[0]); for (const v of q) g.lineTo(...v); g.fill(); }
+        g.strokeStyle = '#4a2e16'; g.lineWidth = 2.2; for (const a of [0.5, 1.2, 1.85]) for (const c of [1.1, 1.95]) { const [px, py] = J(a, c); g.beginPath(); g.moveTo(px, py); g.lineTo(px, py + 7); g.stroke(); }
+        { const [bx, by] = J(1.45, 2.35); // a little boat tied up
+          g.fillStyle = '#6a4424'; g.beginPath(); g.ellipse(bx, by, 11, 4, 0, 0, Math.PI); g.fill(); g.fillStyle = '#8a5a30'; g.beginPath(); g.ellipse(bx, by - 1, 11, 3.2, 0, 0, 7); g.fill(); g.fillStyle = '#5a3a1e'; g.beginPath(); g.ellipse(bx, by - 1, 8, 2, 0, 0, 7); g.fill(); }
+        // quay and warehouse
+        this.box(g, x, y, s, 0.08, 6, '#b8ad96', '#a39882', '#8a806c');
+        this.box(g, x + 0.2, y + 0.2, 1.7, 0.08, 26, '#a87a4a', '#946a3e', '#7a5530', 'plank');
+        this.pyramid(g, x + 0.2, y + 0.2, 1.7, 0.0, 26, 14, color, shade(color, 0.7));
+        // crates, barrels, nets
+        const [cx, cy] = P(x + 2.2, y + 2.2);
+        g.fillStyle = '#8a5a2a'; g.fillRect(cx - 12, cy - 9, 9, 8); g.fillStyle = '#a87040'; g.fillRect(cx - 12, cy - 11, 9, 2.5);
+        g.fillStyle = '#7a4a22'; g.beginPath(); g.ellipse(cx + 4, cy - 4, 4, 5, 0, 0, 7); g.fill(); g.strokeStyle = '#3a2a1a'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(cx, cy - 5); g.lineTo(cx + 8, cy - 5); g.stroke();
+        g.strokeStyle = 'rgba(220,210,180,0.7)'; g.lineWidth = 0.7; for (let k = 0; k < 5; k++) { g.beginPath(); g.moveTo(cx + 10 + k * 2, cy - 14); g.lineTo(cx + 12 + k * 2, cy - 2); g.stroke(); }
+        // crane over the jetty
+        const [kx, ky] = P(x + 2.4, y + 0.6), [hx, hy] = J(0.7, 1.5);
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 3; g.beginPath(); g.moveTo(kx, ky); g.lineTo(kx, ky - 44); g.lineTo(hx, hy - 40); g.stroke();
+        g.strokeStyle = '#2a1e12'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(hx, hy - 40); g.lineTo(hx, hy - 16); g.stroke();
+        g.fillStyle = '#8a5a2a'; g.fillRect(hx - 4, hy - 16, 8, 6);
+        this.flag(g, ...this.corners(x, y, s, 0.2)[0], 30, color);
         break;
       }
       case 'market': { // ბაზარი: open stalls with striped awnings around a well
@@ -1141,6 +1176,49 @@ export class Renderer {
         }
         return true;
       }
+      case 'fishboat': case 'transport': case 'warboat': case 'fireboat': {
+        const L = u.type === 'fishboat' ? 15 : u.type === 'transport' ? 24 : 26, Hh = u.type === 'fishboat' ? 5 : 7;
+        const bob = Math.sin(t * 2.2 + (u.id || 0)) * 1.2, roll = Math.sin(t * 1.7 + (u.id || 0)) * 0.04;
+        g.translate(0, bob); g.rotate(roll);
+        // wake and ripples
+        g.strokeStyle = 'rgba(230,245,255,0.55)'; g.lineWidth = 1.2;
+        if (u.moving) { const ph = (t * 3) % 1; for (const k of [0, 0.5]) { const q = (ph + k) % 1; g.beginPath(); g.moveTo(-L * 0.9 - q * 16, -2 - q * 5); g.lineTo(-L * 0.9, 0); g.lineTo(-L * 0.9 - q * 16, 2 + q * 5); g.stroke(); } }
+        g.beginPath(); g.ellipse(0, 1, L + 3, Hh * 0.8, 0, 0, 7); g.stroke();
+        // hull
+        const hull = u.type === 'fireboat' ? '#4a3020' : u.type === 'warboat' ? '#5e3c22' : '#7a5030';
+        g.fillStyle = shade(hull, 0.75); g.beginPath(); g.moveTo(-L, -4); g.quadraticCurveTo(-L * 0.6, Hh + 2, 0, Hh + 2); g.quadraticCurveTo(L * 0.7, Hh + 2, L + 4, -6); g.lineTo(-L, -4); g.fill();
+        g.fillStyle = hull; g.beginPath(); g.ellipse(0, -4, L, Hh * 0.75, 0, 0, 7); g.fill();
+        g.fillStyle = shade(hull, 1.25); g.beginPath(); g.ellipse(0, -4.5, L - 3, Hh * 0.5, 0, 0, 7); g.fill(); // deck
+        g.strokeStyle = shade(hull, 0.6); g.lineWidth = 0.8; for (let k = -2; k <= 2; k++) { g.beginPath(); g.moveTo(k * L * 0.3, -4 - Hh * 0.45); g.lineTo(k * L * 0.3, -4 + Hh * 0.45); g.stroke(); }
+        if (u.type === 'warboat') { // oars and painted shields
+          const row = u.moving ? Math.sin(t * 6) * 3 : 0;
+          g.strokeStyle = '#d8c090'; g.lineWidth = 1.2; for (let k = -3; k <= 3; k++) { g.beginPath(); g.moveTo(k * 5, -1); g.lineTo(k * 5 - 3 + row, 8); g.stroke(); }
+          for (let k = -3; k <= 3; k++) { g.fillStyle = k % 2 ? color : '#e8dcbf'; g.beginPath(); g.arc(k * 5, -4, 2.2, 0, 7); g.fill(); }
+        }
+        if (u.type === 'fishboat') { // fisherman casting a net
+          this.body(g, '#8a6a4a', 0, { noBeard: false }); // he stands in the middle
+          if (u.working) { const k = (Math.sin(t * 2.5) + 1) / 2; g.strokeStyle = 'rgba(230,220,190,0.8)'; g.lineWidth = 0.7; for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(5, -16); g.lineTo(12 + i * 2.5, 2 - k * 6 + i * 0.5); g.stroke(); } g.beginPath(); g.ellipse(18, 3 - k * 6, 8, 2.5, 0, 0, 7); g.stroke(); }
+        }
+        if (u.type === 'transport' && u.cargo) for (let k = 0; k < Math.min(u.cargo, 10); k++) { g.fillStyle = '#e0b090'; g.beginPath(); g.arc(-14 + (k % 5) * 6, -8 - Math.floor(k / 5) * 3, 2.2, 0, 7); g.fill(); g.fillStyle = color; g.fillRect(-15.5 + (k % 5) * 6, -6.5 - Math.floor(k / 5) * 3, 3, 2.5); } // heads of the riders
+        // mast and sail in the owner's colour
+        if (u.type !== 'fireboat' || true) {
+          const mh = u.type === 'fishboat' ? 26 : 40, sw = u.type === 'fishboat' ? 9 : 15, fl = Math.sin(t * 3) * 1.2;
+          g.strokeStyle = '#4a2e16'; g.lineWidth = 2; g.beginPath(); g.moveTo(2, -6); g.lineTo(2, -6 - mh); g.stroke();
+          if (u.type === 'fishboat') { g.fillStyle = '#efe6cc'; g.beginPath(); g.moveTo(3, -8 - mh); g.lineTo(3, -10); g.lineTo(3 + sw + fl, -12); g.closePath(); g.fill(); g.fillStyle = color; g.fillRect(3, -12 - mh * 0.45, sw * 0.5, 3); }
+          else { g.fillStyle = '#efe6cc'; g.beginPath(); g.moveTo(2 - sw, -8 - mh * 0.95); g.quadraticCurveTo(2 + fl * 2, -6 - mh * 0.7, 2 + sw, -8 - mh * 0.95); g.lineTo(2 + sw + fl, -12 - mh * 0.25); g.quadraticCurveTo(2 + fl * 3, -10 - mh * 0.1, 2 - sw + fl, -12 - mh * 0.25); g.closePath(); g.fill();
+            g.fillStyle = color; g.fillRect(2 - sw * 0.85, -6 - mh * 0.66, sw * 1.7, 4);
+            if (u.type === 'warboat') { g.strokeStyle = '#c22c22'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(2, -8 - mh * 0.9); g.lineTo(2, -14 - mh * 0.3); g.moveTo(2 - sw * 0.6, -11 - mh * 0.6); g.lineTo(2 + sw * 0.6, -11 - mh * 0.6); g.stroke(); } // St George's cross
+            g.strokeStyle = '#4a2e16'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(2 - sw, -8 - mh * 0.95); g.lineTo(2 + sw, -8 - mh * 0.95); g.stroke(); }
+          g.fillStyle = color; g.beginPath(); g.moveTo(2, -6 - mh); g.lineTo(10 + fl, -4 - mh); g.lineTo(2, -2 - mh); g.fill(); // pennant
+        }
+        if (u.type === 'fireboat') { // brazier at the bow
+          g.fillStyle = '#3a3a3a'; g.fillRect(L - 7, -12, 6, 5);
+          for (const [c, w, h] of [['rgba(255,120,30,0.9)', 5, 11], ['rgba(255,220,90,0.95)', 3, 7]]) { const f = Math.sin(t * 14) * 1.5; g.fillStyle = c; g.beginPath(); g.moveTo(L - 4 - w, -12); g.quadraticCurveTo(L - 4 + f, -12 - h * 1.6, L - 4 + w, -12); g.fill(); }
+          if (u.working) { g.fillStyle = 'rgba(255,150,40,0.8)'; g.beginPath(); g.moveTo(L - 2, -10); g.lineTo(L + 20, -14 + Math.sin(t * 20) * 2); g.lineTo(L + 20, -4); g.closePath(); g.fill(); }
+        }
+        if (u.type === 'warboat' && u.working) { g.fillStyle = '#e0b090'; g.beginPath(); g.arc(-8, -12, 2.4, 0, 7); g.fill(); g.strokeStyle = '#5a3a1a'; g.lineWidth = 1.2; g.beginPath(); g.arc(-4, -12, 4, -1.2, 1.2); g.stroke(); } // archer drawing
+        return true;
+      }
       case 'kaji': { // ქაჯი: small dark imp with long ears and red eyes
         const hop = u.moving ? Math.abs(Math.sin(t * 14)) * 3 : 0;
         g.translate(0, -hop);
@@ -1273,7 +1351,7 @@ export class Renderer {
     const period = moving ? 0.5236 : working ? 0.785 : 1;
     const phase = ((this.time + (u.id % 10) * 0.37) % period) / period;
     const frame = (moving || working) ? Math.floor(phase * 8) : 0;
-    const key = u.type + color + (u.face || 1) + (moving ? 'm' : '') + (working ? 'w' + (u.task || 0) : '') + frame + (u.carry || '') + (u.type[1] === '_' ? this.bossK : '');
+    const key = u.type + color + (u.face || 1) + (moving ? 'm' : '') + (working ? 'w' + (u.task || 0) : '') + frame + (u.carry || '') + (u.type[1] === '_' ? this.bossK : '') + (u.cargo ? 'c' + u.cargo : '');
     let s = this.spriteCache.get(key);
     if (!s) {
       const huge = HUGE.has(u.type), big = BIG.has(u.type), w = huge ? 130 : big ? 72 : 48, h = huge ? 140 : big ? 64 : 48, ax = w / 2, ay = h - (huge ? 20 : 10);
@@ -1296,16 +1374,22 @@ export class Renderer {
   }
   drawBuildingFast(g, b, color, sel, look) {
     const s = b.size, prog = b.progress >= 100 ? 100 : Math.floor(b.progress / 10) * 10, skin = look && look.skin || '', banner = look && look.banner || '';
-    const key = b.type + color + skin + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '');
+    if (b.type === 'port' && b.wside === undefined && this.tiles) { // which side faces the water
+      const wet = (xx, yy) => { const t = this.tiles[yy * this.W + xx]; return t === T.SEA || t === T.WATER || t === T.FISH; };
+      const cnt = [0, 0, 0, 0];
+      for (let k = 0; k < s; k++) { if (wet(b.x + s, b.y + k)) cnt[0]++; if (wet(b.x - 1, b.y + k)) cnt[1]++; if (wet(b.x + k, b.y + s)) cnt[2]++; if (wet(b.x + k, b.y - 1)) cnt[3]++; }
+      b.wside = cnt.indexOf(Math.max(...cnt));
+    }
+    const key = b.type + color + skin + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '') + (b.wside || '');
     let c = this.spriteCache.get(key);
     if (!c) {
-      const w = s * 64 + 80, h = s * 32 + 190, [cx, cy] = iso(s / 2, s / 2);
+      const big = b.type === 'port' ? 140 : 0, w = s * 64 + 80 + big * 2, h = s * 32 + 190 + big, [cx, cy] = iso(s / 2, s / 2);
       const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-      const gg = cv.getContext('2d'); const ax = w / 2, ay = h - s * 16 - 24;
+      const gg = cv.getContext('2d'); const ax = w / 2, ay = h - s * 16 - 24 - big / 2;
       gg.translate(ax - cx, ay - cy);
       this._anch = [];
       if (skin && SKIN_FILTER[skin]) gg.filter = SKIN_FILTER[skin];
-      this.drawBuilding(gg, { ...b, x: 0, y: 0, progress: prog, up: b.up }, color, false);
+      this.drawBuilding(gg, { ...b, x: 0, y: 0, progress: prog, up: b.up, wside: b.wside }, color, false);
       const anch = this._anch.map(a => ({ ...a, x: a.x - cx, y: a.y - cy })); this._anch = null;
       c = { cv, ax, ay, anch };
       if (this.spriteCache.size > 4000) this.spriteCache.clear();

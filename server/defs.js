@@ -21,6 +21,11 @@ export const UNITS = {
   bear: { cls: 'animal', hp: 140, atk: 12, range: 0.9, cd: 1.6, speed: 1.6, sight: 4, food: 200, wild: true, hunts: true },
   bandit: { cls: 'inf', hp: 60, atk: 7, range: 0.9, cd: 1.4, speed: 1.6, sight: 7, loot: 25, wild: true, hunts: true },
   scout: { cls: 'cav', hp: 45, atk: 0, range: 0.9, cd: 1.5, speed: 2.9, sight: 18, cost: { f: 60, g: 30 }, time: 18, bvs: 0 },
+  // boats (trained at the პორტი). naval: sail on sea, lakes and rivers
+  fishboat: { cls: 'ship', hp: 70, atk: 0, range: 0.9, cd: 2, speed: 2.0, sight: 6, cost: { w: 60 }, time: 18, naval: true, fisher: true },
+  transport: { cls: 'ship', hp: 160, atk: 0, range: 0.9, cd: 2, speed: 2.3, sight: 6, cost: { w: 120 }, time: 25, naval: true, cap: 10, armor: 2 },
+  warboat: { cls: 'ship', hp: 150, atk: 7, range: 6, cd: 1.8, speed: 2.1, sight: 8, cost: { w: 110, g: 40 }, time: 28, naval: true, armor: 1, bvs: 0.6 },
+  fireboat: { cls: 'ship', hp: 200, atk: 9, range: 2.2, cd: 2, speed: 2.4, sight: 6, cost: { w: 100, g: 60 }, time: 28, naval: true, armor: 2, bvs: 1.2, bonus: { ship: 14 } },
   goldram: { cls: 'animal', hp: 140, atk: 0, range: 0.9, cd: 1.5, speed: 2.2, sight: 8, food: 0, wild: true },
   // boss armies (owned by the "boss" system player, started by the admin). They never damage town halls.
   b_cav: { cls: 'cav', hp: 100, atk: 9, range: 0.9, cd: 1.6, speed: 2.3, sight: 8, bvs: 1.3, armor: 1, boss: true },
@@ -32,7 +37,7 @@ export const UNITS = {
   veshapi: { cls: 'cav', hp: 1500, atk: 16, range: 4, cd: 2, speed: 1.8, sight: 9, bvs: 2.5, armor: 3, boss: true, firebreath: true },
 };
 export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
-export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram'];
+export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram', 'warboat', 'fireboat'];
 
 export const BUILDINGS = {
   tc: { size: 3, hp: 2400, cost: { w: 275, s: 100 }, time: 90, pop: 5, drop: true, trains: ['villager', 'scout'], atk: 7, range: 6, cd: 2,
@@ -62,6 +67,7 @@ export const BUILDINGS = {
   d_tree: { size: 1, hp: 200, cost: { g: 1200 }, deco: true }, d_horse: { size: 1, hp: 400, cost: { g: 1500 }, deco: true },
   d_david: { size: 1, hp: 500, cost: { g: 2000 }, deco: true }, d_tamar: { size: 1, hp: 500, cost: { g: 2000 }, deco: true },
   // v1.0 useful little buildings. road/bridge: drag a line, villagers lay it, then it turns into ground everyone walks on
+  port: { size: 3, hp: 1600, cost: { w: 175 }, time: 40, shore: true, boatDrop: true, trains: ['fishboat', 'transport', 'warboat', 'fireboat'], sight: 8 }, // პორტი: on the shore
   road: { size: 1, hp: 60, cost: { s: 2 }, time: 2, line: true, tile: 'ROAD', small: true },
   bridge: { size: 1, hp: 200, cost: { w: 15, s: 10 }, time: 8, line: true, tile: 'BRIDGE', onWater: true, small: true },
   post: { size: 1, hp: 300, cost: { w: 60 }, time: 15, sight: 15, small: true },                 // საგუშაგო: sees far, no attack
@@ -120,7 +126,7 @@ export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'road', 'bridge', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'church', 'tower', 'post', 'well', 'campfire', 'sign', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'road', 'bridge', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'port', 'church', 'tower', 'post', 'well', 'campfire', 'sign', 'fortress', 'palace', 'market', 'table', 'tc'];
 
 export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
 export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index
