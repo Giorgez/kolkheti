@@ -1,7 +1,7 @@
 // Authoritative world simulation for კოლხეთი.
 import { W, H, T, PASSABLE, NAV, SPEED, RES_OF, CITIES, REGIONS, MAP_VERSION, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
 import { findPath, stats as pathStats } from './pathfind.js';
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP, WEATHER, BOSSES } from './defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP, WEATHER, BOSSES, COIN_PACKS, WIPE_COINS } from './defs.js';
 
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
@@ -328,6 +328,39 @@ export class Game {
   }
   giveTitle(p, t) { p.titles = (p.titles || []).filter(x => x.until > Date.now() && x.t !== t); p.titles.push({ t, until: this.wipeAt || Date.now() + 7 * 864e5 }); }
   titleOf(p) { const l = (p.titles || []).filter(x => x.until > Date.now()); if (!l.length) return ''; const s1 = l.find(x => x.t[0] === 's'); return (s1 || l[l.length - 1]).t; }
+  // ---------- suggestion box ----------
+  cmdSuggest(p, kind, text) {
+    text = String(text || '').replace(/[<>]/g, '').trim().slice(0, RULES.suggLen);
+    if (text.length < 8) return { err: 'suggShort' };
+    const day = new Date().toISOString().slice(0, 10);
+    if (p.suggDay !== day) { p.suggDay = day; p.suggN = 0; }
+    if (p.suggN >= RULES.suggPerDay) return { err: 'suggMany' };
+    p.suggN++;
+    this.sugg = this.sugg || [];
+    this.sugg.push({ id: (this.suggId = (this.suggId || 0) + 1), by: p.id, name: p.name, kind: kind === 'bug' ? 'bug' : 'idea', text, at: Date.now(), st: 'new', likes: [] });
+    if (this.sugg.length > 500) this.sugg = this.sugg.filter(x => x.st !== 'rejected').slice(-500);
+    this.suggNews = true;
+    return { ack: 'sugg' };
+  }
+  suggFor(p) { // public board (approved ideas) + your own entries
+    const pub = (this.sugg || []).filter(x => x.kind === 'idea' && (x.st === 'planned' || x.st === 'done'));
+    const mine = (this.sugg || []).filter(x => x.by === p.id && !pub.includes(x));
+    const map = x => ({ id: x.id, name: x.name, kind: x.kind, text: x.text, at: x.at, st: x.st, likes: x.likes.length, liked: x.likes.includes(p.id), mine: x.by === p.id });
+    return { pub: pub.sort((a, b) => b.likes.length - a.likes.length || b.at - a.at).slice(0, 80).map(map), mine: mine.slice(-20).reverse().map(map) };
+  }
+  cmdLike(p, id) {
+    const x = (this.sugg || []).find(s => s.id === id); if (!x || x.kind !== 'idea' || !(x.st === 'planned' || x.st === 'done')) return;
+    const i = x.likes.indexOf(p.id); if (i >= 0) x.likes.splice(i, 1); else x.likes.push(p.id);
+    return { ack: 'like' };
+  }
+  suggSet(id, st) { // admin: planned (= approved: author gets a gift box) / done / rejected
+    const x = (this.sugg || []).find(s => s.id === id); if (!x || !['planned', 'done', 'rejected', 'new'].includes(st)) return { err: 'bad' };
+    const was = x.st; x.st = st;
+    const a = this.players.get(x.by);
+    if (a && st === 'planned' && was === 'new' && x.kind === 'idea' && !x.rewarded) { x.rewarded = true; a.bonusBoxes = (a.bonusBoxes || 0) + 1; a.notify = { e: 'suggOk', text: x.text.slice(0, 60) }; this.suggAnn = { name: x.name, text: x.text.slice(0, 80) }; }
+    if (a && st === 'planned' && x.kind === 'bug' && !x.rewarded) { x.rewarded = true; a.bonusBoxes = (a.bonusBoxes || 0) + 1; a.notify = { e: 'bugOk' }; }
+    return { ack: 'sugg' };
+  }
   // ---------- cosmetics shop ----------
   passOn(p) { return (p.vipUntil || 0) > Date.now(); }
   cmdEquip(p, kind, item) {
@@ -340,8 +373,22 @@ export class Game {
     if (kind === 'color') { p.baseColor = p.baseColor || p.color; p.color = item ? SHOP[item].c : p.baseColor; }
     return { ack: 'equip' };
   }
-  cmdShopReq(p, item) { if (!SHOP[item]) return { err: 'bad' }; p.shopReq = { item, at: Date.now() }; return { ack: 'shopReq' }; }
+  cmdShopReq(p, item) { if (!COIN_PACKS[item]) return { err: 'bad' }; p.shopReq = { item, at: Date.now() }; return { ack: 'shopReq' }; } // a coin pack paid by bank transfer
+  cmdBuy(p, item) { // spend coins on a cosmetic
+    const it = SHOP[item]; if (!it) return { err: 'bad' };
+    if (item !== 'pass' && (p.owned || []).includes(item)) return { err: 'owned' };
+    if ((p.coins || 0) < it.coins) return { err: 'noCoins' };
+    p.coins -= it.coins; this.grantItem(p, item);
+    return { ack: 'bought' };
+  }
+  addCoins(p, n, why = '') { p.coins = Math.max(0, (p.coins || 0) + n); if (n > 0) p.notify = { e: 'coins', n, why }; }
+  cmdAd(p) { // "watch an ad" reward (switched off until an ad network is set up)
+    if (!RULES.adsOn) return { err: 'adsOff' };
+    if (Date.now() - (p.adAt || 0) < RULES.adEveryMin * 60e3) return { err: 'adWait' };
+    p.adAt = Date.now(); this.addCoins(p, RULES.adCoins, 'ad'); return { ack: 'ad' };
+  }
   grantItem(p, item) {
+    if (COIN_PACKS[item]) { this.addCoins(p, COIN_PACKS[item].coins, 'pack'); if (p.shopReq && p.shopReq.item === item) p.shopReq = null; return true; }
     if (!SHOP[item]) return false;
     if (item === 'pass') p.vipUntil = Math.max(Date.now(), p.vipUntil || 0) + SHOP.pass.days * 864e5;
     else { p.owned = p.owned || []; if (!p.owned.includes(item)) p.owned.push(item); }
@@ -869,14 +916,16 @@ export class Game {
     if (!d) return;
     if (d.deco) {
       x = Math.floor(x); y = Math.floor(y);
-      if (!this.hasDone(p, 'market')) return { err: 'needMarket' };
+      const token = p.decoTokens && p.decoTokens[type] > 0;
+      if (!token && !this.hasDone(p, 'market')) return { err: 'needMarket' };
       if ((p.nd || 0) >= RULES.maxDecos) return { err: 'decoLimit' };
       if (!this.canPlace(x, y, 1)) return { err: 'badPlace' };
       let near = false;
       for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && Math.hypot(b.x - x, b.y - y) < RULES.buildRadius) { near = true; break; } }
       if (!near) return { err: 'tooFar' };
-      if (!this.canAfford(p, d.cost)) return { err: 'noRes' };
-      this.pay(p, d.cost); this.createBuilding(p, type, x, y, true);
+      if (token) { p.decoTokens[type]--; if (!p.decoTokens[type]) delete p.decoTokens[type]; }
+      else { if (!this.canAfford(p, d.cost)) return { err: 'noRes' }; this.pay(p, d.cost); }
+      this.createBuilding(p, type, x, y, true);
       return { ack: 'build' };
     }
     if (d.line) return this.cmdBuildLine(p, ids, type, [[x, y]]);
@@ -1109,7 +1158,7 @@ export class Game {
     if (p.boxPending) return { box: p.boxPending.length, left: perDay - p.boxCount + (p.bonusBoxes || 0) };
     if (p.boxCount >= perDay) { if ((p.bonusBoxes || 0) > 0) { p.bonusBoxes--; p.boxCount--; } else return { err: 'noBoxes' }; }
     const roll = () => { let r = Math.random() * BOX_REWARDS.reduce((a, b) => a + b.w, 0); for (const b of BOX_REWARDS) { if (r < b.w) return b; r -= b.w; } return BOX_REWARDS[0]; };
-    p.boxPending = [roll(), roll(), roll()].map(b => ({ ...b }));
+    p.boxPending = [roll(), roll(), roll()].map(b => ({ ...b, ...(b.k === 'deco' ? { d: DECOS[Math.floor(Math.random() * DECOS.length)] } : {}) }));
     p.boxCount++;
     return { box: 3, left: perDay - p.boxCount + (p.bonusBoxes || 0) };
   }
@@ -1125,7 +1174,9 @@ export class Game {
     else if (r.k === 'res') for (const [k, v] of Object.entries(r.res)) p.res[k] += v;
     else if (r.k === 'shield') this.protect(p, r.n);
     else if (r.k === 'reveal') this.grantReveal(p);
-    return { boxResult: { picked: i, all: box.map(b => ({ k: b.k, n: b.n, res: b.res })) } };
+    else if (r.k === 'deco') { p.decoTokens = p.decoTokens || {}; p.decoTokens[r.d] = (p.decoTokens[r.d] || 0) + 1; }
+    else if (r.k === 'coins') this.addCoins(p, r.n, 'box');
+    return { boxResult: { picked: i, all: box.map(b => ({ k: b.k, n: b.n, res: b.res, d: b.d })) } };
   }
 
   cmdTrain(p, bid, type, n = 1) {
@@ -1902,7 +1953,7 @@ export class Game {
   // ---------- persistence ----------
   serialize() {
     return {
-      v: 2, mapV: MAP_VERSION, wx: this.wx, seed: this.seed, nextId: this.nextId, nextPid: this.nextPid, wipeAt: this.wipeAt,
+      v: 2, mapV: MAP_VERSION, wx: this.wx, sugg: this.sugg || [], suggId: this.suggId || 0, seed: this.seed, nextId: this.nextId, nextPid: this.nextPid, wipeAt: this.wipeAt,
       teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
       tiles: Buffer.from(this.tiles).toString('base64'),
       res: Buffer.from(new Uint8Array(this.res.buffer)).toString('base64'),
@@ -1914,7 +1965,7 @@ export class Game {
   load(s) {
     if ((s.mapV || 1) !== MAP_VERSION) { // new map: keep accounts, cosmetics and titles; reset the world
       this.newWorld(Math.floor(Math.random() * 1e9));
-      this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt;
+      this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt; this.sugg = s.sugg || []; this.suggId = s.suggId || 0;
       for (const p of s.players) { delete p.exB; p.online = false; p.tech = []; p.cards = []; p.mods = this.modsOf(p); p.team = 0; p.tcKills = p.tcKills || 0; this.players.set(p.id, p); this.tokens.set(p.token, p.id); }
       this.wipe();
       this.mapReset = true;
@@ -1922,6 +1973,7 @@ export class Game {
     }
     this.seed = s.seed; this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt;
     if (s.wx && s.wx.k) this.wx = s.wx;
+    this.sugg = s.sugg || []; this.suggId = s.suggId || 0;
     this.tiles = new Uint8Array(Buffer.from(s.tiles, 'base64'));
     const rb = Buffer.from(s.res, 'base64');
     this.res = new Uint16Array(rb.buffer.slice(rb.byteOffset, rb.byteOffset + rb.length));
@@ -1953,8 +2005,9 @@ export class Game {
   // weekly wipe: keep accounts, reset world
   wipe() {
     this.event = null;
-    const ranking = [...this.players.values()].filter(p => !p.sys && !p.admin).sort((a, b) => b.res.g - a.res.g).slice(0, 10)
-      .map((p, i) => ({ place: i + 1, name: p.name, glory: Math.floor(p.res.g), kills: p.tcKills || 0, color: p.color }));
+    const top = [...this.players.values()].filter(p => !p.sys && !p.admin && p.res && p.res.g > 0).sort((a, b) => b.res.g - a.res.g).slice(0, 10);
+    top.forEach((p, i) => this.addCoins(p, WIPE_COINS[i] || 0, 'wipe')); // weekly top 10 get coins
+    const ranking = top.map((p, i) => ({ place: i + 1, name: p.name, glory: Math.floor(p.res.g), kills: p.tcKills || 0, color: p.color, coins: WIPE_COINS[i] || 0 }));
     this.newWorld(Math.floor(Math.random() * 1e9));
     this.pathQueue = [];
     this.offers = []; this.market = { ...MARKET.base };

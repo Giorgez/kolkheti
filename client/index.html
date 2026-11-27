@@ -59,6 +59,7 @@
     <div class="res"><span id="ri-s"></span><b id="r-s">0</b></div>
     <div class="res"><span id="ri-pop"></span><b id="r-pop">0/0</b></div>
     <div class="res"><span id="ri-glory"></span><b id="r-glory">0</b></div>
+    <div class="res coin-pill" id="coin-pill"><img id="ri-coin" alt=""><b id="r-coin">0</b></div>
     <div class="spacer"></div>
     <div id="wx-pill" class="pill"><span id="wx-ico"></span> <b id="wx-name"></b></div>
     <div id="prot" class="pill hidden"><span id="ri-shield"></span> <span id="prot-l"></span> <b id="prot-t"></b></div>
@@ -72,6 +73,7 @@
       <div class="menu-grid">
         <button id="btn-gift" class="mtile hot"></button>
         <button id="btn-shop" class="mtile"></button>
+        <button id="btn-ideas" class="mtile"></button>
         <button id="btn-team" class="mtile"></button>
         <button id="btn-map" class="mtile"></button>
         <button id="btn-board" class="mtile"></button>
@@ -89,6 +91,15 @@
         <button id="btn-surrender" class="mtile warn"></button>
         <button id="btn-logout" class="mtile"></button>
       </div>
+    </div>
+  </div>
+  <div id="ideas" class="overlay hidden">
+    <div class="card" style="max-width:600px;width:94vw">
+      <button class="close">✕</button>
+      <h2 id="ideas-title"></h2>
+      <div class="sugg-form"><div class="seg"><button id="sg-idea" class="on"></button><button id="sg-bug"></button></div>
+        <textarea id="sg-text" maxlength="400" rows="3"></textarea><div class="adm-row"><span id="sg-note" class="muted"></span><button id="sg-send"></button></div></div>
+      <div id="ideas-body"></div>
     </div>
   </div>
   <div id="logdlg" class="overlay hidden">

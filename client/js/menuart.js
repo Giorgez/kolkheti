@@ -74,6 +74,10 @@ const ART = {
     <path d="M10 22 L18 34 L32 14 L46 34 L54 22 L50 46 H14 Z" fill="url(#a)" stroke="#8a6418" stroke-width="2"/>
     <rect x="14" y="46" width="36" height="7" rx="1.5" fill="#c9902a" stroke="#8a6418" stroke-width="1.5"/>
     <circle cx="32" cy="36" r="4" fill="#c22c22"/><circle cx="21" cy="40" r="2.6" fill="#2a6ad8"/><circle cx="43" cy="40" r="2.6" fill="#2a9a4a"/>`,
+  ideas: `<defs>${R('a', '#fff6c0', '#e8b830')}</defs>${shadow()}
+    <path d="M14 18 H50 V44 H30 L20 54 V44 H14 Z" fill="#f6ead0" stroke="#7a5530" stroke-width="2"/>
+    <circle cx="32" cy="28" r="9" fill="url(#a)" stroke="#9a6a18" stroke-width="1.5"/><rect x="28" y="36" width="8" height="5" rx="1" fill="#8a8a8a"/>
+    <path d="M32 12 V8 M44 16 l3 -3 M20 16 l-3 -3" stroke="#e8b830" stroke-width="2.5" stroke-linecap="round"/>`,
   logout: `<defs>${G('a', '#9a6a3c', '#5a3a1e')}</defs>${shadow()}
     <rect x="10" y="8" width="28" height="48" rx="2" fill="url(#a)" stroke="#3a2210" stroke-width="2"/><circle cx="32" cy="34" r="2" fill="#e8c46a"/>
     <path d="M40 32 H58 M50 24 L58 32 L50 40" fill="none" stroke="#e8c46a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`,

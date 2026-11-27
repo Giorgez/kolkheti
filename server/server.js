@@ -261,7 +261,12 @@ async function handle(c, m) {
     case 'rock': reply(c, game.cmdRockUpgrade(p, m.id | 0)); break;
     case 'truce': reply(c, game.cmdTruce(p, m.id | 0)); break;
     case 'equip': reply(c, game.cmdEquip(p, String(m.kind || ''), m.item ? String(m.item) : null)); sendMe(c, p); break;
-    case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); break;
+    case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); sendMe(c, p); break;
+    case 'buy': reply(c, game.cmdBuy(p, String(m.item || ''))); sendMe(c, p); break;
+    case 'ad': reply(c, game.cmdAd(p)); break;
+    case 'sugg': reply(c, game.cmdSuggest(p, String(m.kind || ''), m.text)); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
+    case 'suggList': send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
+    case 'like': game.cmdLike(p, m.id | 0); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'me': sendMe(c, p); break;
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
     case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
@@ -303,7 +308,7 @@ async function handle(c, m) {
 }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
-function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null }); }
+function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn }); }
 function adminCmd(c, p, m) {
   const who = m.pid ? game.players.get(m.pid | 0) : null;
   const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
@@ -312,6 +317,9 @@ function adminCmd(c, p, m) {
     case 'kick': if (who && !who.admin) { for (const o of clients) if (o.p === who) o.ws.close(4003, 'kicked'); ok('kick'); } break;
     case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.p === who) o.ws.close(4003, 'banned'); ok('ban'); } break;
     case 'unban': if (who) { who.banned = false; ok('unban'); } break;
+    case 'coins': if (who) { game.addCoins(who, Math.max(-10000, Math.min(10000, m.n | 0)), 'admin'); ok('coins'); } break;
+    case 'suggSet': { const r = game.suggSet(m.id | 0, String(m.st || '')); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else { ok('sugg'); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); } break; }
+    case 'suggAll': send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); break;
     case 'give': if (who) { for (const k of ['f', 'w', 'g', 's']) who.res[k] = Math.max(0, who.res[k] + Math.max(-1e6, Math.min(1e6, +(m.res || {})[k] || 0))); ok('give'); } break;
     case 'see': p.seeAll = !p.seeAll; send(c.ws, { t: 'seeAll', v: p.seeAll ? 1 : 0 }); break;
     case 'save': save(); ok('save'); break;
@@ -368,6 +376,8 @@ process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
 function broadcast() {
   const wxNews = game.weatherNews;
   if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'event', ...n }); }
+  if (game.suggAnn) { const a = game.suggAnn; game.suggAnn = null; for (const o of clients) if (o.p) send(o.ws, { t: 'suggAnn', ...a }); }
+  if (game.suggNews) { game.suggNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'suggNew', n: (game.sugg || []).filter(x => x.st === 'new').length }); }
   if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'boss', ...n }); }
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
@@ -403,6 +413,7 @@ function broadcast() {
     if (p._rv && (p._rv.length || c.rvSent)) { msg.rv = p._rv; c.rvSent = p._rv.length > 0; }
     if (tickN % 10 === 0 || game.weatherNews) msg.wx = [game.wx.k, Math.round(game.wx.ang * 100) / 100];
     if (tickN % 10 === 0 && p._idle) msg.idl = p._idle;
+    if (tickN % 10 === 0) msg.cn = [p.coins || 0, p.decoTokens || {}];
     if (game.boss && tickN % 10 === 0) { const b = game.boss, l = game.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (game.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
     if (game.event && tickN % 10 === 0) { const ev = game.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[p.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(game.players.get(+id) || {}).name || '?', v])]; }
     if (wxNews) msg.wxn = wxNews;

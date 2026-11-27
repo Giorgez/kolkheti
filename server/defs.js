@@ -87,13 +87,18 @@ export const BOSSES = {
   devi: { year: 0, dir: [-0.1, -1], color: '#4a2a5a', lord: 'devi', mix: { kaji: 8 }, dragon: 3 },                      // დევი და ვეშაპი
 };
 // cosmetics: bought with real money (bank transfer, approved by the admin); owned forever, survive wipes
+// cosmetics, priced in მონეტა (coins). 1 ₾ = 10 coins.
 export const SHOP = {
-  skin_svan: { k: 'skin', gel: 6 }, skin_royal: { k: 'skin', gel: 10 }, skin_colchis: { k: 'skin', gel: 6 },
-  ban_lion: { k: 'banner', gel: 3 }, ban_eagle: { k: 'banner', gel: 3 }, ban_borjgali: { k: 'banner', gel: 4 }, ban_vine: { k: 'banner', gel: 2 },
-  col_gold: { k: 'color', gel: 5, c: '#d4af37' }, col_silver: { k: 'color', gel: 4, c: '#c4ccd4' }, col_black: { k: 'color', gel: 5, c: '#26222a' },
-  fr_wood: { k: 'frame', gel: 2 }, fr_gold: { k: 'frame', gel: 4 }, fr_royal: { k: 'frame', gel: 6 },
-  pass: { k: 'pass', gel: 5, days: 7 }, // season pass: +1 gift box a day + pass banner and frame for a week
+  skin_svan: { k: 'skin', coins: 60 }, skin_royal: { k: 'skin', coins: 100 }, skin_colchis: { k: 'skin', coins: 60 },
+  ban_lion: { k: 'banner', coins: 30 }, ban_eagle: { k: 'banner', coins: 30 }, ban_borjgali: { k: 'banner', coins: 40 }, ban_vine: { k: 'banner', coins: 20 },
+  col_gold: { k: 'color', coins: 50, c: '#d4af37' }, col_silver: { k: 'color', coins: 40, c: '#c4ccd4' }, col_black: { k: 'color', coins: 50, c: '#26222a' },
+  fr_wood: { k: 'frame', coins: 20 }, fr_gold: { k: 'frame', coins: 40 }, fr_royal: { k: 'frame', coins: 60 },
+  pass: { k: 'pass', coins: 50, days: 7 }, // season pass: +1 gift box a day + pass banner and frame for a week
 };
+// coin packs bought with lari by bank transfer (the admin confirms the payment)
+export const COIN_PACKS = { c50: { gel: 5, coins: 50 }, c110: { gel: 10, coins: 110 }, c240: { gel: 20, coins: 240 } };
+// coins for the weekly top 10 at the wipe
+export const WIPE_COINS = [50, 30, 20, 10, 10, 10, 10, 10, 10, 10];
 // weather: chance of each kind when the sky changes on its own
 export const WEATHER = { clear: 40, rain: 25, wind: 20, snow: 15 };
 export const DECOS = Object.keys(BUILDINGS).filter(k => BUILDINGS[k].deco);
@@ -158,7 +163,7 @@ export const RULES = {
   maxDecos: 15, mineEvery: 10,
   weatherMin: [20, 40],   // automatic weather changes every 20–40 minutes
   rainFarm: 0.1, rainRange: 0.85, snowSpeed: 0.85, windMiss: 0.12,
-  maxBridge: 12, wellRadius: 6, wellBonus: 0.1, fireRadius: 4, fireHeal: 1, signLen: 24,                          // mine: each worker gives 1 gold + 2 stone every 10 s
+  maxBridge: 12, adsOn: false, adCoins: 1, adEveryMin: 30, suggPerDay: 5, suggLen: 400, wellRadius: 6, wellBonus: 0.1, fireRadius: 4, fireHeal: 1, signLen: 24,                          // mine: each worker gives 1 gold + 2 stone every 10 s
 };
 
 // upgrade cards, won by destroying an enemy town hall. r: c=common, r=rare, e=epic, l=legendary
@@ -204,7 +209,7 @@ export function techMods(tech, cards = []) {
 export const BOX_REWARDS = [
   { k: 'villagers', n: 5, w: 30 }, { k: 'soldiers', n: 10, w: 20 }, { k: 'building', n: 1, w: 20 },
   { k: 'res', res: { f: 300, w: 300, g: 150, s: 150 }, w: 30 }, { k: 'shield', n: 15, w: 15 },
-  { k: 'reveal', n: 120, w: 15 },
+  { k: 'reveal', n: 120, w: 15 }, { k: 'deco', n: 1, w: 12 }, { k: 'coins', n: 1, w: 6 }, { k: 'coins', n: 2, w: 3 },
 ];
 
 // market: gold price for 100 units, shared by all players, moves with trading

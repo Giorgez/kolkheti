@@ -1,5 +1,5 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
 import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder, battleLayer } from './audio.js';
@@ -114,7 +114,11 @@ function onMsg(m) {
       }
       break;
     case 'chat': addChat(m.from, m.color, m.text, m.pid); break;
-    case 'me': S.shop = m; renderShop(); break;
+    case 'me': S.shop = m; S.coins = m.coins || 0; $('r-coin').textContent = S.coins; renderShop(); break;
+    case 'suggList': S.sugg = m; renderIdeas(); break;
+    case 'suggAnn': showAnn(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); logEvent(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); break;
+    case 'suggNew': toast(`💡 ${KA.adm.suggNew} (${m.n})`); break;
+    case 'suggAll': S.suggAll = m.list; if (typeof renderAdminSugg === 'function') renderAdminSugg(); break;
     case 'event': onEventNews(m); break;
     case 'boss': onBossNews(m); break;
     case 'reqs': renderReqs(m.list); break;
@@ -140,6 +144,12 @@ function updateIdleBar() {
   const v = (S.idle[0] || []).length / 3, m = (S.idle[1] || []).length / 3;
   $('idle-v').classList.toggle('hidden', !v); $('idle-m').classList.toggle('hidden', !m);
   $('idle-v').innerHTML = `<img src="${icon('villager')}"><b>${v}</b>`; $('idle-m').innerHTML = `<img src="${icon('swordsman')}"><b>${m}</b>`;
+}
+function renderIdeas() {
+  if ($('ideas').classList.contains('hidden') || !S.sugg) return;
+  const row = (x) => `<div class="sg-row ${x.st}"><div class="sg-top"><b>${esc(x.name)}</b> <span class="sg-st ${x.st}">${x.kind === 'bug' ? '🐞 ' : ''}${KA.sugg.st[x.st]}</span>${x.kind === 'idea' && (x.st === 'planned' || x.st === 'done') ? `<button class="sg-like ${x.liked ? 'on' : ''}" data-like="${x.id}">👍 ${x.likes}</button>` : ''}</div><div class="sg-text">${esc(x.text)}</div></div>`;
+  $('ideas-body').innerHTML = `<h3>${KA.sugg.board}</h3>${S.sugg.pub.length ? S.sugg.pub.map(row).join('') : `<p class="muted">${KA.sugg.empty}</p>`}` + (S.sugg.mine.length ? `<h3>${KA.sugg.mine}</h3>${S.sugg.mine.map(row).join('')}` : '');
+  $('ideas-body').querySelectorAll('[data-like]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'like', id: +b.dataset.like }); });
 }
 function tileState(id, on, txt) { const b = $(id); if (!b) return; b.classList.toggle('off', !on); const st = b.querySelector('.mstate'); if (st) st.textContent = txt || (on ? KA.menu.on : KA.menu.off); }
 function renderLog() {
@@ -253,6 +263,7 @@ function onSnap(m) {
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); logEvent(`${KA.units[m.nt]} — ${KA.log.trained}`); }
   if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
+  if (m.cn) { S.coins = m.cn[0]; S.tokens = m.cn[1] || {}; $('r-coin').textContent = S.coins; if (S.shop) S.shop.coins = S.coins; }
   if (S.pendSel && now < S.pendSel.until) { for (const id of S.pendSel.ids) if (S.ents.has(id)) S.sel.add(id); updatePanel(true); } else S.pendSel = null;
   if (S.groups) for (const ids of Object.values(S.groups)) for (const id of ids) { const e = S.ents.get(id); if (e) S.gpos[id] = [e.x, e.y]; }
   if (m.n) {
@@ -268,6 +279,9 @@ function onSnap(m) {
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
+  if (m.n && m.n.e === 'coins') { sfx('coins'); toast(KA.coin.got.replace('{n}', m.n.n) + (KA.coin.why[m.n.why] ? ' — ' + KA.coin.why[m.n.why] : ''), 'big'); send({ t: 'me' }); }
+  if (m.n && m.n.e === 'suggOk') { sfx('victory'); toast(KA.sugg.ok, 'big'); $('btn-gift').classList.add('hot'); }
+  if (m.n && m.n.e === 'bugOk') { sfx('victory'); toast(KA.sugg.bugOk, 'big'); $('btn-gift').classList.add('hot'); }
   if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   if (m.n && m.n.e === 'underAttack') S.fightAt = now;
   if (m.n && m.n.e === 'underAttack') {
@@ -802,7 +816,10 @@ function updatePanel(force) {
       const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
       if (S.build === t) b.classList.add('active');
     }
-    if (S.bpage !== 'market') { const mb = btn(`${KA.blds.market} ▸`, icon('market'), '', () => { S.bpage = 'market'; S.build = null; updatePanel(true); }, KA.marketPage); mb.classList.add('pagebtn'); }
+    if (S.bpage === 'market') for (const [t, n] of Object.entries(S.tokens || {})) { // decorations won in gift boxes: free, no market needed
+      const b = btn(`${KA.blds[t]} ×${n}`, icon(t), KA.coin.free, () => { S.build = t; S.touchGhost = null; if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.coin.tokens); b.classList.add('gift'); if (S.build === t) b.classList.add('active');
+    }
+    if (S.bpage !== 'market') { const mb = btn(`${KA.blds.market} ▸`, icon('market'), '', () => { S.bpage = 'market'; S.build = null; updatePanel(true); }, KA.marketPage); mb.classList.add('pagebtn'); if (Object.keys(S.tokens || {}).length) mb.classList.add('hot'); }
   }
   const trs = own.filter(e => e.k === 'u' && e.type === 'transport');
   if (trs.length) {
@@ -874,7 +891,7 @@ function icon(type) {
 }
 
 // leaderboard / help / login
-function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg']) $(id).classList.add('hidden'); hideTip(); }
+function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg', 'ideas']) $(id).classList.add('hidden'); hideTip(); }
 $('btn-board').onclick = () => {
   const rows = [...S.players.values()].sort((a, b) => b.glory - a.glory);
   const myTeam = S.team;
@@ -895,29 +912,49 @@ function renderShop(buying) {
   if ($('shop').classList.contains('hidden') || !S.shop) return;
   const me = S.shop, look = me.look || {}, vip = me.vip > 0;
   const cats = [['skin', KA.shop.cat.skin], ['banner', KA.shop.cat.banner], ['color', KA.shop.cat.color], ['frame', KA.shop.cat.frame], ['pass', KA.shop.cat.pass]];
-  let h = `<p class="muted">${KA.shop.intro}</p>`;
+  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro}</p>`;
   if (vip) h += `<p class="vip">${KA.shop.passLeft} ${fmtTime(me.vip)}</p>`;
   for (const [k, label] of cats) {
     const items = Object.entries(SHOP).filter(([, d]) => d.k === k).map(([id]) => id);
     if (k === 'banner' && vip) items.push('ban_pass'); if (k === 'frame' && vip) items.push('fr_pass');
     h += `<h3>${label}</h3><div class="shop-grid">` + items.map(id => {
       const own = id === 'ban_pass' || id === 'fr_pass' ? vip : (me.owned || []).includes(id), on = look[k] === id, d = SHOP[id];
-      const act = id === 'pass' ? `<button data-buy="${id}">${vip ? KA.shop.extend : KA.shop.buy}</button>` : own ? `<button data-eq="${k}" data-item="${on ? '' : id}" class="${on ? 'on' : ''}">${on ? KA.shop.off : KA.shop.use}</button>` : `<button data-buy="${id}">${KA.shop.buy}</button>`;
-      return `<div class="shop-item ${on ? 'equipped' : ''}"><img src="${shopArt(id)}"><b>${KA.shop.items[id]}</b><span>${d ? d.gel + ' ₾' : KA.shop.passOnly}</span>${act}</div>`;
+      const poor = d && (me.coins || 0) < d.coins;
+      const act = id === 'pass' ? `<button data-buy="${id}" ${poor ? 'class="poor"' : ''}>${vip ? KA.shop.extend : KA.shop.buy}</button>` : own ? `<button data-eq="${k}" data-item="${on ? '' : id}" class="${on ? 'on' : ''}">${on ? KA.shop.off : KA.shop.use}</button>` : `<button data-buy="${id}" ${poor ? 'class="poor"' : ''}>${KA.shop.buy}</button>`;
+      return `<div class="shop-item ${on ? 'equipped' : ''}"><img src="${shopArt(id)}"><b>${KA.shop.items[id]}</b><span class="price">${d ? `<img src="${coinArt()}">${d.coins}` : KA.shop.passOnly}</span>${act}</div>`;
     }).join('') + '</div>';
   }
-  if (buying) {
-    const d = SHOP[buying], code = `KOLKHETI ${S.name} ${buying}`;
-    h = `<div class="pay"><h3>${KA.shop.items[buying]} — ${d.gel} ₾</h3><p>${KA.shop.payHow}</p><div class="acc"><b>${KA.donateAcc}</b> <span>${KA.donateName}</span></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` : '');
-  } else if (me.req) h = `<p class="vip">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` + h;
+  if (buying === 'packs') { // coin packs: pay by bank transfer, the admin confirms
+    h = `<h3>${KA.coin.packs}</h3><p class="muted">${KA.coin.rate}</p><div class="shop-grid">` + Object.entries(COIN_PACKS).map(([id, p]) => `<div class="shop-item"><img src="${coinArt(3)}"><b>${p.coins} ${KA.coin.name}</b><span>${p.gel} ₾</span><button data-pack="${id}">${KA.shop.buy}</button></div>`).join('') + `</div><div class="adm-row"><button id="shop-back" class="secondary">${KA.shop.back}</button></div>`;
+  } else if (buying && COIN_PACKS[buying]) {
+    const d = COIN_PACKS[buying], code = `KOLKHETI ${S.name} ${buying}`;
+    h = `<div class="pay"><h3>${d.coins} ${KA.coin.name} — ${d.gel} ₾</h3><p>${KA.shop.payHow}</p><div class="acc"><b>${KA.donateAcc}</b> <span>${KA.donateName}</span></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` : '');
+  } else if (me.req) h = `<p class="vip">${KA.shop.pending}: ${COIN_PACKS[me.req] ? COIN_PACKS[me.req].coins + ' ' + KA.coin.name : KA.shop.items[me.req] || me.req}</p>` + h;
   $('shop-body').innerHTML = h;
   $('shop-body').querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: b.dataset.eq, item: b.dataset.item || null }); });
-  $('shop-body').querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { sfx('click'); renderShop(b.dataset.buy); });
+  $('shop-body').querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const id = b.dataset.buy; if ((me.coins || 0) < SHOP[id].coins) { toast(KA.coin.need.replace('{n}', SHOP[id].coins - (me.coins || 0)), 'warn'); renderShop('packs'); return; } if (confirm(KA.coin.sure.replace('{i}', KA.shop.items[id]).replace('{n}', SHOP[id].coins))) { send({ t: 'buy', item: id }); sfx('coins'); } });
+  $('shop-body').querySelectorAll('[data-pack]').forEach(b => b.onclick = () => { sfx('click'); renderShop(b.dataset.pack); });
+  if ($('coin-buy')) $('coin-buy').onclick = () => renderShop('packs');
+  if ($('coin-ad')) $('coin-ad').onclick = () => send({ t: 'ad' });
+  if (buying === 'packs') { $('shop-back').onclick = () => renderShop(); return; }
   if (buying) {
     $('shop-copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(`KOLKHETI ${S.name} ${buying}`); toast(KA.shop.copied); };
     $('shop-paid').onclick = () => { send({ t: 'shopReq', item: buying }); S.shop.req = buying; toast(KA.shop.reqSent); renderShop(); };
     $('shop-back').onclick = () => renderShop();
   }
+}
+function coinArt(n = 1) { // a gold coin with a cross (or a little stack)
+  const key = 'coin' + n; if (shopArtCache.has(key)) return shopArtCache.get(key);
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  for (let k = n - 1; k >= 0; k--) {
+    const ox = 32 + (k - (n - 1) / 2) * 10, oy = 34 + k * 3;
+    g.fillStyle = '#a8781a'; g.beginPath(); g.ellipse(ox, oy + 3, 20, 20, 0, 0, 7); g.fill();
+    const gr = g.createRadialGradient(ox - 6, oy - 7, 3, ox, oy, 22); gr.addColorStop(0, '#fff2a8'); gr.addColorStop(0.5, '#f0c43a'); gr.addColorStop(1, '#c08a1a');
+    g.fillStyle = gr; g.beginPath(); g.ellipse(ox, oy, 20, 20, 0, 0, 7); g.fill();
+    g.strokeStyle = '#9a6a10'; g.lineWidth = 2; g.beginPath(); g.ellipse(ox, oy, 15, 15, 0, 0, 7); g.stroke();
+    g.strokeStyle = '#8a5a08'; g.lineWidth = 3.4; g.beginPath(); g.moveTo(ox, oy - 9); g.lineTo(ox, oy + 9); g.moveTo(ox - 7, oy - 2); g.lineTo(ox + 7, oy - 2); g.stroke();
+  }
+  const u = c.toDataURL(); shopArtCache.set(key, u); return u;
 }
 const shopArtCache = new Map();
 function shopArt(id) { // small previews drawn with the game's own renderer
@@ -1491,10 +1528,10 @@ function renderBoxes() {
   $('box-body').innerHTML = `<p>${KA.boxPick} · ${KA.boxLeft} ${S.boxLeft}</p><div class="boxes">${[0, 1, 2].map(i => `<button data-i="${i}"><img src="${art('gift')}">?</button>`).join('')}</div>`;
   $('box-body').querySelectorAll('.boxes button').forEach(b => b.onclick = () => { sfx('click'); $('box-body').querySelectorAll('.boxes button').forEach(x => x.disabled = true); send({ t: 'boxPick', i: +b.dataset.i }); });
 }
-const rewardText = (r) => r.k === 'res' ? KA.boxRewards.res : KA.boxRewards[r.k].replace('{n}', r.n);
+const rewardText = (r) => r.k === 'res' ? KA.boxRewards.res : r.k === 'deco' ? KA.boxRewards.deco.replace('{d}', KA.blds[r.d] || '') : KA.boxRewards[r.k].replace('{n}', r.n);
 function showBoxResult(m) {
   sfx('chest');
-  $('box-body').querySelectorAll('.boxes button').forEach((b, i) => { b.classList.add(i === m.picked ? 'picked' : 'other'); b.innerHTML = `<img src="${art(m.all[i].k === 'res' ? 'g' : m.all[i].k === 'building' ? 'lhouse' : m.all[i].k === 'soldiers' ? 'atk' : m.all[i].k === 'shield' ? 'shield' : 'pop')}">${rewardText(m.all[i])}`; });
+  $('box-body').querySelectorAll('.boxes button').forEach((b, i) => { b.classList.add(i === m.picked ? 'picked' : 'other'); const k = m.all[i].k; b.innerHTML = `<img src="${k === 'deco' ? icon(m.all[i].d) : k === 'coins' ? coinArt() : art(k === 'res' ? 'g' : k === 'building' ? 'lhouse' : k === 'soldiers' ? 'atk' : k === 'shield' ? 'shield' : 'pop')}">${rewardText(m.all[i])}`; });
   toast(rewardText(m.all[m.picked]), 'big');
 }
 function showCards(offer) {
@@ -1523,7 +1560,7 @@ $('wipe-l').textContent = KA.wipeIn; $('prot-l').textContent = KA.protection;
 'fwgs'.split('').forEach(k => { $('ri-' + k).innerHTML = ico(k); $('ri-' + k).parentElement.title = KA.res[k]; });
 $('ri-pop').innerHTML = ico('pop'); $('ri-glory').innerHTML = ico('glory'); $('ri-shield').innerHTML = ico('shield'); $('ri-hour').innerHTML = ico('hourglass');
 // main menu: one big button in the top bar opens a grid of illustrated tiles
-for (const k of ['gift', 'shop', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
+for (const k of ['gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
   $('btn-' + k).innerHTML = `<img src="${menuArt(k)}" alt=""><span class="mlbl">${KA.menu[k]}</span><span class="mstate"></span>`;
 }
 $('menu-lbl').textContent = KA.menu.btn; $('menu-title').textContent = KA.menu.title;
@@ -1533,6 +1570,13 @@ $('btn-menu').onclick = () => { initAudio(); sfx('click'); if ($('menu').classLi
 $('menu').addEventListener('click', (e) => { const t = e.target.closest('.mtile'); if (t && !t.classList.contains('keep')) $('menu').classList.add('hidden'); }, true);
 $('btn-log').onclick = () => { openDlg('logdlg'); renderLog(); };
 $('btn-keys').onclick = () => openDlg('keysdlg');
+$('ri-coin').src = coinArt(); $('coin-pill').title = KA.coin.title; $('coin-pill').onclick = () => { initAudio(); openDlg('shop'); send({ t: 'me' }); };
+$('ideas-title').textContent = KA.sugg.title; $('sg-idea').textContent = '💡 ' + KA.sugg.idea; $('sg-bug').textContent = '🐞 ' + KA.sugg.bug; $('sg-text').placeholder = KA.sugg.ph; $('sg-send').textContent = KA.sugg.send;
+S.suggKind = 'idea'; $('sg-note').textContent = KA.sugg.reward;
+const sgKind = (k) => { S.suggKind = k; $('sg-idea').classList.toggle('on', k === 'idea'); $('sg-bug').classList.toggle('on', k === 'bug'); $('sg-note').textContent = k === 'bug' ? KA.sugg.bugNote : KA.sugg.reward; };
+$('sg-idea').onclick = () => sgKind('idea'); $('sg-bug').onclick = () => sgKind('bug');
+$('sg-send').onclick = () => { const text = $('sg-text').value.trim(); if (text.length < 8) { toast(KA.err.suggShort, 'warn'); return; } send({ t: 'sugg', kind: S.suggKind, text }); $('sg-text').value = ''; toast(KA.sugg.sent); };
+$('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
 $('idle-v').title = KA.idleV; $('idle-m').title = KA.idleM;
 setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);

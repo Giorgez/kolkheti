@@ -400,3 +400,19 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; border: 1px s
 .mineinfo { display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 150px; padding: 6px 10px; border-radius: 6px; background: rgba(40,28,14,.75); color: #f4e6c4; font-size: 12px; line-height: 1.25; align-self: stretch; }
 .mineinfo b { color: #ffe070; font-size: 15px; }
 #actions button.pagebtn { background: linear-gradient(#5a4a8a, #3a2e60); color: #f0e8ff; border-color: #a090e0; }
+/* v1.1: coins, shop, suggestion box */
+.coin-pill { cursor: pointer; } .coin-pill img { width: 20px; height: 20px; vertical-align: -5px; margin-right: 2px; } .coin-pill b { color: #ffe070; }
+.coinbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border-radius: 8px; background: linear-gradient(#3a2a12, #22180a); color: #ffe7a8; }
+.coinbar img { width: 34px; height: 34px; } .coinbar b { font-size: 22px; color: #ffe070; } .coinbar .sp { flex: 1; }
+.coinbar button[disabled] { opacity: .55; cursor: default; }
+.shop-item .price { display: inline-flex; align-items: center; gap: 3px; font-weight: 700; color: #8a5a08; } .shop-item .price img { width: 18px; height: 18px; }
+.shop-item button.poor { opacity: .7; }
+.sugg-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.sugg-form textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border-radius: 6px; border: 1px solid #9a7444; background: #fffaf0; resize: vertical; }
+.sugg-form .adm-row { display: flex; align-items: center; gap: 10px; } .sugg-form .adm-row .muted { flex: 1; font-size: 12px; }
+.seg { display: inline-flex; border: 1px solid #9a7444; border-radius: 6px; overflow: hidden; align-self: flex-start; } .seg button { border-radius: 0; background: #f4e6c4; color: var(--ink); border: 0; padding: 5px 14px; } .seg button.on { background: #7a5530; color: #fff4d8; }
+.sg-row { padding: 8px 6px; border-bottom: 1px solid rgba(122,85,48,.25); } .sg-top { display: flex; align-items: center; gap: 8px; } .sg-top .sg-like { margin-left: auto; padding: 2px 10px; font-size: 12px; } .sg-like.on { background: #3a7a3a; color: #fff; }
+.sg-st { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: #ddd; color: #333; } .sg-st.planned { background: #e8c060; color: #3a2a0a; } .sg-st.done { background: #5aa05a; color: #fff; } .sg-st.rejected { background: #b85a4a; color: #fff; }
+.sg-text { margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+#actions button.gift { box-shadow: 0 0 0 2px #e8c060 inset; }
+.coinbar button { padding: 7px 14px; border-radius: 6px; border: 2px solid #e8c46a; background: linear-gradient(#f0c43a, #b8862a); color: #3a2208; font-weight: 700; cursor: pointer; } .coinbar button.secondary { background: linear-gradient(#6a5a3a, #4a3a22); color: #f4e6c4; }
