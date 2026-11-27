@@ -119,6 +119,7 @@ function onMsg(m) {
     case 'suggAnn': showAnn(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); logEvent(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); break;
     case 'suggNew': toast(`💡 ${KA.adm.suggNew} (${m.n})`); break;
     case 'suggAll': S.suggAll = m.list; if (typeof renderAdminSugg === 'function') renderAdminSugg(); break;
+    case 'admPlayers': onAdmPlayers(m); break;
     case 'event': onEventNews(m); break;
     case 'boss': onBossNews(m); break;
     case 'reqs': renderReqs(m.list); break;
@@ -998,31 +999,66 @@ function updateEventHud() {
 }
 setInterval(() => { if (S.evt) updateEventHud(); }, 1000);
 function renderReqs(list) {
-  $('adm-reqs').innerHTML = list.length ? list.map(([id, name, item]) => `<div class="adm-row"><span style="flex:1">${esc(name)} — ${KA.shop.items[item] || item} (${SHOP[item] ? SHOP[item].gel : '?'} ₾)</span><button data-grant="${id}" data-item="${item}">${KA.adm.approve}</button></div>`).join('') : `<p class="muted">${KA.adm.noReqs}</p>`;
-  $('adm-reqs').querySelectorAll('[data-grant]').forEach(b => b.onclick = () => { send({ t: 'adm', a: 'grant', pid: +b.dataset.grant, item: b.dataset.item }); setTimeout(() => send({ t: 'adm', a: 'reqs' }), 400); });
+  const name = (item) => COIN_PACKS[item] ? `${COIN_PACKS[item].coins} ${KA.coin.name} (${COIN_PACKS[item].gel} ₾)` : (KA.shop.items[item] || item);
+  $('adm-reqs').innerHTML = list.length ? list.map(([id, nm, item, at]) => `<div class="adm-row"><span style="flex:1">${esc(nm)} — ${name(item)} <span class="muted">${new Date(at).toLocaleString('ka-GE')}</span><br><code>KOLKHETI ${esc(nm)} ${item}</code></span><button data-grant="${id}" data-item="${item}">${KA.adm.approve}</button></div>`).join('') : `<p class="muted">${KA.adm.noReqs}</p>`;
+  $('adm-reqs').querySelectorAll('[data-grant]').forEach(b => b.onclick = () => { if (!confirm(KA.adm.paidSure)) return; send({ t: 'adm', a: 'grant', pid: +b.dataset.grant, item: b.dataset.item }); setTimeout(() => send({ t: 'adm', a: 'reqs' }), 400); });
 }
+// ---------- admin panel: tabs, player table, ideas, server status ----------
+S.adm = { tab: 'players', sel: 0, list: [] };
 $('btn-admin').onclick = () => { openDlg('admin'); renderAdmin(); };
 function renderAdmin() {
-  send({ t: 'adm', a: 'reqs' });
-  $('adm-item').innerHTML = Object.keys(SHOP).map(id => `<option value="${id}">${KA.shop.items[id]} (${SHOP[id].gel} ₾)</option>`).join('');
-  const list = [...S.players.values()].filter(p => !p.sys && p.id !== S.me).sort((a, b) => a.name.localeCompare(b.name));
-  $('adm-player').innerHTML = list.map(p => `<option value="${p.id}">${esc(p.name)}${p.online ? ' ●' : ''}</option>`).join('');
+  send({ t: 'adm', a: 'players' }); send({ t: 'adm', a: 'reqs' }); send({ t: 'adm', a: 'suggAll' });
+  $('adm-item').innerHTML = Object.keys(COIN_PACKS).map(id => `<option value="${id}">${COIN_PACKS[id].coins} ${KA.coin.name} (${COIN_PACKS[id].gel} ₾)</option>`).join('') + Object.keys(SHOP).map(id => `<option value="${id}">${KA.shop.items[id]} (${SHOP[id].coins} ${KA.coin.name})</option>`).join('');
 }
-const admPid = () => +$('adm-player').value;
+document.querySelectorAll('.adm-tabs [data-tab]').forEach(b => b.onclick = () => {
+  S.adm.tab = b.dataset.tab;
+  document.querySelectorAll('.adm-tabs [data-tab]').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#admin section[data-pane]').forEach(x => x.classList.toggle('hidden', x.dataset.pane !== S.adm.tab));
+  if (S.adm.tab === 'players' || S.adm.tab === 'server') send({ t: 'adm', a: 'players' });
+  if (S.adm.tab === 'shop') send({ t: 'adm', a: 'reqs' });
+  if (S.adm.tab === 'ideas') send({ t: 'adm', a: 'suggAll' });
+});
+function onAdmPlayers(m) {
+  S.adm.list = m.list; S.adm.stat = m.stat;
+  const st = m.stat;
+  $('adm-stat').textContent = `v${st.version} · ${st.online} ${KA.adm.online} · ${st.tickMs} ms`;
+  $('adm-ideas-n').textContent = st.ideasNew ? `(${st.ideasNew})` : '';
+  $('adm-status').innerHTML = `<div><b>${st.online}</b> ${KA.adm.online} / ${st.players} ${KA.adm.accounts}</div><div>${KA.adm.ents}: <b>${st.ents}</b></div><div>${KA.adm.tick}: <b>${st.tickMs} ms</b> (${KA.adm.worst} ${st.tickMaxMs} ms)</div><div>${KA.adm.mem}: <b>${st.mem} MB</b></div><div>${KA.adm.wx}: <b>${KA.wx.name[st.wx]}</b>${st.event ? ` · ${KA.ev.name[st.event]}` : ''}</div><div>${KA.adm.wipe}: <b>${new Date(st.wipeAt).toLocaleString('ka-GE')}</b></div>`;
+  $('adm-wxnow').textContent = `${KA.adm.wxNow}: ${KA.wx.name[st.wx]}`;
+  renderAdmTable();
+}
+function renderAdmTable() {
+  const q = ($('adm-search').value || '').trim().toLowerCase(), onl = $('adm-online').checked;
+  const rows = S.adm.list.filter(p => (!q || p.name.toLowerCase().includes(q)) && (!onl || p.on)).sort((a, b) => b.on - a.on || b.g - a.g).slice(0, 200);
+  $('adm-ptable').innerHTML = rows.map(p => `<tr data-pid="${p.id}" class="${p.id === S.adm.sel ? 'sel' : ''}"><td>${p.on ? '<i class="dot on"></i>' : '<i class="dot"></i>'}${esc(p.name)}${p.admin ? ' 👑' : ''}${p.team ? ' <span class="muted">⚑</span>' : ''}</td><td>${p.towns}</td><td>${p.g}</td><td>${p.coins}</td><td>${p.ban ? `<span class="bad">${KA.adm.banned}</span>` : p.prot ? `🛡 ${p.prot}′` : ''}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${KA.adm.none}</td></tr>`;
+  $('adm-ptable').querySelectorAll('tr[data-pid]').forEach(tr => tr.onclick = () => { S.adm.sel = +tr.dataset.pid; const p = S.adm.list.find(x => x.id === S.adm.sel); $('adm-selname').textContent = p ? p.name : '—'; renderAdmTable(); });
+}
+function renderAdminSugg() {
+  const only = $('adm-ideas-new').checked, l = (S.suggAll || []).filter(x => !only || x.st === 'new').sort((a, b) => b.at - a.at).slice(0, 100);
+  $('adm-ideas').innerHTML = l.length ? l.map(x => `<div class="sg-row ${x.st}"><div class="sg-top"><b>${esc(x.name)}</b> <span class="sg-st ${x.st}">${x.kind === 'bug' ? '🐞 ' + KA.sugg.bug : '💡 ' + KA.sugg.idea} · ${KA.sugg.st[x.st]}</span> <span class="muted">👍 ${x.likes} · ${new Date(x.at).toLocaleDateString('ka-GE')}</span></div><div class="sg-text">${esc(x.text)}</div>
+    <div class="adm-row"><button data-sg="${x.id}" data-st="planned">✓ ${KA.adm.approveIdea}</button><button data-sg="${x.id}" data-st="done" class="secondary">${KA.sugg.st.done}</button><button data-sg="${x.id}" data-st="rejected" class="danger-btn">${KA.adm.reject}</button></div></div>`).join('') : `<p class="muted">${KA.sugg.empty}</p>`;
+  $('adm-ideas').querySelectorAll('[data-sg]').forEach(b => b.onclick = () => send({ t: 'adm', a: 'suggSet', id: +b.dataset.sg, st: b.dataset.st }));
+}
+$('adm-ideas-new').onchange = renderAdminSugg; $('adm-ideas-refresh').onclick = () => send({ t: 'adm', a: 'suggAll' });
+$('adm-search').oninput = renderAdmTable; $('adm-online').onchange = renderAdmTable; $('adm-refresh').onclick = () => send({ t: 'adm', a: 'players' });
+const admPid = () => { if (!S.adm.sel) toast(KA.adm.pickPlayer, 'warn'); return S.adm.sel; };
+const admSelName = () => (S.adm.list.find(x => x.id === S.adm.sel) || {}).name || '';
+$('adm-goto').onclick = () => { const p = S.adm.list.find(x => x.id === admPid()); if (p && p.home) { closeOverlays(); centerOn(p.home[0] + 1.5, p.home[1] + 1.5); } else if (p) toast(KA.adm.noTown, 'warn'); };
 $('adm-ann').onclick = () => { const t = $('adm-text').value.trim(); if (t) { send({ t: 'adm', a: 'ann', text: t }); $('adm-text').value = ''; } };
-$('adm-give').onclick = () => send({ t: 'adm', a: 'give', pid: admPid(), res: { f: +$('adm-f').value || 0, w: +$('adm-w').value || 0, g: +$('adm-g').value || 0, s: +$('adm-s').value || 0 } });
-$('adm-kick').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'kick', pid: admPid() }); };
-$('adm-ban').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'ban', pid: admPid() }); };
-$('adm-unban').onclick = () => send({ t: 'adm', a: 'unban', pid: admPid() });
+$('adm-give').onclick = () => { const pid = admPid(); if (!pid) return; send({ t: 'adm', a: 'give', pid, res: { f: +$('adm-f').value || 0, w: +$('adm-w').value || 0, g: +$('adm-g').value || 0, s: +$('adm-s').value || 0 } }); for (const k of 'fwgs') $('adm-' + k).value = ''; setTimeout(() => send({ t: 'adm', a: 'players' }), 300); };
+$('adm-coin').onclick = () => { const pid = admPid(), n = +$('adm-coins').value | 0; if (!pid || !n) return; send({ t: 'adm', a: 'coins', pid, n }); $('adm-coins').value = ''; setTimeout(() => send({ t: 'adm', a: 'players' }), 300); };
+$('adm-kick').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) send({ t: 'adm', a: 'kick', pid }); };
+$('adm-ban').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) { send({ t: 'adm', a: 'ban', pid }); setTimeout(() => send({ t: 'adm', a: 'players' }), 300); } };
+$('adm-unban').onclick = () => { const pid = admPid(); if (pid) { send({ t: 'adm', a: 'unban', pid }); setTimeout(() => send({ t: 'adm', a: 'players' }), 300); } };
 document.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[b.dataset.ev]))) send({ t: 'adm', a: 'event', k: b.dataset.ev, min: +$('adm-evmin').value || 60 }); });
 $('adm-evend').onclick = () => send({ t: 'adm', a: 'eventEnd' });
-$('adm-bstart').onclick = () => { const k = $('adm-boss').value; if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[k]))) send({ t: 'adm', a: 'event', k, min: +$('adm-evmin').value || EVENTS[k].min, target: +$('adm-player').value, str: +$('adm-bstr').value, gold: +$('adm-bgold').value || 0 }); };
-$('adm-bretarget').onclick = () => send({ t: 'adm', a: 'boss', b: 'retarget', target: +$('adm-player').value });
+$('adm-bstart').onclick = () => { const k = $('adm-boss').value, pid = admPid(); if (!pid) return; if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[k]) + ' → ' + admSelName())) send({ t: 'adm', a: 'event', k, min: +$('adm-evmin').value || EVENTS[k].min, target: pid, str: +$('adm-bstr').value, gold: +$('adm-bgold').value || 0 }); };
+$('adm-bretarget').onclick = () => { const pid = admPid(); if (pid) send({ t: 'adm', a: 'boss', b: 'retarget', target: pid }); };
 $('adm-bwave').onclick = () => send({ t: 'adm', a: 'boss', b: 'wave' });
 $('adm-bretreat').onclick = () => send({ t: 'adm', a: 'boss', b: 'retreat' });
 $('adm-bctl').onclick = () => { S.bossCtl = !S.bossCtl; $('adm-bctl').classList.toggle('on', S.bossCtl); toast(S.bossCtl ? KA.adm.ctlOn : KA.adm.ctlOff); };
-document.querySelectorAll('[data-wx]').forEach(b => b.onclick = () => send({ t: 'adm', a: 'weather', k: b.dataset.wx, min: +$('adm-wxmin').value || 30 }));
-$('adm-grant').onclick = () => send({ t: 'adm', a: 'grant', pid: admPid(), item: $('adm-item').value });
+document.querySelectorAll('[data-wx]').forEach(b => b.onclick = () => { send({ t: 'adm', a: 'weather', k: b.dataset.wx, min: +$('adm-wxmin').value || 30 }); setTimeout(() => send({ t: 'adm', a: 'players' }), 400); });
+$('adm-grant').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) send({ t: 'adm', a: 'grant', pid, item: $('adm-item').value }); };
 $('adm-see').onclick = () => send({ t: 'adm', a: 'see' });
 $('adm-save').onclick = () => send({ t: 'adm', a: 'save' });
 $('adm-restart').onclick = () => { if (confirm(KA.adm.sure)) send({ t: 'adm', a: 'restart' }); };

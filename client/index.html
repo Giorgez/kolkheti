@@ -193,31 +193,53 @@
     </div>
   </div>
   <div id="admin" class="overlay hidden">
-    <div class="card" style="max-width:520px">
+    <div class="card admin-card">
       <button class="close">✕</button>
-      <h2>ადმინის პანელი</h2>
-      <div class="adm-row"><input id="adm-text" maxlength="200" placeholder="განცხადება ყველა მოთამაშეს..."><button id="adm-ann">გაგზავნა</button></div>
-      <h3>მოთამაშე</h3>
-      <div class="adm-row"><select id="adm-player"></select><button id="adm-kick" class="secondary">გაგდება</button><button id="adm-ban" class="danger-btn">დაბლოკვა</button><button id="adm-unban" class="secondary">განბლოკვა</button></div>
-      <div class="adm-row res"><input id="adm-f" type="number" placeholder="საკვები"><input id="adm-w" type="number" placeholder="ხე"><input id="adm-g" type="number" placeholder="ოქრო"><input id="adm-s" type="number" placeholder="ქვა"><button id="adm-give">მიცემა</button></div>
-      <p class="muted">⚡ ელვა: მონიშნე ნებისმიერი სხვისი შენობა და დააჭირე „ელვას“ ქვედა პანელში.</p>
-      <h3>ივენთები</h3>
-      <div class="adm-row"><button data-ev="bandits">ყაჩაღების თავდასხმა</button><button data-ev="fleece">ოქროს საწმისი</button><button data-ev="festival">თამარის დღესასწაული</button><button data-ev="fair">ბაზრობა</button></div>
-      <div class="adm-row"><input id="adm-evmin" type="number" value="60" min="5" max="240" style="max-width:90px"> <span style="align-self:center">წუთი</span><button id="adm-evend" class="secondary">ივენთის დასრულება</button></div>
-      <h3>ბოსი (ისტორიული მტერი)</h3>
-      <div class="adm-row"><select id="adm-boss"><option value="shah">შაჰ-აბასი (1616, კახეთი)</option><option value="jalal">ჯალალ ად-დინი (1226, თბილისი)</option><option value="mongol">მონღოლთა ურდო (1236, ტალღებად)</option><option value="devi">დევი და ვეშაპი (ზღაპარი)</option></select>
-        <select id="adm-bstr"><option value="1">სიძლიერე 1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></div>
-      <div class="adm-row"><span style="align-self:center">სამიზნე: მონიშნული მოთამაშე ზემოთ ·</span><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="ოქრო თითო გამარჯვებულს"><span style="align-self:center">ოქრო ჯილდოდ</span><button id="adm-bstart">დაწყება</button></div>
-      <div class="adm-row"><button id="adm-bretarget" class="secondary">ახალი სამიზნე</button><button id="adm-bwave" class="secondary">+ ტალღა</button><button id="adm-bretreat" class="secondary">უკან დახევა</button><button id="adm-bctl" class="secondary">ლაშქრის მართვა</button></div>
-      <p class="muted">„ლაშქრის მართვა“ ჩართულისას შეგიძლია მონიშნო მტრის ჯარი და მარჯვენა ღილაკით უბრძანო. ქალაქის ცენტრს ბოსი არ ანგრევს.</p>
-      <h3>ამინდი</h3>
-      <div class="adm-row"><button data-wx="clear">☀ მოწმენდილი</button><button data-wx="rain">🌧 წვიმა</button><button data-wx="snow">❄ თოვლი</button><button data-wx="wind">🌬 ქარი</button></div>
-      <div class="adm-row"><input id="adm-wxmin" type="number" value="30" min="1" max="240" style="max-width:90px"> <span style="align-self:center">წუთი, მერე ისევ ავტომატური</span></div>
-      <h3>მაღაზიის შეკვეთები</h3>
-      <div id="adm-reqs"></div>
-      <div class="adm-row"><select id="adm-item"></select><button id="adm-grant">ნივთის მიცემა მონიშნულ მოთამაშეს</button></div>
-      <h3>სამყარო</h3>
-      <div class="adm-row"><button id="adm-see" class="secondary">მთელი რუკის ნახვა</button><button id="adm-save" class="secondary">შენახვა</button><button id="adm-restart" class="secondary">სერვერის გადატვირთვა</button><button id="adm-wipe" class="danger-btn">სამყაროს წაშლა</button></div>
+      <div class="adm-head"><h2>ადმინის პანელი</h2><span id="adm-stat" class="muted"></span></div>
+      <div class="adm-tabs">
+        <button data-tab="players" class="on">👥 მოთამაშეები</button><button data-tab="events">⚔ ივენთები</button><button data-tab="weather">🌦 ამინდი</button><button data-tab="shop">🪙 მაღაზია</button><button data-tab="ideas">💡 იდეები <b id="adm-ideas-n"></b></button><button data-tab="server">🖥 სერვერი</button>
+      </div>
+      <div class="adm-sel">მონიშნული: <b id="adm-selname">—</b> <span class="muted">(აირჩიე ცხრილში)</span></div>
+      <section data-pane="players">
+        <div class="adm-row"><input id="adm-search" placeholder="ძებნა სახელით..."><label class="chk"><input type="checkbox" id="adm-online"> მხოლოდ ონლაინ</label><button id="adm-refresh" class="secondary">↻</button></div>
+        <div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>მოთამაშე</th><th>ქალაქი</th><th>ოქრო</th><th>მონეტა</th><th>სტატუსი</th></tr></thead><tbody id="adm-ptable"></tbody></table></div>
+        <div class="adm-box">
+          <div class="adm-row"><button id="adm-goto" class="secondary">📍 კამერა ქალაქზე</button><button id="adm-kick" class="secondary">გაგდება</button><button id="adm-ban" class="danger-btn">დაბლოკვა</button><button id="adm-unban" class="secondary">განბლოკვა</button></div>
+          <div class="adm-row res"><input id="adm-f" type="number" placeholder="საკვები"><input id="adm-w" type="number" placeholder="ხე"><input id="adm-g" type="number" placeholder="ოქრო"><input id="adm-s" type="number" placeholder="ქვა"><button id="adm-give">რესურსის მიცემა</button></div>
+          <div class="adm-row"><input id="adm-coins" type="number" placeholder="მონეტა (+/−)" style="max-width:150px"><button id="adm-coin">მონეტის მიცემა</button></div>
+        </div>
+      </section>
+      <section data-pane="events" class="hidden">
+        <h3>ივენთები</h3>
+        <div class="adm-row"><button data-ev="bandits">ყაჩაღების თავდასხმა</button><button data-ev="fleece">ოქროს საწმისი</button><button data-ev="festival">თამარის დღესასწაული</button><button data-ev="fair">ბაზრობა</button></div>
+        <div class="adm-row"><input id="adm-evmin" type="number" value="60" min="5" max="240" style="max-width:90px"> <span style="align-self:center">წუთი</span><button id="adm-evend" class="secondary">ივენთის დასრულება</button></div>
+        <h3>ბოსი (ისტორიული მტერი)</h3>
+        <div class="adm-row"><select id="adm-boss"><option value="shah">შაჰ-აბასი (1616, კახეთი)</option><option value="jalal">ჯალალ ად-დინი (1226, თბილისი)</option><option value="mongol">მონღოლთა ურდო (1236, ტალღებად)</option><option value="devi">დევი და ვეშაპი (ზღაპარი)</option></select>
+          <select id="adm-bstr"><option value="1">სიძლიერე 1</option><option value="2" selected>სიძლიერე 2</option><option value="3">სიძლიერე 3</option><option value="4">სიძლიერე 4</option><option value="5">სიძლიერე 5</option></select></div>
+        <div class="adm-row"><span style="align-self:center">სამიზნე = მონიშნული მოთამაშე ·</span><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="ოქრო თითო გამარჯვებულს"><span style="align-self:center">ოქრო ჯილდოდ</span><button id="adm-bstart">დაწყება</button></div>
+        <div class="adm-row"><button id="adm-bretarget" class="secondary">ახალი სამიზნე</button><button id="adm-bwave" class="secondary">+ ტალღა</button><button id="adm-bretreat" class="secondary">უკან დახევა</button><button id="adm-bctl" class="secondary">ლაშქრის მართვა</button></div>
+        <p class="muted">„ლაშქრის მართვა“ ჩართულისას მონიშნე მტრის ჯარი და მარჯვენა ღილაკით უბრძანე. ქალაქის ცენტრს ბოსი არ ანგრევს. ⚡ ელვა: მონიშნე სხვისი შენობა და დააჭირე „ელვას“ ქვედა პანელში.</p>
+      </section>
+      <section data-pane="weather" class="hidden">
+        <div class="adm-row"><button data-wx="clear">☀ მოწმენდილი</button><button data-wx="rain">🌧 წვიმა</button><button data-wx="snow">❄ თოვლი</button><button data-wx="wind">🌬 ქარი</button></div>
+        <div class="adm-row"><input id="adm-wxmin" type="number" value="30" min="1" max="240" style="max-width:90px"> <span style="align-self:center">წუთი, მერე ისევ ავტომატური</span></div>
+        <p id="adm-wxnow" class="muted"></p>
+      </section>
+      <section data-pane="shop" class="hidden">
+        <h3>გადახდები მოწმდება</h3>
+        <div id="adm-reqs"></div>
+        <h3>ნივთის მიცემა მონიშნულ მოთამაშეს</h3>
+        <div class="adm-row"><select id="adm-item"></select><button id="adm-grant">მიცემა</button></div>
+      </section>
+      <section data-pane="ideas" class="hidden">
+        <div class="adm-row"><label class="chk"><input type="checkbox" id="adm-ideas-new" checked> მხოლოდ ახალი</label><button id="adm-ideas-refresh" class="secondary">↻</button></div>
+        <div id="adm-ideas"></div>
+      </section>
+      <section data-pane="server" class="hidden">
+        <div class="adm-row"><input id="adm-text" maxlength="200" placeholder="განცხადება ყველა მოთამაშეს..."><button id="adm-ann">გაგზავნა</button></div>
+        <div id="adm-status" class="adm-status"></div>
+        <div class="adm-row"><button id="adm-see" class="secondary">მთელი რუკის ნახვა</button><button id="adm-save" class="secondary">შენახვა</button><button id="adm-restart" class="secondary">სერვერის გადატვირთვა</button><button id="adm-wipe" class="danger-btn">სამყაროს წაშლა</button></div>
+      </section>
     </div>
   </div>
   <div id="shop" class="overlay hidden">

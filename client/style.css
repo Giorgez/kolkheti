@@ -416,3 +416,19 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; border: 1px s
 .sg-text { margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 #actions button.gift { box-shadow: 0 0 0 2px #e8c060 inset; }
 .coinbar button { padding: 7px 14px; border-radius: 6px; border: 2px solid #e8c46a; background: linear-gradient(#f0c43a, #b8862a); color: #3a2208; font-weight: 700; cursor: pointer; } .coinbar button.secondary { background: linear-gradient(#6a5a3a, #4a3a22); color: #f4e6c4; }
+/* v1.1 admin panel */
+.admin-card { width: min(760px, 96vw); max-height: 90vh; display: flex; flex-direction: column; }
+.adm-head { display: flex; align-items: baseline; gap: 12px; padding-right: 30px; } .adm-head h2 { margin: 0 0 6px; }
+.adm-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid #9a7444; margin: 6px 0 8px; }
+.adm-tabs button { border-radius: 6px 6px 0 0; border: 1px solid #9a7444; border-bottom: 0; background: #ead8ae; color: var(--ink); padding: 6px 12px; font-weight: 700; cursor: pointer; }
+.adm-tabs button.on { background: #7a5530; color: #fff4d8; } .adm-tabs b { color: #c22c22; }
+.adm-sel { font-size: 13px; margin-bottom: 6px; } .adm-sel b { color: #8a2a1e; }
+.admin-card section { overflow-y: auto; min-height: 0; flex: 1; padding-right: 4px; }
+.adm-table-wrap { max-height: 36vh; overflow-y: auto; border: 1px solid #c9a870; border-radius: 6px; background: #fffaf0; }
+.adm-table { width: 100%; border-collapse: collapse; font-size: 13px; } .adm-table th { position: sticky; top: 0; background: #ead8ae; text-align: left; padding: 5px 8px; }
+.adm-table td { padding: 5px 8px; border-top: 1px solid rgba(122,85,48,.18); } .adm-table tr[data-pid] { cursor: pointer; } .adm-table tr[data-pid]:hover { background: #fff0c8; } .adm-table tr.sel { background: #f0d890; }
+.adm-table .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #aaa; margin-right: 6px; } .adm-table .dot.on { background: #3ac03a; } .adm-table .bad { color: #b02a1e; font-weight: 700; }
+.adm-box { margin-top: 8px; padding: 8px; border: 1px solid #c9a870; border-radius: 6px; background: rgba(255,255,255,.35); }
+.adm-status { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin: 10px 0; padding: 10px; border-radius: 6px; background: rgba(255,255,255,.4); }
+label.chk { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+.adm-tabs button, .adm-tabs button.on { font-size: 13px; } label.chk input { width: auto; min-width: 0; margin: 0; }
