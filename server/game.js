@@ -1634,7 +1634,9 @@ export class Game {
         if (Math.hypot(b.x - u.x, b.y - u.y) < 1.9) { if (!this.loadUnit(b, u)) { u.st = ST.idle; p.notify = { e: 'boatFull', x: b.x, y: b.y }; } break; }
         u.repath -= dt;
         if ((!u.path && !u.inQ) || u.repath <= 0) { u.repath = 1.5; this.reqPathRect(u, Math.floor(b.x), Math.floor(b.y), Math.floor(b.x), Math.floor(b.y), 1); }
-        else if (u.path && this.follow(u, dt) && Math.hypot(b.x - u.x, b.y - u.y) >= 1.9) { u.path = null; u.boardFail = (u.boardFail || 0) + 1; if (u.boardFail > 3) { u.boardFail = 0; u.st = ST.idle; } }
+        else if (u.path && this.follow(u, dt) && Math.hypot(b.x - u.x, b.y - u.y) >= 1.9) { // at the shore but the boat lies a bit out: a gangplank reaches 4 tiles
+          if (Math.hypot(b.x - u.x, b.y - u.y) < 4) { if (!this.loadUnit(b, u)) { u.st = ST.idle; p.notify = { e: 'boatFull', x: b.x, y: b.y }; } break; }
+          u.path = null; u.boardFail = (u.boardFail || 0) + 1; if (u.boardFail > 3) { u.boardFail = 0; u.st = ST.idle; } }
         break;
       }
       case ST.gather: {

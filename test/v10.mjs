@@ -5,6 +5,8 @@ const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FAIL ') + msg); if (!c) pro
 const g = new Game(12345);
 const p = g.addPlayer('roader', 'tok1'); g.spawnPlayer(p, 'imereti');
 p.res.s = 5000; p.res.w = 5000; p.res.f = 5000; p.res.g = 5000;
+// roads, wells… need a market since v1.1
+{ const tc0 = [...g.ents.values()].find(e => e.type === 'tc' && e.owner === p.id); let mk = null; for (let r = 4; r < 30 && !mk; r++) for (let dx = -r; dx <= r; dx++) if (g.canPlace(tc0.x + dx, tc0.y - r - 2, 3)) { mk = g.placeAt(p, 'market', tc0.x + dx, tc0.y - r - 2, true); break; } mk.progress = 1; g.onBuilt(mk); }
 const vills = [...g.ents.values()].filter(e => e.k === 'u' && e.owner === p.id);
 const v = vills[0], x0 = Math.floor(v.x) + 2, y0 = Math.floor(v.y) + 3;
 const road = Array.from({ length: 6 }, (_, k) => [x0 + k, y0]).filter(([x, y]) => g.canPlaceType('road', x, y));
@@ -18,7 +20,7 @@ for (const u of vills) { u.x = br[0] - 1.5; u.y = br[1] + 0.5; u.path = null; g.
 g.cmdBuildLine(p, vills.map(u => u.id), 'bridge', [br]);
 for (let i = 0; i < 400; i++) g.tick(0.1);
 ok(g.tiles[br[1] * W + br[0]] === T.BRIDGE, 'bridge built over the river');
-// well gives the villager bonus; signpost label
+// well gives the villager bonus
 v.x = x0 + 0.5; v.y = y0 + 2.5; v.path = null; g.rebucket(v);
 g.cmdBuild(p, [v.id], 'well', x0, y0 + 4); const wl = [...g.ents.values()].find(e => e.type === 'well');
 for (let i = 0; i < 300; i++) g.tick(0.1);
