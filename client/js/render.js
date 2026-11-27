@@ -573,8 +573,10 @@ export class Renderer {
         g.fillStyle = '#1a1410'; g.beginPath(); g.moveTo(ex - 9, ey); g.lineTo(ex - 9, ey - 15); g.quadraticCurveTo(ex, ey - 22, ex + 9, ey - 15); g.lineTo(ex + 9, ey); g.fill();
         g.strokeStyle = '#7a5230'; g.lineWidth = 2.6; g.beginPath(); g.moveTo(ex - 9, ey); g.lineTo(ex - 9, ey - 17); g.lineTo(ex + 9, ey - 17); g.lineTo(ex + 9, ey); g.stroke();
         g.strokeStyle = '#5a5a5a'; g.lineWidth = 1; g.beginPath(); g.moveTo(ex - 4, ey); g.lineTo(ex + 6, ey + 12); g.moveTo(ex + 3, ey); g.lineTo(ex + 13, ey + 12); g.stroke(); // rails
-        const [kx, ky] = [ex + 10, ey + 10]; g.fillStyle = '#5a4030'; g.fillRect(kx - 6, ky - 7, 12, 6); g.fillStyle = '#3a3a3a'; g.beginPath(); g.arc(kx - 3.5, ky, 1.8, 0, 7); g.arc(kx + 3.5, ky, 1.8, 0, 7); g.fill();
-        g.fillStyle = '#e8c43a'; for (const [ox, oy] of [[-3, -8], [0, -9], [3, -8]]) { g.beginPath(); g.arc(kx + ox, ky + oy, 2, 0, 7); g.fill(); } g.fillStyle = '#a0a0a0'; g.beginPath(); g.arc(kx + 1.5, ky - 7, 1.6, 0, 7); g.fill();
+        // ore heaps beside the entrance (gold and stone)
+        for (const [ox, oy, c1, c2] of [[16, 4, '#e8c43a', '#b8902a'], [-16, 8, '#b4b0a8', '#8a867e']]) { g.fillStyle = c2; g.beginPath(); g.ellipse(ex + ox, ey + oy, 7, 3.5, 0, Math.PI, 0); g.fill(); g.fillStyle = c1; for (let k = 0; k < 5; k++) { g.beginPath(); g.arc(ex + ox - 4 + k * 2, ey + oy - 2 - (k % 2) * 2, 1.6, 0, 7); g.fill(); } }
+        g.fillStyle = '#5a3a1e'; g.fillRect(ex - 13, ey - 20, 2, 20); // lantern post
+        if (this._anch) this._anch.push({ k: 'mine', x: ex, y: ey }); else { const [kx, ky] = [ex + 10, ey + 10]; g.fillStyle = '#5a4030'; g.fillRect(kx - 6, ky - 7, 12, 6); }
         this.flag(g, cx - 6, cy - 48, 16, color);
         break;
       }
@@ -582,6 +584,33 @@ export class Renderer {
         const [cx, cy] = P(x + 0.5, y + 0.5);
         g.fillStyle = '#9a9080'; g.fillRect(cx - 5, cy - 3, 10, 4); g.strokeStyle = '#4a3a2a'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy - 62); g.stroke();
         if (this._anch) this._anch.push({ k: 'geoflag', x: cx, y: cy - 62 }); else this.geoFlag(g, cx, cy - 62, 0);
+        break;
+      }
+      case 'd_roses': case 'd_poppies': case 'd_tulips': { // flower beds
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        const pal = b.type === 'd_roses' ? ['#c8203a', '#e04a5a', '#f08090', '#b01828'] : b.type === 'd_poppies' ? ['#e83a1a', '#f05a2a', '#d02a12'] : ['#f0c020', '#e04a8a', '#f08a20', '#a050d0', '#ffffff'];
+        g.fillStyle = '#5a3e26'; g.beginPath(); g.ellipse(cx, cy, 20, 9, 0, 0, 7); g.fill(); // soil
+        g.fillStyle = '#3e6a2a'; g.beginPath(); g.ellipse(cx, cy - 2, 18, 8, 0, 0, 7); g.fill();
+        for (let k = 0; k < 16; k++) {
+          const a = hash(k, 3) * 6.28, r = Math.sqrt(hash(3, k)) * 15, fx = cx + Math.cos(a) * r, fy = cy - 2 + Math.sin(a) * r * 0.45;
+          g.strokeStyle = '#2e5a1e'; g.lineWidth = 1; g.beginPath(); g.moveTo(fx, fy + 2); g.lineTo(fx, fy - 5); g.stroke();
+          g.fillStyle = '#4e8a32'; g.beginPath(); g.ellipse(fx + 2, fy - 1, 2, 1, 0.5, 0, 7); g.fill();
+          const c = pal[k % pal.length]; g.fillStyle = c;
+          if (b.type === 'd_tulips') { g.beginPath(); g.moveTo(fx - 2, fy - 5); g.lineTo(fx - 2, fy - 9); g.lineTo(fx, fy - 7.5); g.lineTo(fx + 2, fy - 9); g.lineTo(fx + 2, fy - 5); g.closePath(); g.fill(); }
+          else if (b.type === 'd_poppies') { g.beginPath(); g.arc(fx, fy - 6, 2.6, 0, 7); g.fill(); g.fillStyle = '#1a1a1a'; g.beginPath(); g.arc(fx, fy - 6, 0.9, 0, 7); g.fill(); }
+          else { g.beginPath(); g.arc(fx, fy - 6, 2.3, 0, 7); g.fill(); g.strokeStyle = shade(c, 0.7); g.lineWidth = 0.6; g.beginPath(); g.arc(fx, fy - 6, 1.2, 0, 5); g.stroke(); }
+        }
+        break;
+      }
+      case 'd_flowerpot': { // a painted qvevri overflowing with flowers
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 2, cy + 1, 11, 4, 0, 0, 7); g.fill();
+        g.fillStyle = '#b8683a'; g.beginPath(); g.moveTo(cx - 7, cy - 18); g.quadraticCurveTo(cx - 13, cy - 8, cx - 4, cy); g.lineTo(cx + 4, cy); g.quadraticCurveTo(cx + 13, cy - 8, cx + 7, cy - 18); g.closePath(); g.fill();
+        g.fillStyle = '#9a5228'; g.beginPath(); g.moveTo(cx + 2, cy - 18); g.quadraticCurveTo(cx + 13, cy - 8, cx + 4, cy); g.lineTo(cx + 1, cy); g.closePath(); g.fill();
+        g.strokeStyle = '#f2e0b0'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx - 8, cy - 10); g.quadraticCurveTo(cx, cy - 7, cx + 8, cy - 10); g.stroke(); // painted band
+        g.fillStyle = '#3e6a2a'; g.beginPath(); g.ellipse(cx, cy - 19, 10, 5, 0, 0, 7); g.fill();
+        for (let k = 0; k < 10; k++) { const a = k / 10 * 6.28, fx = cx + Math.cos(a) * 7, fy = cy - 22 + Math.sin(a) * 3.5 - hash(k, 9) * 4; g.fillStyle = ['#e04a8a', '#f0c020', '#ffffff', '#c8203a', '#a050d0'][k % 5]; g.beginPath(); g.arc(fx, fy, 2.4, 0, 7); g.fill(); }
+        g.strokeStyle = '#4e8a32'; g.lineWidth = 1.2; for (const s2 of [-1, 1]) { g.beginPath(); g.moveTo(cx + s2 * 8, cy - 19); g.quadraticCurveTo(cx + s2 * 15, cy - 16, cx + s2 * 13, cy - 9); g.stroke(); } // trailing vines
         break;
       }
       case 'd_skulls': { const [cx, cy] = P(x + 0.5, y + 0.5);
@@ -1401,12 +1430,30 @@ export class Renderer {
     this.buildingFx(g, b, c, bx, by, banner);
   }
   // per-frame life on top of the cached building: banners, smoke, forge glow, wheat, fire when damaged
+  mineFx(g, ex, ey, n, t, hi) { // the living part of a mine: lantern, ore cart rolling in and out, dust, a worker count
+    const on = n > 0;
+    g.fillStyle = on ? `rgba(255,200,90,${0.75 + Math.sin(t * 7) * 0.15})` : 'rgba(120,110,90,0.6)'; g.beginPath(); g.arc(ex - 12, ey - 21, 2.4, 0, 7); g.fill(); // lantern
+    if (on) { g.fillStyle = 'rgba(255,190,80,0.16)'; g.beginPath(); g.ellipse(ex - 6, ey - 8, 18, 10, 0, 0, 7); g.fill(); g.fillStyle = 'rgba(255,170,60,0.5)'; g.beginPath(); g.ellipse(ex, ey - 7, 6, 5, 0, 0, 7); g.fill(); } // glow in the tunnel
+    // the cart: rolls out full, tips, rolls back in empty
+    const cyc = on ? (t * 0.25 * (0.6 + n * 0.12)) % 1 : 0.0, k = on ? (cyc < 0.5 ? cyc * 2 : 2 - cyc * 2) : 1;
+    const kx = ex - 1 + k * 11, ky = ey + 1 + k * 10, full = on && cyc < 0.5;
+    g.fillStyle = '#5a4030'; g.fillRect(kx - 6, ky - 7, 12, 6); g.fillStyle = '#3a2a1e'; g.fillRect(kx - 6, ky - 7, 12, 1.5);
+    g.fillStyle = '#3a3a3a'; const wr = on ? t * 9 : 0; for (const ox of [-3.5, 3.5]) { g.beginPath(); g.arc(kx + ox, ky, 1.9, 0, 7); g.fill(); g.strokeStyle = '#888'; g.lineWidth = 0.6; g.beginPath(); g.moveTo(kx + ox, ky); g.lineTo(kx + ox + Math.cos(wr) * 1.8, ky + Math.sin(wr) * 1.8); g.stroke(); }
+    if (full || !on) { g.fillStyle = '#e8c43a'; for (const [ox, oy] of [[-3, -8], [0, -9.5], [3, -8]]) { g.beginPath(); g.arc(kx + ox, ky + oy, 2, 0, 7); g.fill(); } g.fillStyle = '#a0a0a0'; g.beginPath(); g.arc(kx + 1.5, ky - 7, 1.6, 0, 7); g.fill(); }
+    if (on && hi) for (let j = 0; j < 3; j++) { const ph = (t * 0.6 + j / 3) % 1; g.fillStyle = `rgba(170,150,120,${0.45 * (1 - ph)})`; g.beginPath(); g.arc(ex + Math.sin(j * 2 + t) * 3, ey - 10 - ph * 22, 2 + ph * 5, 0, 7); g.fill(); } // dust from the tunnel
+    if (on && hi && Math.sin(t * 6) > 0.9) { g.fillStyle = '#ffe9a0'; g.fillRect(ex - 2 + Math.sin(t * 40) * 5, ey - 6, 1.5, 1.5); } // pick sparks
+    // worker count badge
+    g.font = 'bold 10px sans-serif'; g.textAlign = 'center'; const txt = `⛏ ${n}/5`, w = 30;
+    g.fillStyle = on ? 'rgba(40,30,15,0.85)' : 'rgba(120,30,20,0.85)'; g.beginPath(); g.roundRect ? g.roundRect(ex - w / 2, ey - 44, w, 13, 4) : g.rect(ex - w / 2, ey - 44, w, 13); g.fill();
+    g.fillStyle = on ? '#ffe070' : '#ffd0c0'; g.fillText(txt, ex, ey - 34.5);
+  }
   buildingFx(g, b, c, bx, by, banner) {
     const t = this.time + (b.id % 7) * 0.9, hi = this.hi && !this.far;
     for (const a of c.anch) {
       const x = bx + a.x, y = by + a.y;
       if (a.k === 'flag') this.cloth(g, x, y, a.color, t, banner);
       else if (a.k === 'geoflag') this.geoFlag(g, x, y, t);
+      else if (a.k === 'mine') this.mineFx(g, x, y, b.mw || 0, this.time + (b.id % 5) * 1.3, hi);
       else if (a.k === 'flame') { g.fillStyle = 'rgba(255,170,60,0.18)'; g.beginPath(); g.ellipse(x, y - 4, 22 * a.sz, 11 * a.sz, 0, 0, 7); g.fill(); this.fire(g, x, y, a.sz, t); }
       else if (a.k === 'smoke' && hi) {
         for (let k = 0; k < 3; k++) { const ph = (t * 0.35 + k / 3) % 1; g.fillStyle = `rgba(150,150,150,${0.4 * (1 - ph)})`; g.beginPath(); g.arc(x + ph * 9 + Math.sin(t + k) * 2, y - ph * 24, 2.5 + ph * 6, 0, 7); g.fill(); }

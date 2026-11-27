@@ -1,5 +1,5 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
 import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder, battleLayer } from './audio.js';
@@ -237,7 +237,7 @@ function onSnap(m) {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
       const wasDone = e.progress >= 100;
-      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '', rep: r[12] != null ? UNIT_TYPES[r[12]] : null });
+      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, mw: r[6] >= 110 ? r[6] - 110 : 0, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '', rep: r[12] != null ? UNIT_TYPES[r[12]] : null });
       if (e.owner === S.me && e.housed && now - S.lastHousedToast > 20000) { S.lastHousedToast = now; toast(KA.housed, 'warn'); voice('housed'); }
       void wasDone;
     }
@@ -290,6 +290,7 @@ function onEvent(ev) {
   const now = performance.now();
   if (ev.e === 'arrow' || ev.e === 'stone' || ev.e === 'hit' || ev.e === 'rock' || ev.e === 'ram') S.fightAt = now;
   if (ev.e === 'horn') sfx('horn');
+  if (ev.e === 'mined') { S.fx.push({ k: 'puff', x: ev.x + 0.6, y: ev.y + 0.4, t: now, d: 700 }); if (ev.o === S.me) S.fx.push({ k: 'pop', x: ev.x, y: ev.y, t: now, d: 1400, text: KA.minedPop }); sfxAt('mine', ev.x, ev.y); }
   if (ev.e === 'fire') S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 900 });
   if (ev.e === 'arrow' || ev.e === 'stone') {
     const wx = WX.k === 'wind' ? [Math.cos(WX.ang), Math.sin(WX.ang)] : null, miss = ev.m && wx ? 1.4 : 0;
@@ -795,15 +796,25 @@ function updatePanel(force) {
   };
   const vills = own.filter(e => e.k === 'u' && e.type === 'villager');
   if (vills.length) {
-    for (const t of BUILD_MENU) {
-      const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t]);
+    const page = S.bpage === 'market' ? MARKET_BUILDS : BUILD_MENU;
+    if (S.bpage === 'market') { const bk = btn(`◂ ${KA.back}`, null, '', () => { S.bpage = null; S.build = null; updatePanel(true); }); bk.classList.add('pagebtn'); }
+    for (const t of page) {
+      const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
       if (S.build === t) b.classList.add('active');
     }
+    if (S.bpage !== 'market') { const mb = btn(`${KA.blds.market} ▸`, icon('market'), '', () => { S.bpage = 'market'; S.build = null; updatePanel(true); }, KA.marketPage); mb.classList.add('pagebtn'); }
   }
   const trs = own.filter(e => e.k === 'u' && e.type === 'transport');
   if (trs.length) {
     const n = trs.reduce((a, e) => a + (e.cargo || 0), 0);
     btn(`${KA.unload} (${n}/${UNITS.transport.cap * trs.length})`, icon('transport'), '', () => send({ t: 'unload', ids: trs.map(e => e.id) }), KA.unloadHelp);
+  }
+  if (own.length === 1 && own[0].type === 'mine' && own[0].progress >= 100) { // mine: who's working, output, fill it up
+    const mb = own[0], n = mb.mw || 0, W5 = BUILDINGS.mine.workers;
+    const info = document.createElement('div'); info.className = 'mineinfo';
+    info.innerHTML = `<b>⛏ ${n}/${W5}</b> ${KA.mineWorkers}<span>${KA.mineRate.replace('{g}', (n * 6).toFixed(0)).replace('{s}', (n * 12).toFixed(0))}</span>`;
+    act.appendChild(info);
+    if (n < W5) btn(KA.mineFill, icon('villager'), '', () => send({ t: 'minefill', id: mb.id }), KA.mineFillHelp);
   }
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'sign' && own[0].progress >= 100) {
     const sg = own[0];
@@ -832,7 +843,7 @@ function updatePanel(force) {
     btn(KA.marketTitle, art('market'), '', () => openMarket());
     for (const t of DECOS) btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.touchGhost = null; if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.decoHint);
   }
-  if (own.length === 1 && BUILDINGS[own[0].type].truce && own[0].progress >= 100) { const b = btn(KA.truceBtn, art('truce'), costStr({ g: RULES.truceGold }), () => send({ t: 'truce', id: own[0].id }), KA.truceDesc); b.classList.add('tech'); }
+  if (own.length === 1 && own[0].k === 'b' && BUILDINGS[own[0].type].truce && own[0].progress >= 100) { const b = btn(KA.truceBtn, art('truce'), costStr({ g: RULES.truceGold }), () => send({ t: 'truce', id: own[0].id }), KA.truceDesc); b.classList.add('tech'); }
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
@@ -1392,6 +1403,9 @@ function draw(now) {
       const [sx, sy] = iso(f.x, f.y), r = (f.k === 'dust' ? 40 : 10) * (0.4 + p);
       g.fillStyle = f.k === 'dust' ? `rgba(150,130,100,${0.6 * (1 - p)})` : `rgba(200,200,200,${0.5 * (1 - p)})`;
       g.beginPath(); g.ellipse(sx, sy - r * 0.4, r, r * 0.6, 0, 0, 7); g.fill();
+    } else if (f.k === 'pop') { // floating "+1 gold +2 stone"
+      const [sx, sy] = iso(f.x, f.y); g.globalAlpha = Math.min(1, (1 - p) * 2); g.font = 'bold 12px "Noto Sans Georgian", sans-serif'; g.textAlign = 'center';
+      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.strokeText(f.text, sx, sy - 40 - p * 30); g.fillStyle = '#ffe070'; g.fillText(f.text, sx, sy - 40 - p * 30); g.globalAlpha = 1;
     } else if (f.k === 'heal') {
       const [sx, sy] = iso(f.x, f.y);
       g.fillStyle = `rgba(110,255,140,${1 - p})`;

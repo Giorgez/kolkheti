@@ -617,6 +617,17 @@ export class Game {
     for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.type === 'sign' && e.progress >= 1) { const d = Math.hypot(e.x - b.x, e.y - b.y); if (d < bd) { bd = d; best = e; } } }
     return best;
   }
+  cmdMineFill(p, id) { // send the nearest villagers (idle ones first) to fill the mine's free places
+    const b = this.ents.get(id);
+    if (!b || b.owner !== p.id || b.type !== 'mine' || b.progress < 1) return;
+    let free = BUILDINGS.mine.workers - this.minersOf(b);
+    if (free <= 0) return { err: 'mineFullErr' };
+    const cx = b.x + 1, cy = b.y + 1;
+    const vs = [...this.ents.values()].filter(e => e.k === 'u' && e.owner === p.id && e.type === 'villager' && !(e.task && e.task.mine) && e.st !== ST.build && Math.hypot(e.x - cx, e.y - cy) < 40)
+      .sort((a, c) => (a.st === ST.idle ? 0 : 1000) + Math.hypot(a.x - cx, a.y - cy) - ((c.st === ST.idle ? 0 : 1000) + Math.hypot(c.x - cx, c.y - cy)));
+    let n = 0; for (const v of vs) { if (free <= 0) break; v.auto = null; if (this.setMine(v, b, true)) { free--; n++; } }
+    return n ? { ack: 'gather' } : { err: 'noVillagers' };
+  }
   cmdSign(p, id, text) {
     const b = this.ents.get(id);
     if (!b || b.owner !== p.id || b.type !== 'sign') return;
@@ -774,6 +785,7 @@ export class Game {
       const i = ty * W + tx, o = this.ents.get(this.occ[i]);
       if (this.res[i] > 0 && RES_OF[this.tiles[i]]) { this.setGather(u, tx, ty); return; }
       if (o && o.type === 'farm' && o.owner === u.owner && o.progress >= 1) { this.setGatherFarm(u, o); return; }
+      if (o && o.type === 'mine' && o.owner === u.owner && o.progress >= 1 && this.setMine(u, o, true)) return;
     }
     this.setMove(u, x, y);
   }
@@ -787,9 +799,10 @@ export class Game {
     u.st = ST.gather; u.task = { tx, ty, farm: 0, r: RES_OF[this.tiles[ty * W + tx]] }; u.target = 0;
     this.reqPathRect(u, tx, ty, tx, ty, 1);
   }
-  setMine(u, b) {
+  minersOf(b) { let n = 0; for (const e of this.ents.values()) if (e.k === 'u' && e.task && e.task.mine === b.id) n++; return n; }
+  setMine(u, b, quiet = false) {
     let n = 0; for (const e of this.ents.values()) if (e.k === 'u' && e !== u && e.task && e.task.mine === b.id) n++;
-    if (n >= BUILDINGS[b.type].workers) { const p = this.players.get(u.owner); if (p) p.notify = { e: 'mineFull', x: b.x, y: b.y }; return false; }
+    if (n >= BUILDINGS[b.type].workers) { const p = this.players.get(u.owner); if (p && !quiet) p.notify = { e: 'mineFull', x: b.x, y: b.y }; return false; }
     u.st = ST.gather; u.task = { mine: b.id, r: 'g' }; u.target = 0; u.mt = 0;
     this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
     return true;
@@ -880,7 +893,7 @@ export class Game {
     }
     if (type === 'tc' && this.countType(p, 'tc') >= RULES.maxTC) return { err: 'tcLimit' };
     if (d.limit && this.countType(p, type) >= d.limit) return { err: 'onlyOne' };
-    if (d.needs && !this.hasDone(p, d.needs)) return { err: 'needPalace' };
+    if (d.needs && !this.hasDone(p, d.needs)) return { err: d.needs === 'market' ? 'needMarket' : 'needPalace' };
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
     if (d.shore && !this.onShore(x, y, d.size)) return { err: 'needShore' };
     if (!units.some(u => Math.hypot(u.x - x, u.y - y) < RULES.buildRadius)) return { err: 'tooFar' };
@@ -897,6 +910,7 @@ export class Game {
   cmdBuildLine(p, ids, type, tiles) {
     const d = BUILDINGS[type];
     if (!d || !(d.wall || d.line) || !Array.isArray(tiles) || !tiles.length) return;
+    if (d.needs && !this.hasDone(p, d.needs)) return { err: d.needs === 'market' ? 'needMarket' : 'needPalace' };
     const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
     if (!units.length) return { err: 'needVillager' };
     tiles = tiles.slice(0, d.onWater ? RULES.maxBridge : RULES.maxWallLine).map(t => [Math.floor(+t[0]), Math.floor(+t[1])]).filter(t => Number.isFinite(t[0]) && Number.isFinite(t[1]));
@@ -1354,9 +1368,10 @@ export class Game {
     if (ev.k === 'bandits' && !ev.waveAt) ev.waveAt = Date.now();
   }
   // slow updates: decay of bases without a town hall, card income, wild life, market prices
-  idleTick() { // idle villagers / soldiers per player, for the finder buttons
-    const L = new Map();
+  idleTick() { // idle villagers / soldiers per player, for the finder buttons; workers inside each mine
+    const L = new Map(), mw = new Map();
     for (const e of this.ents.values()) {
+      if (e.k === 'u' && e.task && e.task.mine && e.working) mw.set(e.task.mine, (mw.get(e.task.mine) || 0) + 1);
       if (e.k !== 'u' || e.owner <= 0 || e.st !== ST.idle || e.auto) continue;
       const v = e.type === 'villager', m = MILITARY.has(e.type) || e.type === 'scout';
       if (!v && !m) continue;
@@ -1364,6 +1379,7 @@ export class Game {
       const a = l[v ? 0 : 1]; if (a.length < 60) a.push(e.id, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10);
     }
     for (const p of this.players.values()) if (!p.sys) p._idle = L.get(p.id) || [[], []];
+    for (const b of this.ents.values()) if (b.type === 'mine') b.mw = mw.get(b.id) || 0;
   }
   auraTick() { // wells: villagers work faster, fires go out; campfires: units heal slowly
     for (const id of this.auraB) {
@@ -1567,7 +1583,8 @@ export class Game {
           if (md > 0.75) { if (!u.path) { if (!u.inQ) this.reqPathRect(u, mb.x, mb.y, mb.x + mb.size - 1, mb.y + mb.size - 1, 1); break; } this.follow(u, dt); break; }
           const fest = this.evOn('festival') ? 2 : 1;
           u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine) * fest;
-          if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; if (fest > 1) this.evScore(p, 3); }
+          if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; if (fest > 1) this.evScore(p, 3); this.events.push({ e: 'mined', x: mb.x + 1, y: mb.y + 1, o: u.owner }); }
+          u.face = mb.x + 1 > u.x ? 1 : -1;
           break;
         }
         if (u.carry && u.carry !== task.r) { u.carry = null; u.carryN = 0; }
@@ -1653,6 +1670,7 @@ export class Game {
           const next = (!b || bd.wall) ? this.nextUnfinished(u) : null;
           if (next) this.setBuild(u, next);
           else if (b && bd.farm && b.progress >= 1) this.setGatherFarm(u, b);
+          else if (b && bd.mine && b.progress >= 1 && this.setMine(u, b, true)) { /* builders become the first miners */ }
           else if (u.prevTask) { const t = u.prevTask; u.prevTask = null; u.st = ST.gather; u.task = t; if (t.farm) { const f = this.ents.get(t.farm); if (f) this.reqPathRect(u, f.x, f.y, f.x + f.size - 1, f.y + f.size - 1, 1); else u.st = ST.idle; } else this.reqPathRect(u, t.tx, t.ty, t.tx, t.ty, 1); }
           else if (u.auto) { u.st = ST.idle; u.scan = 0; }
           else if (b && bd.drop) { const n = this.nearestRes(u.x, u.y, 10, 'w'); if (n) this.setGather(u, n[0], n[1]); else u.st = ST.idle; }
@@ -1847,7 +1865,7 @@ export class Game {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
         if (!this.seesBuilding(p, e)) return;
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
-          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : Math.round(e.progress * 100)];
+          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : e.type === 'mine' && e.progress >= 1 ? 110 + (e.mw || 0) : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
         if (e.owner === p.id && e.rep) { while (rec.length < 12) rec.push(rec.length === 11 ? '' : 0); rec.push(UNIT_TYPES.indexOf(e.rep)); }

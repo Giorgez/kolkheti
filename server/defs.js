@@ -45,7 +45,7 @@ export const BUILDINGS = {
   house: { size: 2, hp: 300, cost: { w: 30 }, time: 15, pop: 5 },
   camp: { size: 2, hp: 400, cost: { w: 100 }, time: 25, drop: true },
   farm: { size: 2, hp: 150, cost: { w: 60 }, time: 12, farm: true },
-  fence: { size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true },
+  fence: { needs: 'market', size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true },
   wall: { size: 1, hp: 700, cost: { s: 5 }, time: 7, wall: true },
   gate: { size: 1, hp: 1000, cost: { s: 30 }, time: 20, wall: true, gate: true },
   barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'] },
@@ -66,14 +66,15 @@ export const BUILDINGS = {
   d_hay: { size: 1, hp: 100, cost: { g: 500 }, deco: true }, d_cross: { size: 1, hp: 300, cost: { g: 1200 }, deco: true },
   d_tree: { size: 1, hp: 200, cost: { g: 1200 }, deco: true }, d_horse: { size: 1, hp: 400, cost: { g: 1500 }, deco: true },
   d_david: { size: 1, hp: 500, cost: { g: 2000 }, deco: true }, d_tamar: { size: 1, hp: 500, cost: { g: 2000 }, deco: true },
+  d_roses: { size: 1, hp: 80, cost: { g: 60 }, deco: true }, d_poppies: { size: 1, hp: 80, cost: { g: 60 }, deco: true }, d_tulips: { size: 1, hp: 80, cost: { g: 80 }, deco: true }, d_flowerpot: { size: 1, hp: 80, cost: { g: 120 }, deco: true }, // flowers
   // v1.0 useful little buildings. road/bridge: drag a line, villagers lay it, then it turns into ground everyone walks on
   port: { size: 3, hp: 1600, cost: { w: 175 }, time: 40, shore: true, boatDrop: true, trains: ['fishboat', 'transport', 'warboat', 'fireboat'], sight: 8 }, // პორტი: on the shore
-  road: { size: 1, hp: 60, cost: { s: 2 }, time: 2, line: true, tile: 'ROAD', small: true },
+  road: { size: 1, hp: 60, cost: { s: 2 }, time: 2, line: true, tile: 'ROAD', small: true, needs: 'market' },
   bridge: { size: 1, hp: 200, cost: { w: 15, s: 10 }, time: 8, line: true, tile: 'BRIDGE', onWater: true, small: true },
   post: { size: 1, hp: 300, cost: { w: 60 }, time: 15, sight: 15, small: true },                 // საგუშაგო: sees far, no attack
-  well: { size: 1, hp: 400, cost: { s: 60 }, time: 15, well: true, small: true },                // ჭა: villagers nearby +10%, puts out fires
-  campfire: { size: 1, hp: 200, cost: { w: 50 }, time: 10, heal: true, small: true },           // კოცონი: nearby units heal slowly
-  sign: { size: 1, hp: 100, cost: { w: 20 }, time: 5, limit: 5, sign: true, small: true },      // ნიშანი: new units gather here, label on the map
+  well: { size: 1, hp: 400, cost: { s: 60 }, time: 15, well: true, small: true, needs: 'market' },                // ჭა: villagers nearby +10%, puts out fires
+  campfire: { size: 1, hp: 200, cost: { w: 50 }, time: 10, heal: true, small: true, needs: 'market' },           // კოცონი: nearby units heal slowly
+  sign: { size: 1, hp: 100, cost: { w: 20 }, time: 5, limit: 5, sign: true, small: true, needs: 'market' },      // ნიშანი: new units gather here, label on the map
 };
 // events, started by the admin. top 3 by score get a gift box, an upgrade card offer and a title for the week
 export const EVENTS = { bandits: { min: 60 }, fleece: { min: 60 }, festival: { min: 60 }, fair: { min: 60 },
@@ -126,7 +127,9 @@ export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'road', 'bridge', 'fence', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'port', 'church', 'tower', 'post', 'well', 'campfire', 'sign', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'bridge', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'port', 'church', 'tower', 'post', 'fortress', 'palace', 'market', 'table', 'tc'];
+// the ბაზარი page of the villager's build list (needs a finished market)
+export const MARKET_BUILDS = ['road', 'well', 'fence', 'campfire', 'sign'];
 
 export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
 export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index

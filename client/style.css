@@ -397,3 +397,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; border: 1px s
 #adm-bctl.on { background: #3a7a3a; color: #fff; }
 @media (max-width: 700px) { .menu-btn #menu-lbl { display: none; } .menu-btn { padding: 0 10px; } .mtile { min-height: 88px; } .mtile img { width: 46px; height: 46px; } #idlebar { bottom: 214px; } }
 #btn-admin.mtile { color: var(--ink); }
+.mineinfo { display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 150px; padding: 6px 10px; border-radius: 6px; background: rgba(40,28,14,.75); color: #f4e6c4; font-size: 12px; line-height: 1.25; align-self: stretch; }
+.mineinfo b { color: #ffe070; font-size: 15px; }
+#actions button.pagebtn { background: linear-gradient(#5a4a8a, #3a2e60); color: #f0e8ff; border-color: #a090e0; }
