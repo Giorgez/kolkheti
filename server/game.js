@@ -703,7 +703,14 @@ export class Game {
   }
 
   // smart right-click
+  cmdAttackMove(p, ids, x, y) {
+    const units = this.ownUnits(p, ids).filter(u => UNITS[u.type].atk > 0);
+    const n = units.length, cols = Math.ceil(Math.sqrt(n));
+    units.forEach((u, k) => { const ox = (k % cols) - (cols - 1) / 2, oy = Math.floor(k / cols) - (cols - 1) / 2; this.setMove(u, x + ox * 0.9, y + oy * 0.9); u.amove = [x + ox * 0.9, y + oy * 0.9]; u.ascan = 0; });
+    return { ack: 'attack' };
+  }
   cmdRightClick(p, ids, x, y, targetId, form = 0) {
+    if (Array.isArray(ids)) for (const id of ids.slice(0, 200)) { const u = this.ents.get(id); if (u && u.owner === p.id) u.amove = null; }
     if (p.admin && this.boss && Array.isArray(ids)) {
       const bu = ids.slice(0, 200).map(id => this.ents.get(id)).filter(e => e && e.k === 'u' && e.owner === BOSS);
       if (bu.length) return this.bossOrder(bu, +x, +y, targetId ? this.ents.get(targetId) : null);
@@ -1218,7 +1225,7 @@ export class Game {
     b.rally = [Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y))];
   }
 
-  cmdStop(p, ids) { for (const u of this.ownUnits(p, ids)) { u.st = ST.idle; u.path = null; u.task = null; u.target = 0; } }
+  cmdStop(p, ids) { for (const u of this.ownUnits(p, ids)) { u.st = ST.idle; u.path = null; u.task = null; u.target = 0; u.amove = null; } }
 
   cmdDelete(p, id) {
     const e = this.ents.get(id);
@@ -1609,7 +1616,13 @@ export class Game {
         break;
       }
       case ST.move: {
+        if (u.amove && (u.ascan = (u.ascan || 0) - dt) <= 0) { // attack-move: engage enemies on the way, then carry on
+          u.ascan = 0.5;
+          const t = this.findEnemy(u.x, u.y, def.range > 2 ? def.range + 1 : def.sight, u.owner);
+          if (t && !(t.k === 'u' && UNITS[t.type].wild)) { const a = u.amove; this.setAttack(u, t); u.amove = a; break; }
+        }
         if (this.follow(u, dt)) {
+          if (u.amove) u.amove = null;
           u.st = ST.idle; u.path = null; if (u.auto) u.scan = 0.2;
           if (u.unloadAt) { const [ax, ay] = u.unloadAt; u.unloadAt = null; if (!this.unload(u, ax, ay)) this.unload(u); }
         }
@@ -1746,6 +1759,7 @@ export class Game {
       case ST.attack: {
         const t = this.ents.get(u.target);
         if (!t || !this.hostile(u.owner, t.owner)) {
+          if (u.amove) { const a = u.amove; this.setMove(u, a[0], a[1]); u.amove = a; break; }
           if (u.autoAtk && Math.hypot(u.x - u.ax, u.y - u.ay) > 1.5) { u.autoAtk = false; this.setMove(u, u.ax, u.ay); break; } // fight over: back to post
           u.st = ST.idle; u.path = null; u.scan = u.auto ? 0.2 : 0; break;
         }

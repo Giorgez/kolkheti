@@ -273,6 +273,7 @@ async function handle(c, m) {
     case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type), m.n | 0 || 1)); break;
     case 'unload': reply(c, game.cmdUnload(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [])); break;
     case 'minefill': reply(c, game.cmdMineFill(p, m.id | 0)); break;
+    case 'amove': reply(c, game.cmdAttackMove(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [], +m.x, +m.y)); break;
     case 'repeat': reply(c, game.cmdRepeat(p, m.id | 0, m.type ? String(m.type) : null)); break;
     case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
     case 'research': reply(c, game.cmdResearch(p, m.id | 0, String(m.tech))); break;
@@ -301,7 +302,21 @@ async function handle(c, m) {
       const text = String(m.text || '').slice(0, 140).trim();
       if (!text || Date.now() - (c.lastChat || 0) < 1000) break;
       c.lastChat = Date.now();
-      for (const o of clients) send(o.ws, { t: 'chat', from: p.name, color: p.color, text, pid: p.id });
+      const ch = m.ch === 'team' || m.ch === 'pm' ? m.ch : 'all';
+      const msg = { t: 'chat', from: p.name, color: p.color, text, pid: p.id, ch };
+      if (ch === 'team') { // only your team (allied players)
+        if (!p.team) { send(c.ws, { t: 'r', err: 'noTeam' }); break; }
+        for (const o of clients) if (o.p && o.p.team === p.team) send(o.ws, msg);
+      } else if (ch === 'pm') { // private: to one player by name
+        const name = String(m.to || '').trim().toLowerCase();
+        const to = [...game.players.values()].find(q => !q.sys && q.name.toLowerCase() === name);
+        if (!to) { send(c.ws, { t: 'r', err: 'noSuchPlayer' }); break; }
+        if (to === p) break;
+        let sent = false;
+        for (const o of clients) if (o.p === to) { send(o.ws, { ...msg, to: to.name }); sent = true; }
+        if (!sent) { send(c.ws, { t: 'r', err: 'notOnline' }); break; }
+        send(c.ws, { ...msg, to: to.name });
+      } else for (const o of clients) send(o.ws, msg);
       break;
     }
   }

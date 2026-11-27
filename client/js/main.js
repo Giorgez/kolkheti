@@ -113,7 +113,7 @@ function onMsg(m) {
         if (selectedOwn().some(e => e.type === 'horseman')) sfx('horse');
       }
       break;
-    case 'chat': addChat(m.from, m.color, m.text, m.pid); break;
+    case 'chat': addChat(m.from, m.color, m.text, m.pid, m.ch, m.to); break;
     case 'me': S.shop = m; S.coins = m.coins || 0; $('r-coin').textContent = S.coins; renderShop(); break;
     case 'suggList': S.sugg = m; renderIdeas(); break;
     case 'suggAnn': showAnn(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); logEvent(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); break;
@@ -391,7 +391,8 @@ cv.addEventListener('wheel', e => {
 
 addEventListener('keydown', e => {
   if (document.activeElement === $('chat-input')) {
-    if (e.key === 'Enter') { const v = $('chat-input').value.trim(); if (v) send({ t: 'chat', text: v }); $('chat-input').value = ''; $('chat-input').blur(); document.body.classList.remove('chat-open'); }
+    if (e.key === 'Enter') { const v = $('chat-input').value.trim(); if (v) sendChat(v); $('chat-input').value = ''; $('chat-input').blur(); document.body.classList.remove('chat-open'); }
+    if (e.key === 'Tab') { e.preventDefault(); setChatCh(S.chatCh === 'all' ? 'team' : S.chatCh === 'team' ? 'pm' : 'all'); }
     if (e.key === 'Escape') $('chat-input').blur();
     return;
   }
@@ -596,9 +597,17 @@ cv.addEventListener('touchstart', e => {
     return;
   }
   const t = e.touches[0];
-  tch = { mode: 'pending', x0: t.clientX, y0: t.clientY, cx: S.cam.x, cy: S.cam.y };
+  S.camV = null;
+  tch = { mode: S.boxMode && !S.build ? 'box' : 'pending', x0: t.clientX, y0: t.clientY, cx: S.cam.x, cy: S.cam.y, hist: [[t.clientX, t.clientY, performance.now()]] };
+  if (tch.mode === 'box') { drag = { x0: tch.x0, y0: tch.y0, x1: tch.x0, y1: tch.y0 }; return; }
   tch.timer = setTimeout(() => {
-    if (tch && tch.mode === 'pending' && !S.build) { tch.mode = 'box'; drag = { x0: tch.x0, y0: tch.y0, x1: tch.x0, y1: tch.y0 }; navigator.vibrate && navigator.vibrate(25); }
+    if (!tch || tch.mode !== 'pending' || S.build) return;
+    const e2 = pickEntity(tch.x0, tch.y0);
+    if (e2 && e2.k === 'u' && e2.owner === S.me) { // long-press a unit: everyone of that kind on screen
+      S.sel.clear(); for (const o of onScreen()) if (o.k === 'u' && o.owner === S.me && o.type === e2.type) S.sel.add(o.id);
+      updatePanel(true); sfx('ack'); navigator.vibrate && navigator.vibrate(25); tch.mode = 'done'; return;
+    }
+    tch.mode = 'box'; drag = { x0: tch.x0, y0: tch.y0, x1: tch.x0, y1: tch.y0 }; navigator.vibrate && navigator.vibrate(25);
   }, 450);
 }, { passive: false });
 cv.addEventListener('touchmove', e => {
@@ -613,7 +622,7 @@ cv.addEventListener('touchmove', e => {
   }
   const t = e.touches[0];
   if (tch.mode === 'pending' && Math.hypot(t.clientX - tch.x0, t.clientY - tch.y0) > 12) { clearTimeout(tch.timer); tch.mode = 'pan'; }
-  if (tch.mode === 'pan') { S.cam.x = tch.cx - (t.clientX - tch.x0) / S.cam.z; S.cam.y = tch.cy - (t.clientY - tch.y0) / S.cam.z; clampCam(); }
+  if (tch.mode === 'pan') { S.cam.x = tch.cx - (t.clientX - tch.x0) / S.cam.z; S.cam.y = tch.cy - (t.clientY - tch.y0) / S.cam.z; clampCam(); tch.hist.push([t.clientX, t.clientY, performance.now()]); if (tch.hist.length > 6) tch.hist.shift(); }
   else if (tch.mode === 'box' && drag) { drag.x1 = t.clientX; drag.y1 = t.clientY; }
 }, { passive: false });
 cv.addEventListener('touchend', e => {
@@ -622,7 +631,11 @@ cv.addEventListener('touchend', e => {
   if (e.touches.length > 0) { if (tch.mode === 'pinch') tch.mode = 'done'; return; }
   clearTimeout(tch.timer);
   if (tch.mode === 'pending') onTap(tch.x0, tch.y0);
-  else if (tch.mode === 'box' && drag) { const d = drag; drag = null; if (Math.abs(d.x1 - d.x0) > 10 || Math.abs(d.y1 - d.y0) > 10) boxSelect(d, false); }
+  else if (tch.mode === 'box' && drag) { const d = drag; drag = null; if (Math.abs(d.x1 - d.x0) > 10 || Math.abs(d.y1 - d.y0) > 10) { boxSelect(d, false); if (S.boxMode) { S.boxMode = false; tbarUpdate(); } } }
+  else if (tch.mode === 'pan' && tch.hist.length > 1) { // flick: the map keeps gliding and slows down
+    const a = tch.hist[0], b = tch.hist[tch.hist.length - 1], dtm = b[2] - a[2];
+    if (dtm > 0 && performance.now() - b[2] < 80) S.camV = [-(b[0] - a[0]) / dtm * 1000 / S.cam.z, -(b[1] - a[1]) / dtm * 1000 / S.cam.z];
+  }
   tch = null;
 }, { passive: false });
 cv.addEventListener('touchcancel', () => { if (tch) clearTimeout(tch.timer); tch = null; drag = null; });
@@ -641,6 +654,10 @@ function onTap(px, py) {
   const e = pickEntity(px, py);
   const own = selectedOwn(), units = own.filter(u => u.k === 'u');
   const now = performance.now();
+  if (S.amove && units.length) { // attack-move: go there and fight whatever is on the way
+    const [x, y] = screenToTile(px, py); send({ t: 'amove', ids: units.map(u => u.id), x, y }); S.fx.push({ k: 'marker', x, y, t: now, d: 600, c: '#ff5040' }); sfx('ack'); voice('attack');
+    S.amove = false; tbarUpdate(); return;
+  }
   if (e && e.owner === S.me) {
     const vills = units.some(u => u.type === 'villager'), nuns = units.some(u => u.type === 'nun');
     const hurt = e.hp < 100;
@@ -662,6 +679,33 @@ function onTap(px, py) {
   updatePanel(true);
 }
 
+// ---------------- touch command bar + panel drawer ----------------
+function onScreen() { const [w0x, w0y] = screenToWorld(0, 0), [w1x, w1y] = screenToWorld(innerWidth, innerHeight); return [...S.ents.values()].filter(e => { const [x, y] = iso(e.k === 'u' ? e.rx : e.x + e.size / 2, e.k === 'u' ? e.ry : e.y + e.size / 2); return x >= w0x && x <= w1x && y >= w0y && y <= w1y; }); }
+function tbarUpdate() {
+  const units = selectedOwn().filter(u => u.k === 'u');
+  $('tb-box').classList.toggle('on', !!S.boxMode); $('tb-amove').classList.toggle('on', !!S.amove);
+  for (const id of ['tb-amove', 'tb-stop', 'tb-clear']) $(id).classList.toggle('hidden', !units.length && !(id === 'tb-clear' && S.sel.size));
+}
+const tbBtn = (id, emoji, label, fn) => { $(id).innerHTML = `<span class="em">${emoji}</span><span class="tl">${label}</span>`; $(id).onclick = (e) => { e.preventDefault(); initAudio(); sfx('click'); fn(); tbarUpdate(); }; };
+tbBtn('tb-army', '⚔', KA.tbar.army, () => { // all soldiers on screen; tap again: every soldier you can see
+  const mil = (e) => e.k === 'u' && e.owner === S.me && e.type !== 'villager' && UNITS[e.type] && UNITS[e.type].atk > 0;
+  const scr = onScreen().filter(mil), all = [...S.ents.values()].filter(mil);
+  const again = scr.length && scr.every(e => S.sel.has(e.id)) && S.sel.size === scr.length;
+  S.sel.clear(); for (const e of (again ? all : scr)) S.sel.add(e.id);
+  if (!S.sel.size) toast(KA.tbar.noArmy); updatePanel(true);
+});
+tbBtn('tb-idle', '💤', KA.tbar.idle, () => idleJump(0));
+tbBtn('tb-box', '⬚', KA.tbar.box, () => { S.boxMode = !S.boxMode; S.amove = false; if (S.boxMode) toast(KA.tbar.boxHint); });
+tbBtn('tb-amove', '➹', KA.tbar.amove, () => { S.amove = !S.amove; S.boxMode = false; if (S.amove) toast(KA.tbar.amoveHint); });
+tbBtn('tb-stop', '✋', KA.tbar.stop, () => { const u = selectedOwn().filter(e => e.k === 'u'); if (u.length) send({ t: 'stop', ids: u.map(e => e.id) }); });
+tbBtn('tb-home', '🏠', KA.tbar.home, () => { if (S.home) centerOn(S.home[0] + 1.5, S.home[1] + 1.5); });
+tbBtn('tb-map', '🗺', KA.tbar.map, () => document.body.classList.toggle('bigmap'));
+tbBtn('tb-clear', '✕', KA.tbar.clear, () => { S.sel.clear(); S.amove = false; updatePanel(true); });
+setInterval(() => { if (TOUCH && S.joined) tbarUpdate(); }, 400);
+$('drawer-handle').onclick = () => { document.body.classList.toggle('drawer-open'); sfx('click'); };
+{ let y0 = 0; $('drawer-handle').addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
+  $('drawer-handle').addEventListener('touchend', e => { const dy = e.changedTouches[0].clientY - y0; if (dy < -25) document.body.classList.add('drawer-open'); else if (dy > 25) document.body.classList.remove('drawer-open'); }, { passive: true }); }
+
 // fullscreen + landscape (phones)
 $('btn-full').onclick = async () => {
   try {
@@ -680,16 +724,39 @@ function toast(text, kind = '', onClick = null) {
   setTimeout(() => d.classList.add('out'), 2600); setTimeout(() => d.remove(), 3200);
   while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
 }
-function addChat(from, color, text, pid) {
-  const d = document.createElement('div');
+// chat with three channels: all / team / private (/w name text)
+S.chatCh = 'all'; S.chatUnread = { team: 0, pm: 0 }; S.pmWith = '';
+function addChat(from, color, text, pid, ch = 'all', to = '') {
+  const d = document.createElement('div'); d.dataset.ch = ch; d.className = 'cm-' + ch;
+  if (ch !== 'all') { const tag = document.createElement('span'); tag.className = 'ctag'; tag.textContent = ch === 'team' ? KA.chat.teamTag : (pid === S.me ? `→ ${to}` : KA.chat.pmTag); d.appendChild(tag); }
   const n = document.createElement('b'); n.style.color = color; const pp = pid && S.players.get(pid);
   if (pp) { n.innerHTML = nameHtml(pp) + ': '; } else n.textContent = from + ': ';
   d.appendChild(n); d.appendChild(document.createTextNode(text));
+  if (ch === 'pm' && pid !== S.me) { S.pmWith = from; n.style.cursor = 'pointer'; }
+  n.onclick = () => { if (pid && pid !== S.me) { setChatCh('pm'); S.pmWith = from; $('chat-input').value = ''; $('chat-input').placeholder = KA.chat.to.replace('{n}', from); $('chat-input').focus(); } };
+  d.style.display = S.chatCh === 'all' || S.chatCh === ch ? '' : 'none';
   $('chat-log').appendChild(d);
-  while ($('chat-log').children.length > 30) $('chat-log').firstChild.remove();
+  while ($('chat-log').children.length > 60) $('chat-log').firstChild.remove();
   $('chat-log').scrollTop = 1e6;
+  if (ch !== 'all' && S.chatCh !== ch && pid !== S.me) { S.chatUnread[ch]++; chatTabs(); }
   sfx('chat');
 }
+function chatTabs() {
+  document.querySelectorAll('.chat-tabs [data-ch]').forEach(b => { const ch = b.dataset.ch, n = S.chatUnread[ch] || 0; b.classList.toggle('on', ch === S.chatCh); b.innerHTML = KA.chat.tabs[ch] + (n ? ` <i>${n}</i>` : ''); });
+}
+function setChatCh(ch) {
+  S.chatCh = ch; S.chatUnread[ch] = 0; chatTabs();
+  for (const d of $('chat-log').children) d.style.display = ch === 'all' || d.dataset.ch === ch ? '' : 'none';
+  $('chat-input').placeholder = ch === 'team' ? KA.chat.teamPh : ch === 'pm' ? (S.pmWith ? KA.chat.to.replace('{n}', S.pmWith) : KA.chat.pmPh) : KA.chatPh;
+  $('chat-log').scrollTop = 1e6;
+}
+function sendChat(v) {
+  const w = /^\/(w|მ)\s+(\S+)\s+(.+)$/.exec(v); // "/w name text" works from any tab
+  if (w) { S.pmWith = w[2]; send({ t: 'chat', ch: 'pm', to: w[2], text: w[3] }); return; }
+  if (S.chatCh === 'pm') { if (!S.pmWith) { toast(KA.chat.pmPh, 'warn'); return; } send({ t: 'chat', ch: 'pm', to: S.pmWith, text: v }); return; }
+  send({ t: 'chat', ch: S.chatCh, text: v });
+}
+document.querySelectorAll('.chat-tabs [data-ch]').forEach(b => b.onclick = (e) => { e.preventDefault(); setChatCh(b.dataset.ch); $('chat-input').focus(); });
 const fmtTime = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
   return d ? `${d}${KA.days} ${h}${KA.hours}` : h ? `${h}${KA.hours} ${m}${KA.mins}` : `${m}:${String(s % 60).padStart(2, '0')}`;
@@ -1243,6 +1310,7 @@ const mmJump = (e) => centerOn(...mmLocal(e));
 mmCv.addEventListener('mousedown', e => { if (e.button === 2) { const own = selectedOwn().filter(u => u.k === 'u'); const [x, y] = mmLocal(e); if (own.length) send({ t: 'rc', ids: own.map(u => u.id), x, y }); return; } mmDown = true; mmJump(e); });
 mmCv.addEventListener('contextmenu', e => e.preventDefault());
 mmCv.addEventListener('touchstart', e => { e.preventDefault(); initAudio(); mmJump(e.touches[0]); }, { passive: false });
+mmCv.addEventListener('touchend', () => { if (document.body.classList.contains('bigmap')) setTimeout(() => document.body.classList.remove('bigmap'), 150); });
 mmCv.addEventListener('touchmove', e => { e.preventDefault(); mmJump(e.touches[0]); }, { passive: false });
 addEventListener('mousemove', e => { if (mmDown) mmJump(e); });
 addEventListener('mouseup', () => { mmDown = false; });
@@ -1292,6 +1360,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
   R.time = now / 1000;
   if (S.joined) {
+    if (S.camV) { S.cam.x += S.camV[0] * dt; S.cam.y += S.camV[1] * dt; const k = Math.pow(0.04, dt); S.camV[0] *= k; S.camV[1] *= k; clampCam(); if (Math.hypot(S.camV[0], S.camV[1]) < 20) S.camV = null; }
     // camera pan
     const sp = 900 * dt / S.cam.z;
     const edge = mouse.over && !TOUCH;
@@ -1588,7 +1657,7 @@ document.title = KA.title;
 $('defeat-title').textContent = KA.defeated; $('defeat-sub').textContent = KA.defeatedSub; $('respawn').textContent = KA.respawn; $('rotate-text').textContent = KA.rotate; $('rotate-ok').textContent = KA.rotateOk;
 $('board-title').textContent = KA.leaderboard; $('help-title').textContent = KA.helpTitle;
 $('board-head').innerHTML = `<tr><th>#</th><th></th><th>${KA.glory}</th><th title="${KA.townhalls}">${KA.cities}</th><th title="${KA.destroyed}">${KA.kills}</th></tr>`;
-$('chat-input').placeholder = KA.chatPh;
+$('chat-input').placeholder = KA.chatPh; chatTabs();
 $('btn-surrender').title = KA.surrenderSub;
 $('surrender-title').textContent = `${KA.surrender} — ${KA.surrenderSub}`; $('surrender-text').textContent = KA.surrenderAsk;
 $('surrender-yes').textContent = KA.surrenderYes; $('surrender-no').textContent = KA.surrenderNo;
