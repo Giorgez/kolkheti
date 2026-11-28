@@ -1,5 +1,5 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, FLOWERS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, FLOWERS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS, COLORS } from '/defs.js';
 import { KA } from './ka.js';
 import { applyTexts, applyDom, t } from './i18n.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
@@ -133,6 +133,10 @@ function onMsg(m) {
     case 'seeAll': S.seeAll = !!m.v; updateFog(); toast(S.seeAll ? KA.adm.seeOn : KA.adm.seeOff); break;
     case 'mkt': S.mkt = m; renderMarket(); break;
     case 'box': renderBoxes(m.pick, m.bt); break;
+    case 'rooms': S.rooms = m.list; if (S.mView === 'list') renderMatches(); break;
+    case 'room': onRoom(m); break;
+    case 'mEnd': onMatchEnd(m.res); break;
+    case 'mAdm': renderAdmMatches(m.list); break;
     case 'shopNews': onShopNews(m); break;
     case 'annNew': toast('📣 ' + m.n, 'warn'); if (S.adm && S.adm.tab === 'shop') send({ t: 'adm', a: 'shopList' }); break;
     case 'shopAdm': onShopAdm(m); break;
@@ -208,6 +212,9 @@ function onInit(m) {
   if (m.donateUrl) S.donateUrl = m.donateUrl;
   S.invSpots = m.inv ? m.inv.spots : null; S.invRegion = m.inv ? m.inv.region : null;
   S.me = m.you; S.token = m.token; S.name = m.name; S.joined = true;
+  S.match = m.match || null; S.mt = S.match; S.cityOwner = []; S.bs = null; S.dead = 0; S.insp = null; S.pings = []; S.mOutSeen = false;
+  document.body.classList.toggle('in-match', !!S.match); $('defeat').classList.add('hidden'); $('mres').classList.add('hidden'); updateMatchBar();
+  if (S.match) { closeOverlays(); toast(KA.mt.mode[S.match.mode] + ' — ' + KA.mt.modeSub[S.match.mode], 'big'); }
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
   S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; nameGeo(S.cities, S.regions); S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
@@ -223,7 +230,7 @@ function onInit(m) {
   $('login').classList.add('hidden');
   $('hud').classList.remove('hidden');
   if (S.home) centerOn(S.home[0], S.home[1]);
-  updatePanel();
+  updatePanel(true);
 }
 
 function setPlayers(list) {
@@ -246,7 +253,8 @@ function onSnap(m) {
   if (m.inv && S.lastInvite !== m.inv) { S.lastInvite = m.inv; toast(`${KA.invited} ${m.inv}`, 'big'); sfx('bell'); $('btn-team').classList.add('hot'); }
   if (m.nh) toast(KA.hunted.replace('{n}', m.nh));
   if (m.tk) { S.tech = new Set(m.tk.filter(i => i >= 0).map(i => TECH_LIST[i])); S.researching = new Set(m.tk.filter(i => i < 0).map(i => TECH_LIST[-1 - i])); }
-  if (m.dead !== S.dead) { S.dead = m.dead; $('defeat').classList.toggle('hidden', !S.dead); }
+  if (m.mt) { S.mt = m.mt; updateMatchBar(); }
+  if (m.dead !== S.dead) { S.dead = m.dead; if (S.match) { if (S.dead && !S.mOutSeen) { S.mOutSeen = true; $('defeat').classList.remove('hidden'); } } else $('defeat').classList.toggle('hidden', !S.dead); matchDefeatTexts(); }
   if (m.pl) setPlayers(m.pl);
   if (m.co) S.cityOwner = m.co;
   if (m.mm) S.mm = m.mm;
@@ -870,7 +878,7 @@ function updatePanel(force) {
   panelKey = key;
   const info = $('info'), act = $('actions');
   info.innerHTML = ''; act.innerHTML = '';
-  if (!sel.length) { info.innerHTML = `<div class="hint">${TOUCH ? KA.touchTips : KA.tips}</div>`; return; }
+  if (!sel.length) { info.innerHTML = `<div class="hint">${S.match ? `<b>${KA.mt.mode[S.match.mode]}</b> — ${KA.mt.modeSub[S.match.mode]}<br>` : ''}${TOUCH ? KA.touchTips : S.match ? '' : KA.tips}</div>`; return; }
   if (TOUCH) setTimeout(() => { const x = document.createElement('button'); x.className = 'desel'; x.textContent = '✕'; x.onclick = () => { S.sel.clear(); S.build = null; S.touchGhost = null; updatePanel(true); }; info.prepend(x); });
   if (sel.length === 1) {
     const e = sel[0], p = S.players.get(e.owner) || { name: '?', color: '#888' };
@@ -1027,7 +1035,7 @@ function icon(type) {
 }
 
 // leaderboard / help / login
-function closeOverlays() { for (const id of ['board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg', 'ideas']) $(id).classList.add('hidden'); hideTip(); }
+function closeOverlays() { for (const id of ['matches', 'board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg', 'ideas']) $(id).classList.add('hidden'); hideTip(); }
 $('btn-board').onclick = () => {
   const rows = [...S.players.values()].sort((a, b) => b.glory - a.glory);
   const myTeam = S.team;
@@ -1207,6 +1215,7 @@ document.querySelectorAll('.adm-tabs [data-tab]').forEach(b => b.onclick = () =>
   document.querySelectorAll('.adm-tabs [data-tab]').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('#admin section[data-pane]').forEach(x => x.classList.toggle('hidden', x.dataset.pane !== S.adm.tab));
   if (S.adm.tab === 'players' || S.adm.tab === 'server') send({ t: 'adm', a: 'players' });
+  if (S.adm.tab === 'server') send({ t: 'adm', a: 'mAdm' });
   if (S.adm.tab === 'shop') { send({ t: 'adm', a: 'reqs' }); send({ t: 'adm', a: 'shopList' }); }
   if (S.adm.tab === 'loot') send({ t: 'adm', a: 'lootList' });
   if (S.adm.tab === 'ideas') send({ t: 'adm', a: 'suggAll' });
@@ -1589,7 +1598,7 @@ function openGeorgia() {
   };
 }
 document.querySelectorAll('.close').forEach(b => b.onclick = closeOverlays);
-$('respawn').onclick = () => send({ t: 'respawn' });
+$('respawn').onclick = () => { if (S.match) { $('defeat').classList.add('hidden'); return; } send({ t: 'respawn' }); };
 $('btn-surrender').onclick = () => { initAudio(); sfx('click'); $('surrender').classList.remove('hidden'); };
 $('surrender-no').onclick = () => { $('surrender').classList.add('hidden'); sfx('ack'); };
 $('surrender-yes').onclick = () => { $('surrender').classList.add('hidden'); send({ t: 'surrender' }); sfx('surrender'); voice('surrender'); S.sel.clear(); };
@@ -1684,8 +1693,13 @@ function fogTransform() {
   return [HW * (ax - bx), HH * (ax + bx), HW * (ay - by), HH * (ay + by), HW * (a0 - b0), HH * (a0 + b0)];
 }
 function drawFog(g) {
-  if (!fogCv || S.seeAll) return;
-  g.save(); g.transform(...fogTransform()); g.imageSmoothingEnabled = true; g.drawImage(fogCv, 0, 0); g.restore();
+  if (fogCv && !S.seeAll) { g.save(); g.transform(...fogTransform()); g.imageSmoothingEnabled = true; g.drawImage(fogCv, 0, 0); g.restore(); }
+  if (S.match && S.mt && S.mt.hill) { // king of the hill: the ring on the ground
+    const [hx, hy, hr] = S.mt.hill, col = S.mt.holder === S.mt.me ? '80,220,90' : S.mt.holder && S.mt.holder !== 'contested' ? '230,70,60' : '255,215,90';
+    g.lineWidth = 3 / S.cam.z; g.strokeStyle = `rgba(${col},${0.55 + 0.3 * Math.sin(performance.now() / 300)})`; g.fillStyle = `rgba(${col},0.10)`; g.beginPath();
+    for (let k = 0; k <= 48; k++) { const a = k / 48 * Math.PI * 2, [px, py] = iso(hx + Math.cos(a) * hr, hy + Math.sin(a) * hr); k ? g.lineTo(px, py) : g.moveTo(px, py); }
+    g.fill(); g.stroke();
+  }
 }
 function buildMinimapBase() {
   mmBase = document.createElement('canvas'); mmBase.width = S.W; mmBase.height = S.H;
@@ -1737,6 +1751,7 @@ function drawMinimap() {
   { const seen = new Set(), b = S.mm.b || []; // own flags on the minimap (shop item)
     for (let i = 0; i < b.length; i += 3) { const o = S.players.get(b[i + 2]); if (!o || !o.look || !o.look.mm || seen.has(o.id)) continue; seen.add(o.id); const [x, y] = mmPt(b[i], b[i + 1]); mmG.strokeStyle = '#000'; mmG.lineWidth = 1; mmG.beginPath(); mmG.moveTo(x, y); mmG.lineTo(x, y - 9); mmG.stroke(); mmG.fillStyle = o.color; mmG.fillRect(x, y - 9, 7, 5); mmG.strokeRect(x, y - 9, 7, 5); } }
   if (S.invSpots) for (const [sx, sy] of S.invSpots) { const [x, y] = mmPt(sx, sy); mmG.fillStyle = '#ff3030'; mmG.strokeStyle = '#000'; mmG.lineWidth = 1; mmG.beginPath(); mmG.moveTo(x, y - 5); mmG.lineTo(x + 4, y + 3); mmG.lineTo(x - 4, y + 3); mmG.closePath(); mmG.fill(); mmG.stroke(); }
+  if (S.match && S.mt && S.mt.hill) { const [x, y] = mmPt(S.mt.hill[0], S.mt.hill[1]); mmG.strokeStyle = '#ffd84a'; mmG.lineWidth = 2; mmG.beginPath(); mmG.arc(x, y, 5, 0, Math.PI * 2); mmG.stroke(); mmG.fillStyle = '#ffd84a'; mmG.fillRect(x - 1, y - 1, 2, 2); }
   for (const p of S.pings) { const [x, y] = mmPt(p.x, p.y); mmG.strokeStyle = `rgba(255,60,60,${1 - (now - p.t) / 4000})`; mmG.lineWidth = 2; mmG.beginPath(); mmG.arc(x, y, 4 + ((now - p.t) / 120) % 10, 0, 7); mmG.stroke(); }
   const cs = [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]].map(([x, y]) => mmPt(...screenToTile(x, y)));
   mmG.strokeStyle = '#fff'; mmG.lineWidth = 1; mmG.beginPath();
@@ -2194,7 +2209,7 @@ function staticTexts() {
   $('region-label').textContent = KA.regionLabel; $('region').title = KA.regionHint;
   $('r-pop').parentElement.title = KA.pop; $('r-glory').parentElement.title = KA.glory;
   'fwgs'.split('').forEach(k => { $('ri-' + k).parentElement.title = KA.res[k]; });
-  for (const k of ['gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) $('btn-' + k).querySelector('.mlbl').textContent = KA.menu[k];
+  for (const k of ['matches', 'gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) $('btn-' + k).querySelector('.mlbl').textContent = KA.menu[k];
   $('coin-pill').title = KA.coin.title;
   $('chat-x').title = KA.chatClose; $('panel-toggle').title = KA.panelToggle; $('chat-input').placeholder = KA.chatPh;
 }
@@ -2202,7 +2217,7 @@ chatTabs();
 'fwgs'.split('').forEach(k => { $('ri-' + k).innerHTML = ico(k); });
 $('ri-pop').innerHTML = ico('pop'); $('ri-glory').innerHTML = ico('glory'); $('ri-shield').innerHTML = ico('shield'); $('ri-hour').innerHTML = ico('hourglass');
 // main menu: one big button in the top bar opens a grid of illustrated tiles
-for (const k of ['gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
+for (const k of ['matches', 'gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
   $('btn-' + k).innerHTML = `<img src="${menuArt(k)}" alt=""><span class="mlbl"></span><span class="mstate"></span>`;
 }
 $('btn-menu').onclick = () => { initAudio(); sfx('click'); if ($('menu').classList.contains('hidden')) openDlg('menu'); else closeOverlays(); };
@@ -2214,6 +2229,129 @@ S.suggKind = 'idea'; $('sg-note').textContent = KA.sugg.reward;
 const sgKind = (k) => { S.suggKind = k; $('sg-idea').classList.toggle('on', k === 'idea'); $('sg-bug').classList.toggle('on', k === 'bug'); $('sg-note').textContent = k === 'bug' ? KA.sugg.bugNote : KA.sugg.reward; };
 $('sg-idea').onclick = () => sgKind('idea'); $('sg-bug').onclick = () => sgKind('bug');
 $('sg-send').onclick = () => { const text = $('sg-text').value.trim(); if (text.length < 8) { toast(KA.err.suggShort, 'warn'); return; } send({ t: 'sugg', kind: S.suggKind, text }); $('sg-text').value = ''; toast(KA.sugg.sent); };
+
+// ---------------- custom games (მატჩები) ----------------
+S.mView = 'list'; S.rooms = []; S.room = null;
+const REGION_IDS = () => Object.keys(KA.regions);
+const opt = (v, label, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${esc(label)}</option>`;
+const mModeLbl = (k) => KA.mt.mode[k] || k;
+const mRegionLbl = (k) => k === 'all' ? KA.mt.allMap : KA.regions[k] || k;
+function openMatches() { initAudio(); openDlg('matches'); if (S.match) { S.mView = 'in'; renderMatches(); return; } S.mView = S.room ? 'room' : 'list'; send({ t: 'mRoom' }); send({ t: 'mList' }); renderMatches(); }
+$('btn-matches').onclick = openMatches;
+function onRoom(m) {
+  if (m.kicked) toast(KA.mt.kicked, 'warn');
+  S.room = m.room;
+  if (!S.room && S.mView === 'room') S.mView = 'list';
+  if (S.room && S.room.state === 'lobby') S.mView = 'room';
+  if (!$('matches').classList.contains('hidden')) { if (S.mView === 'list') send({ t: 'mList' }); renderMatches(); }
+}
+function settingsForm(set, editable) {
+  const P = { res: ['low', 'normal', 'high', 'vhigh'], gather: [1, 2, 3], units: [50, 100, 200], blds: [50, 150, 300], time: [20, 30, 45], slots: [2, 3, 4, 5, 6] };
+  const dis = editable ? '' : ' disabled';
+  const row = (k, html) => `<label class="mf"><span>${KA.mt.f[k]}</span>${html}</label>`;
+  return `<div class="mform">
+    ${row('mode', `<select data-k="mode"${dis}>${Object.keys(KA.mt.mode).map(k => opt(k, mModeLbl(k), set.mode)).join('')}</select>`)}
+    <div class="muted mf-sub">${KA.mt.modeSub[set.mode] || ''}</div>
+    ${row('region', `<select data-k="region"${dis}>${opt('all', KA.mt.allMap, set.region)}${REGION_IDS().map(k => opt(k, KA.regions[k], set.region)).join('')}</select>`)}
+    ${row('res', `<select data-k="res"${dis}>${P.res.map(k => opt(k, KA.mt.res[k], set.res)).join('')}</select>`)}
+    ${row('gather', `<select data-k="gather"${dis}>${P.gather.map(k => opt(k, '×' + k, set.gather)).join('')}</select>`)}
+    ${row('units', `<select data-k="units"${dis}>${P.units.map(k => opt(k, k, set.units)).join('')}</select>`)}
+    ${row('blds', `<select data-k="blds"${dis}>${P.blds.map(k => opt(k, k, set.blds)).join('')}</select>`)}
+    ${row('time', `<select data-k="time"${dis}>${P.time.map(k => opt(k, t('mt.min', { n: k }), set.time)).join('')}</select>`)}
+    ${row('slots', `<select data-k="slots"${dis}>${P.slots.map(k => opt(k, k, set.slots)).join('')}</select>`)}
+    ${set.mode === 'boss' ? '' : row('teams', `<select data-k="teams"${dis}>${opt('0', KA.mt.ffa, set.teams ? 1 : 0)}${opt('1', KA.mt.f.teams, set.teams ? 1 : 0)}</select>`)}
+  </div>`;
+}
+function readForm(root) { const o = {}; root.querySelectorAll('[data-k]').forEach(el => { const k = el.dataset.k; o[k] = k === 'teams' ? el.value === '1' : ['gather', 'units', 'blds', 'time', 'slots'].includes(k) ? +el.value : el.value; }); return o; }
+function renderMatches() {
+  const b = $('m-body'); if (!b) return;
+  if (S.match) { b.innerHTML = `<p>${KA.mt.inMatch}: <b>${mModeLbl(S.match.mode)}</b></p><button class="secondary" id="m-quit">${KA.mt.leave}</button>`; $('m-quit').onclick = () => { if (confirm(KA.surrenderSub)) send({ t: 'mLeave' }); closeOverlays(); }; return; }
+  if (S.mView === 'create') {
+    const set = S.mDraft || (S.mDraft = { mode: 'conquest', region: 'imereti', res: 'normal', gather: 1, units: 200, blds: 300, time: 30, slots: 4, teams: false });
+    b.innerHTML = `<button class="secondary small" id="m-back">${KA.mt.back}</button>
+      <label class="mf"><span>${KA.mt.name}</span><input id="m-name" maxlength="30" value="${esc(set.name || S.name || '')}"></label>
+      ${settingsForm(set, true)}
+      <label class="mf"><span>${KA.mt.pass}</span><input id="m-pass" maxlength="20" value=""></label>
+      <button class="primary wide" id="m-make">${KA.mt.make}</button>`;
+    b.querySelectorAll('[data-k]').forEach(el => el.onchange = () => { Object.assign(set, readForm(b)); set.name = $('m-name').value; renderMatches(); });
+    $('m-back').onclick = () => { S.mView = 'list'; renderMatches(); };
+    $('m-make').onclick = () => { Object.assign(set, readForm(b)); send({ t: 'mCreate', s: { ...set, name: $('m-name').value, pass: $('m-pass').value } }); sfx('click'); };
+    return;
+  }
+  if (S.mView === 'room' && S.room) {
+    const r = S.room, me = r.players.find(x => x.pid === S.me) || {}, amHost = r.host === S.me;
+    const used = new Set(r.players.filter(x => x !== me).map(x => x.color));
+    b.innerHTML = `<div class="mroom-head"><b>${esc(r.set.name || '')}</b> <span class="pill">${KA.mt.code}: <b id="m-code">${r.code}</b></span> <button class="secondary small" id="m-copy">${KA.mt.copy}</button></div>
+      <h3>${KA.mt.players} (${r.players.length}/${r.set.slots})</h3>
+      <div class="mplayers">${r.players.map(x => `<div class="mpl"><i class="sw" style="background:${x.color}"></i><b>${esc(x.name)}</b>${x.pid === r.host ? ` <em>${KA.mt.host}</em>` : ''}
+        ${r.set.teams && r.set.mode !== 'boss' ? `<span class="pill">${t('mt.teamN', { n: x.team || 1 })}</span>` : ''}
+        <span class="mrd ${x.ready || x.pid === r.host ? 'on' : ''}">${x.ready || x.pid === r.host ? KA.mt.isReady : KA.mt.waiting}</span>
+        ${amHost && x.pid !== r.host ? `<button class="secondary small" data-kick="${x.pid}">${KA.mt.kick}</button>` : ''}</div>`).join('')}</div>
+      <div class="mme"><span>${KA.mt.colour}:</span> ${COLORS.slice(0, 12).map(c => `<button class="swb${c === me.color ? ' on' : ''}" data-col="${c}" style="background:${c}"${used.has(c) ? ' disabled' : ''}></button>`).join('')}
+        ${r.set.teams && r.set.mode !== 'boss' ? ` <span>${KA.mt.team}:</span> <select id="m-team">${[1, 2, 3].map(n => opt(n, t('mt.teamN', { n }), me.team || 1)).join('')}</select>` : ''}</div>
+      <h3>${KA.mt.settings}</h3>${amHost ? '' : `<div class="muted">${KA.mt.onlyHost}</div>`}
+      <div id="m-set">${settingsForm(r.set, amHost)}</div>
+      <div class="adm-row">${amHost ? `<button class="primary" id="m-start">${KA.mt.start}</button>` : `<button class="${me.ready ? 'secondary' : 'primary'}" id="m-ready">${me.ready ? KA.mt.notReady : KA.mt.ready}</button>`}<button class="secondary" id="m-leave">${KA.mt.leave}</button></div>`;
+    $('m-copy').onclick = () => { try { navigator.clipboard.writeText(r.code); toast(KA.mt.copied); } catch { } };
+    b.querySelectorAll('[data-col]').forEach(x => x.onclick = () => send({ t: 'mMe', f: { color: x.dataset.col } }));
+    b.querySelectorAll('[data-kick]').forEach(x => x.onclick = () => send({ t: 'mKick', pid: +x.dataset.kick }));
+    if ($('m-team')) $('m-team').onchange = () => send({ t: 'mMe', f: { team: +$('m-team').value } });
+    if (amHost) $('m-set').querySelectorAll('[data-k]').forEach(el => el.onchange = () => send({ t: 'mSet', s: readForm($('m-set')) }));
+    if ($('m-ready')) $('m-ready').onclick = () => { send({ t: 'mMe', f: { ready: !me.ready } }); sfx('click'); };
+    if ($('m-start')) $('m-start').onclick = () => { send({ t: 'mStart' }); sfx('click'); };
+    $('m-leave').onclick = () => { send({ t: 'mLeave' }); S.room = null; S.mView = 'list'; send({ t: 'mList' }); renderMatches(); };
+    return;
+  }
+  const list = S.rooms || [];
+  b.innerHTML = `<p class="muted">${KA.mt.sub}</p>
+    <div class="adm-row"><button class="primary" id="m-new">${KA.mt.create}</button><input id="m-code-in" maxlength="8" placeholder="${KA.mt.code}" style="width:110px"><button class="secondary" id="m-join">${KA.mt.join}</button><button class="secondary small" id="m-ref">${KA.mt.refresh}</button></div>
+    <div class="mrooms">${list.length ? list.map(r => `<div class="mroom"><b>${esc(r.name)}</b> ${r.lock ? KA.mt.locked : ''}<span class="muted">${mModeLbl(r.mode)} · ${esc(mRegionLbl(r.region))} · ${t('mt.min', { n: r.time })}</span>
+      <span class="pill">${r.n}/${r.slots}</span>${r.state === 'run' ? `<span class="pill">${KA.mt.running}</span>` : `<button class="secondary small" data-join="${r.id}" data-lock="${r.lock ? 1 : 0}"${r.n >= r.slots ? ' disabled' : ''}>${KA.mt.join}</button>`}</div>`).join('') : `<div class="muted">${KA.mt.empty}</div>`}</div>`;
+  $('m-new').onclick = () => { S.mView = 'create'; renderMatches(); };
+  $('m-ref').onclick = () => send({ t: 'mList' });
+  $('m-join').onclick = () => { const code = $('m-code-in').value.trim().toUpperCase(); if (code) send({ t: 'mJoin', code, pass: '' }); };
+  b.querySelectorAll('[data-join]').forEach(x => x.onclick = () => { const pass = x.dataset.lock === '1' ? prompt(KA.mt.passAsk) : ''; if (pass === null) return; send({ t: 'mJoin', code: +x.dataset.join, pass }); });
+}
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function sideName(side, name) { return side[0] === 't' ? t('mt.teamN', { n: side.slice(1) }) : name; }
+function updateMatchBar() {
+  const el = $('mbar'); const m = S.match ? S.mt : null;
+  el.classList.toggle('hidden', !m); if (!m) return;
+  let hill = '';
+  if (m.mode === 'hill') {
+    const st = !m.holder ? KA.mt.hillFree : m.holder === 'contested' ? KA.mt.hillFight : m.holder === m.me ? KA.mt.hillYou : sideName(m.holder, (m.sides.find(x => x[0] === m.holder) || [])[1] || '');
+    const mine = (m.holds || {})[m.me] || 0, best = Math.max(0, ...Object.values(m.holds || {}));
+    hill = `<div>${KA.mt.hill}: <b>${esc(st)}</b> · ${KA.mt.you} ${mmss(mine)} / ${mmss(m.need)}${best > mine ? ` · max ${mmss(best)}` : ''}</div>`;
+  }
+  const seen = new Set(), sides = m.sides.filter(x => !seen.has(x[0]) && seen.add(x[0]));
+  const sc = m.mode === 'boss' ? '' : `<div class="msides">${sides.map(x => { const tot = m.sides.filter(y => y[0] === x[0]).reduce((a, y) => a + y[3], 0), out = m.sides.filter(y => y[0] === x[0]).every(y => y[4]); return `<span class="${out ? 'out' : ''}${x[0] === m.me ? ' me' : ''}"><i class="sw" style="background:${x[2]}"></i>${esc(sideName(x[0], x[1]))} <b>${tot}</b></span>`; }).join('')}</div>`;
+  el.innerHTML = `<div><b>${mModeLbl(m.mode)}</b> · ${KA.mt.left} <b>${mmss(m.left || 0)}</b></div>${hill}${sc}`;
+}
+setInterval(() => { if (S.match && S.mt && S.mt.left > 0) { S.mt.left--; updateMatchBar(); } }, 1000);
+function matchDefeatTexts() {
+  $('defeat-title').textContent = S.match ? KA.mt.outTitle : KA.defeated; $('defeat-sub').textContent = S.match ? KA.mt.outSub : KA.defeatedSub; $('respawn').textContent = S.match ? KA.mt.watch : KA.respawn;
+  let q = $('defeat-world'); if (!q) { q = document.createElement('button'); q.id = 'defeat-world'; q.className = 'secondary'; q.style.marginLeft = '8px'; $('respawn').after(q); q.onclick = () => { send({ t: 'mLeave' }); }; }
+  q.textContent = KA.mt.toWorld; q.classList.toggle('hidden', !S.match);
+}
+function onMatchEnd(res) {
+  if (!res) return;
+  const me = res.rows.find(x => x.name === S.name), won = res.rows.filter(x => x.won);
+  sfx(me && me.won ? 'victory' : 'error');
+  $('defeat').classList.add('hidden');
+  const C = KA.mt.col;
+  $('mres-body').innerHTML = `<h3>${me ? (me.won ? KA.mt.win : won.length ? KA.mt.lose : KA.mt.draw) : ''}</h3><p>${KA.mt.why[res.why] || ''}${won.length ? ' · ' + t('mt.winner', { n: esc(won.map(x => x.name).join(', ')) }) : ''} · ${t('mt.minutes', { n: res.min })}</p>
+    <table class="mtable"><tr><th>${C.name}</th><th>${C.kills}</th><th>${C.lost}</th><th>${C.built}</th><th>${C.res}</th><th>${C.score}</th></tr>
+    ${res.rows.slice().sort((a, b) => b.won - a.won || b.score - a.score).map(x => `<tr class="${x.won ? 'won' : ''}"><td><i class="sw" style="background:${x.color}"></i>${x.won ? '🏆 ' : ''}${esc(x.name)}${x.team ? ` (${t('mt.teamN', { n: x.team })})` : ''}</td><td>${x.kills}</td><td>${x.lost}</td><td>${x.built}</td><td>${x.res}</td><td><b>${x.score}</b></td></tr>`).join('')}</table>
+    ${me ? `<p class="muted">${t('mt.myWins', { n: me.wins })}</p>` : ''}`;
+  $('mres').classList.remove('hidden');
+  S.room = null; S.mView = 'list';
+}
+$('mres-back').onclick = () => { $('mres').classList.add('hidden'); send({ t: 'mBack' }); };
+function renderAdmMatches(list) {
+  const el = $('adm-matches'); if (!el) return;
+  el.innerHTML = list.length ? list.map(r => `<div class="adm-row"><b>${esc(r.name)}</b> <span class="muted">${mModeLbl(r.mode)} · ${esc(mRegionLbl(r.region))} · ${r.n}/${r.slots} · ${r.state === 'run' ? KA.mt.running : KA.mt.open}</span><button class="danger-btn small" data-mclose="${r.id}">${KA.mt.close}</button></div>`).join('') : `<div class="muted">${KA.mt.admNone}</div>`;
+  el.querySelectorAll('[data-mclose]').forEach(b => b.onclick = () => { if (confirm(KA.mt.close + '?')) send({ t: 'adm', a: 'mClose', id: +b.dataset.mclose }); });
+}
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
 setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);

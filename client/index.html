@@ -72,6 +72,7 @@
       <button class="close">✕</button>
       <div class="menu-head"><h2 id="menu-title"></h2><div class="pill"><span id="ri-hour"></span> <span id="wipe-l"></span> <b id="wipe-t"></b></div></div>
       <div class="menu-grid">
+        <button id="btn-matches" class="mtile"></button>
         <button id="btn-gift" class="mtile hot"></button>
         <button id="btn-shop" class="mtile"></button>
         <button id="btn-ideas" class="mtile"></button>
@@ -123,6 +124,7 @@
   <div id="decay" class="hidden"></div>
   <div id="ann" class="hidden"></div>
   <div id="event-hud" class="hidden"></div>
+  <div id="mbar" class="hidden"></div>
   <div id="chat">
     <button id="chat-x" class="chat-x"></button>
     <div class="chat-tabs"><button data-ch="all" class="on"></button><button data-ch="team"></button><button data-ch="pm"></button></div>
@@ -283,8 +285,23 @@
       <section data-pane="server" class="hidden">
         <div class="adm-row"><input id="adm-text" maxlength="200" placeholder="" data-tp="ui.adm-text_placeholder"><button id="adm-ann" data-t="ui.adm-ann"></button></div>
         <div id="adm-status" class="adm-status"></div>
+        <h3 data-t="mt.adm"></h3><div id="adm-matches"></div>
         <div class="adm-row"><button id="adm-see" class="secondary" data-t="ui.adm-see"></button><button id="adm-save" class="secondary" data-t="ui.adm-save"></button><button id="adm-restart" class="secondary" data-t="ui.adm-restart"></button><button id="adm-wipe" class="danger-btn" data-t="ui.adm-wipe"></button></div>
       </section>
+    </div>
+  </div>
+  <div id="matches" class="overlay hidden">
+    <div class="card wide-card">
+      <button class="close">✕</button>
+      <h2 data-t="mt.title"></h2>
+      <div id="m-body"></div>
+    </div>
+  </div>
+  <div id="mres" class="overlay hidden">
+    <div class="card center" style="max-width:640px;width:94vw">
+      <h2 data-t="mt.resTitle"></h2>
+      <div id="mres-body"></div>
+      <button id="mres-back" class="primary wide" data-t="mt.toWorld"></button>
     </div>
   </div>
   <div id="shop" class="overlay hidden">

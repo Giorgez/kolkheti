@@ -521,3 +521,25 @@ table.odds tr.tier-r td:first-child { color: #2a5fb0; } table.odds tr.tier-e td:
 .la-log { max-height: 220px; overflow-y: auto; font-size: 12px; } .la-log div { border-bottom: 1px dotted #c8a870; padding: 2px 0; }
 #la-settings label { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
 .la-rows { display: block; overflow-x: auto; max-width: 100%; } .la-rows th { padding: 3px 4px; height: auto; font-size: 12px; } .la-rows td { padding: 2px 3px; } .la-rows select { max-width: 150px; }
+
+/* custom games (მატჩები) */
+body.in-match #btn-shop, body.in-match #btn-gift, body.in-match #btn-team, body.in-match #btn-board, body.in-match #btn-ideas, body.in-match #btn-donate, body.in-match #coin-pill, body.in-match #wx-pill { display: none !important; }
+#mbar { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); z-index: 7; background: rgba(40,28,14,.92); color: #f4ead0; border: 2px solid #e8c070; border-radius: 8px; padding: 6px 12px; font-size: 13px; text-align: center; max-width: 92vw; pointer-events: none; }
+#mbar b { color: #ffd870; }
+.msides { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; margin-top: 3px; }
+.msides span.out { opacity: .45; text-decoration: line-through; } .msides span.me { font-weight: 700; }
+i.sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.4); }
+#matches .card { overflow-y: auto; }
+.mform { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin: 6px 0 10px; }
+.mf { display: flex; flex-direction: column; gap: 2px; font-size: 13px; font-weight: 700; } .mf select, .mf input { font: 15px var(--font); padding: 5px 6px; border: 1px solid #7a5530; border-radius: 5px; background: #fffaf0; }
+.mf-sub { grid-column: 1 / -1; font-size: 12.5px; }
+.mrooms { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.mroom, .mpl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; background: rgba(255,255,255,.45); border: 1px solid #c9a86a; border-radius: 6px; padding: 7px 10px; }
+.mroom .muted { flex: 1; font-size: 12.5px; }
+.mplayers { display: flex; flex-direction: column; gap: 5px; } .mpl em { font-size: 12px; color: var(--red); } .mrd { margin-left: auto; font-size: 12.5px; opacity: .7; } .mrd.on { color: #2a7a3a; opacity: 1; font-weight: 700; }
+.mme { margin: 10px 0; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.swb { width: 24px; height: 24px; border-radius: 5px; border: 2px solid rgba(0,0,0,.3); padding: 0; } .swb.on { border: 3px solid #fff; box-shadow: 0 0 0 2px #2b1d12; } .swb:disabled { opacity: .2; }
+.mroom-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+button.small { padding: 4px 10px; font-size: 13px; }
+.mtable { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 8px 0; } .mtable th, .mtable td { padding: 5px 6px; border-bottom: 1px solid #c9a86a; text-align: center; } .mtable td:first-child, .mtable th:first-child { text-align: left; } .mtable tr.won { background: rgba(255,215,90,.3); }
+@media (max-width: 600px) { .mform { grid-template-columns: 1fr; } #mbar { top: 88px; font-size: 12px; } }

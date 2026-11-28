@@ -571,7 +571,7 @@ export class Game {
   puMul(p, k) { const a = p.pu && p.pu[k]; return a && a.until > Date.now() ? 1 + a.pct / 100 : 1; }
   gatherMul(p) {
     const now = Date.now();
-    return this.puMul(p, 'gather') * ((p.festUntil || 0) > now ? 1 + (p.festPct || 10) / 100 : 1) * (this.feast && this.feast.until > now ? 1 + this.feast.pct / 100 : 1);
+    return ((this.opts && this.opts.gather) || 1) * this.puMul(p, 'gather') * ((p.festUntil || 0) > now ? 1 + (p.festPct || 10) / 100 : 1) * (this.feast && this.feast.until > now ? 1 + this.feast.pct / 100 : 1);
   }
   givePu(p, k) {
     const c = this.loot ? this.loot.pu[k] : {}; const now = Date.now();
@@ -975,6 +975,7 @@ export class Game {
     if (!BUILDINGS[b.type].tile && !WALLSET.has(b.type)) this.events.push({ e: 'built', x: b.x + b.size / 2, y: b.y + b.size / 2, o: b.owner });
     const p = this.players.get(b.owner);
     const d = BUILDINGS[b.type];
+    if (p && !d.deco) p.builtN = (p.builtN || 0) + 1;
     if (d.tile) { // the foundation becomes a road / bridge tile that everyone can use
       const i = b.y * W + b.x;
       this.removeEnt(b, 0, true);
@@ -994,7 +995,7 @@ export class Game {
   recalcPop(p) {
     let cap = 0;
     for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.progress >= 1) cap += BUILDINGS[e.type].pop || 0; }
-    p.popCap = Math.min(RULES.maxPop, cap);
+    p.popCap = Math.min((this.opts && this.opts.maxPop) || RULES.maxPop, cap); // custom games set their own unit limit
   }
 
   removeEnt(e, killerOwner = 0, quiet = false) {
@@ -1011,7 +1012,7 @@ export class Game {
       p.nb--; if (BUILDINGS[e.type].deco) p.nd = Math.max(0, (p.nd || 0) - 1); this.bset(p).delete(e.id); this.recalcPop(p);
       if (!quiet) this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2, ko: killerOwner > 0 ? killerOwner : undefined });
     } else {
-      p.pop--;
+      p.pop--; if (killerOwner > 0 && killerOwner !== e.owner) p.lost = (p.lost || 0) + 1;
       this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type, ko: killerOwner > 0 ? killerOwner : undefined });
       if (this.boss && e.owner === BOSS) { this.boss.ids.delete(e.id); if (e.id === this.boss.lord) this.boss.lordDown = killerOwner > 0 ? killerOwner : -1; }
     }
@@ -1358,7 +1359,7 @@ export class Game {
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
     if (d.shore && !this.onShore(x, y, d.size)) return { err: 'needShore' };
     if (!units.some(u => this.canReach(u, x, y, d.size))) return { err: 'noPath' }; // only when it can't be reached at all (another island)
-    if (p.nb - (p.nd || 0) >= RULES.maxBuildings) return { err: 'bldLimit' };
+    if (p.nb - (p.nd || 0) >= ((this.opts && this.opts.maxBld) || RULES.maxBuildings)) return { err: 'bldLimit' };
     const free = p.freeBuilds > 0 && !d.wall && !d.small;
     if (!free && !this.canAfford(p, d.cost)) return { err: 'noRes' };
     if (free) p.freeBuilds--;
@@ -1383,7 +1384,7 @@ export class Game {
       if (Math.abs(x - fx) > RULES.maxWallLine || Math.abs(y - fy) > RULES.maxWallLine) continue;
       if (!this.canPlaceType(type, x, y)) continue;
       if (!this.canAfford(p, d.cost)) { poor = true; break; }
-      if (p.nb - (p.nd || 0) >= RULES.maxBuildings) break;
+      if (p.nb - (p.nd || 0) >= ((this.opts && this.opts.maxBld) || RULES.maxBuildings)) break;
       placed.push(this.placeAt(p, type, x, y));
     }
     if (!placed.length) return { err: poor ? 'noRes' : 'badPlace' };

@@ -12,6 +12,7 @@ import { Texts } from './texts.js';
 import { Sounds, MAX_BYTES } from './sounds.js';
 import { Shop } from './shop.js';
 import { Loot } from './loot.js';
+import { Matches } from './matches.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 8080;
@@ -19,7 +20,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '1.4';
+const VERSION = '1.5';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -56,6 +57,7 @@ const TEXTS = await new Texts(DATA).load(); // the admin's own texts (Admin → 
 const SOUNDS = new Sounds(DATA, CLIENT); // the admin's own recordings (Admin → ხმები)
 const SHOP = new Shop(DATA); game.shop = SHOP;   // coin shop (Admin → მაღაზია)
 const LOOT = new Loot(DATA); game.loot = LOOT;   // loot boxes (Admin → ყუთები)
+const MATCHES = new Matches({ max: +process.env.MAX_MATCHES || 20 }); // custom games (მატჩები)
 if (fs.existsSync(WORLD_FILE)) {
   try { game.load(JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8'))); console.log('world loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
   catch (e) { console.error('could not load world, starting fresh', e); }
@@ -91,6 +93,10 @@ function doWipe() {
   hof.unshift({ endedAt: Date.now(), ranking });
   fs.writeFileSync(HOF_FILE, JSON.stringify(hof.slice(0, 52), null, 1));
   game.wipeAt = nextWipe();
+  { // weekly title for the most custom-game wins, then the weekly count starts again
+    const all = [...game.players.values()].filter(q => !q.sys && q.cgWeek > 0), best = Math.max(0, ...all.map(q => q.cgWeek));
+    for (const q of all) { if (q.cgWeek === best) game.giveTitle(q, 'cg_champ'); q.cgWeek = 0; }
+  }
   ranking.slice(0, 3).forEach((r, i) => { const w = game.findByName(r.name); if (w) game.giveTitle(w, 's' + (i + 1)); });
   for (const c of clients) { send(c.ws, { t: 'wipe' }); c.ws.close(4000, 'wipe'); }
   save();
@@ -104,7 +110,7 @@ const server = http.createServer((req, res) => {
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
   if (p === '/texts.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(TEXTS.liveKa())); }
-  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
+  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, matches: MATCHES.running(), admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
   if (p === '/map.json') {
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
@@ -160,7 +166,12 @@ const cleanName = (s) => String(s || '').replace(/[<>&"'`\\]/g, '').replace(/\s+
 
 const ipOf = (req) => (req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 function newClient(ws, ip) { const c = { ip, ws, p: null, view: [0, 0, 40, 40], msgs: 0, plAt: -1e9, mmAt: -1e9 }; clients.add(c); return c; }
-function dropClient(c) { if (!clients.delete(c)) return; if (c.p && ![...clients].some(o => o.p === c.p)) c.p.online = false; }
+function dropClient(c) {
+  if (!clients.delete(c)) return;
+  if (c.p && ![...clients].some(o => o.p === c.p)) c.p.online = false;
+  if (c.mp && ![...clients].some(o => o.mp === c.mp)) c.mp.online = false; // stays in the match; can come back
+  if (c.p && !c.match) { const r = MATCHES.roomOf(c.p); if (r && r.state === 'lobby' && ![...clients].some(o => o.p === c.p)) { MATCHES.leave(c.p); pushRoom(r); } } // a closed tab leaves the lobby
+}
 function onMessage(c, m) {
   if (++c.msgs > 60) return; // flood guard (reset every second)
   handle(c, m).catch(e => console.error('handler error', e));
@@ -257,19 +268,17 @@ async function handle(c, m) {
     for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
     c.p = p; p.online = true; game.dailyLogin(p);
     if (p.defeated && !game.spawnPlayer(p, String(m.region || ''))) return send(c.ws, { t: 'err', e: 'full' });
-    send(c.ws, {
-      t: 'init', you: p.id, token: p.token, name: p.name, W, H,
-      map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
-      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
-      wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
-    });
-    c.plAt = c.mmAt = -1e9;
+    const room = MATCHES.roomOf(p);
+    if (room && room.state === 'run') attachMatch(c, p, room); // back into the running match after a disconnect
+    else sendInit(c, p);
     sendMe(c, p);
-    game.updateVision(new Set([...clients].filter(o => o.p).map(o => o.p.id)));
     return;
   }
   const p = c.p;
   if (!p) return;
+  const G = worldOf(c), gp = c.match && c.mp ? c.mp : p; // gameplay goes to the world the client is in
+  if (c.match && ['trade', 'offer', 'acceptOffer', 'cancelOffer', 'invite', 'teamAccept', 'teamLeave', 'respawn', 'buy', 'fireworks', 'boxOpen', 'boxPick'].includes(m.t)) return reply(c, { err: 'mNotHere' });
+  if (m.t[0] === 'm' && m.t.length > 1 && m.t[1] === m.t[1].toUpperCase() && m.t !== 'me' && m.t !== 'mkt' && m.t !== 'minefill') return matchCmd(c, p, m);
   switch (m.t) {
     case 'view': {
       const v = (m.v || []).map(Number);
@@ -280,10 +289,10 @@ async function handle(c, m) {
       }
       break;
     }
-    case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0, m.f | 0)); break;
-    case 'rock': reply(c, game.cmdRockUpgrade(p, m.id | 0)); break;
-    case 'bell': reply(c, game.cmdBell(p, m.id | 0)); break;
-    case 'truce': reply(c, game.cmdTruce(p, m.id | 0)); break;
+    case 'rc': reply(c, G.cmdRightClick(gp, m.ids, +m.x, +m.y, m.target | 0, m.f | 0)); break;
+    case 'rock': reply(c, G.cmdRockUpgrade(gp, m.id | 0)); break;
+    case 'bell': reply(c, G.cmdBell(gp, m.id | 0)); break;
+    case 'truce': reply(c, G.cmdTruce(gp, m.id | 0)); break;
     case 'equip': reply(c, game.cmdEquip(p, String(m.kind || ''), m.item ? String(m.item) : null)); sendMe(c, p); break;
     case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); sendMe(c, p); break;
     case 'buy': reply(c, game.cmdBuy(p, String(m.item || ''), String(m.arg || '').slice(0, 200), !!m.shards)); sendMe(c, p); break;
@@ -293,19 +302,19 @@ async function handle(c, m) {
     case 'like': game.cmdLike(p, m.id | 0); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'me': sendMe(c, p); break;
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
-    case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y, !!m.q)); break;
-    case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type), m.n | 0 || 1)); break;
-    case 'unload': reply(c, game.cmdUnload(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [])); break;
-    case 'minefill': reply(c, game.cmdMineFill(p, m.id | 0)); break;
-    case 'amove': reply(c, game.cmdAttackMove(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [], +m.x, +m.y)); break;
-    case 'repeat': reply(c, game.cmdRepeat(p, m.id | 0, m.type ? String(m.type) : null)); break;
-    case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles, !!m.q)); break;
-    case 'research': reply(c, game.cmdResearch(p, m.id | 0, String(m.tech))); break;
-    case 'surrender': if (!p.defeated) game.cmdSurrender(p); break;
-    case 'auto': reply(c, game.cmdAuto(p, m.ids, String(m.r))); break;
-    case 'card': reply(c, game.cmdPickCard(p, m.i | 0)); break;
-    case 'stance': reply(c, game.cmdStance(p, m.ids, m.s)); break;
-    case 'insp': { const r = game.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
+    case 'build': reply(c, G.cmdBuild(gp, m.ids, String(m.type), +m.x, +m.y, !!m.q)); break;
+    case 'train': reply(c, G.cmdTrain(gp, m.id | 0, String(m.type), m.n | 0 || 1)); break;
+    case 'unload': reply(c, G.cmdUnload(gp, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [])); break;
+    case 'minefill': reply(c, G.cmdMineFill(gp, m.id | 0)); break;
+    case 'amove': reply(c, G.cmdAttackMove(gp, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [], +m.x, +m.y)); break;
+    case 'repeat': reply(c, G.cmdRepeat(gp, m.id | 0, m.type ? String(m.type) : null)); break;
+    case 'line': reply(c, G.cmdBuildLine(gp, m.ids, String(m.type), m.tiles, !!m.q)); break;
+    case 'research': reply(c, G.cmdResearch(gp, m.id | 0, String(m.tech))); break;
+    case 'surrender': if (!gp.defeated) G.cmdSurrender(gp); break;
+    case 'auto': reply(c, G.cmdAuto(gp, m.ids, String(m.r))); break;
+    case 'card': reply(c, G.cmdPickCard(gp, m.i | 0)); break;
+    case 'stance': reply(c, G.cmdStance(gp, m.ids, m.s)); break;
+    case 'insp': { const r = G.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
     case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
     case 'teamLeave': game.leaveTeam(p); reply(c, { ack: 'team' }); break;
@@ -317,23 +326,24 @@ async function handle(c, m) {
     case 'boxOpen': { const r = game.cmdBoxOpen(p, m.i == null ? -1 : m.i | 0); if (r.err) reply(c, r); else if (r.boxResult) send(c.ws, { t: 'boxResult', ...r.boxResult }); else send(c.ws, { t: 'box', ...r }); sendMe(c, p); break; }
     case 'boxPick': { const r = game.cmdBoxPick(p, m.i | 0); if (r) send(c.ws, { t: 'boxResult', ...r.boxResult }); sendMe(c, p); break; }
     case 'fireworks': reply(c, game.cmdFireworks(p)); sendMe(c, p); break;
-    case 'instant': reply(c, game.cmdInstant(p, m.id | 0)); break;
-    case 'cancel': game.cmdCancel(p, m.id | 0); break;
-    case 'rally': game.cmdSetRally(p, m.id | 0, +m.x, +m.y); break;
-    case 'sign': game.cmdSign(p, m.id | 0, m.text); break;
-    case 'stop': game.cmdStop(p, m.ids); break;
-    case 'del': game.cmdDelete(p, m.id | 0); break;
+    case 'instant': reply(c, G.cmdInstant(gp, m.id | 0)); break;
+    case 'cancel': G.cmdCancel(gp, m.id | 0); break;
+    case 'rally': G.cmdSetRally(gp, m.id | 0, +m.x, +m.y); break;
+    case 'sign': G.cmdSign(gp, m.id | 0, m.text); break;
+    case 'stop': G.cmdStop(gp, m.ids); break;
+    case 'del': G.cmdDelete(gp, m.id | 0); break;
     case 'respawn': if (p.defeated) { if (game.spawnPlayer(p, String(m.region || ''))) send(c.ws, { t: 'home', home: p.home }); } break;
     case 'chat': {
       const text = String(m.text || '').slice(0, 140).trim();
       if (!text || Date.now() - (c.lastChat || 0) < 1000) break;
       c.lastChat = Date.now();
       const ch = m.ch === 'team' || m.ch === 'pm' ? m.ch : 'all';
-      const msg = { t: 'chat', from: p.name, color: p.color, text, pid: p.id, ch, nc: p.nameCol || undefined };
+      const msg = { t: 'chat', from: p.name, color: c.match ? gp.color : p.color, text, pid: c.match ? gp.id : p.id, ch, nc: p.nameCol || undefined };
+      const sameWorld = (o) => (o.match || null) === (c.match || null);
       { const sm = /^:s(\d{1,2}):$/.exec(text); if (sm) { if (!(p.owned || []).includes('stickers')) { send(c.ws, { t: 'r', err: 'notOwned' }); break; } msg.sticker = +sm[1]; } }
       if (ch === 'team') { // only your team (allied players)
-        if (!p.team) { send(c.ws, { t: 'r', err: 'noTeam' }); break; }
-        for (const o of clients) if (o.p && o.p.team === p.team) send(o.ws, msg);
+        if (!gp.team) { send(c.ws, { t: 'r', err: 'noTeam' }); break; }
+        for (const o of clients) if (o.p && sameWorld(o) && (c.match ? o.mp && o.mp.team === gp.team : o.p.team === p.team)) send(o.ws, msg);
       } else if (ch === 'pm') { // private: to one player by name
         const name = String(m.to || '').trim().toLowerCase();
         const to = [...game.players.values()].find(q => !q.sys && q.name.toLowerCase() === name);
@@ -343,23 +353,65 @@ async function handle(c, m) {
         for (const o of clients) if (o.p === to) { send(o.ws, { ...msg, to: to.name }); sent = true; }
         if (!sent) { send(c.ws, { t: 'r', err: 'notOnline' }); break; }
         send(c.ws, { ...msg, to: to.name });
-      } else for (const o of clients) send(o.ws, msg);
+      } else for (const o of clients) if (sameWorld(o)) send(o.ws, msg);
       break;
     }
   }
 }
+// the world a client sees: the public world, or the match it is playing in
+function worldOf(c) { return c.match && c.match.state !== 'lobby' ? c.match.game : game; }
+function sendInit(c, p) { // (re)enter the public world
+  c.match = null; c.mp = null; c.plAt = c.mmAt = -1e9; c.evBuf = c.tcBuf = null;
+  send(c.ws, {
+      t: 'init', you: p.id, token: p.token, name: p.name, W, H,
+      map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
+      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
+      wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
+  });
+  game.updateVision(new Set([...clients].filter(o => o.p && !o.match).map(o => o.p.id)));
+}
+function attachMatch(c, p, r) { // play in a match: its own world, own player
+  const g = r.game, mp = g.players.get(r.byAcc.get(p.id)); if (!mp) return sendInit(c, p);
+  c.match = r; c.mp = mp; c.plAt = c.mmAt = -1e9; c.evBuf = c.tcBuf = null; mp.online = true;
+  send(c.ws, {
+    t: 'init', you: mp.id, token: p.token, name: p.name, W, H, map: Buffer.from(g.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: 0, home: mp.home,
+    players: playerList(g), ex: '', all: 0, adm: p.admin ? 1 : 0, evt: null, wx: ['clear', 0], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: null,
+    match: { id: r.id, mode: r.set.mode, set: r.set, ...MATCHES.status(r, mp) },
+  });
+}
+// ---------- custom games: lobby commands ----------
+function roomClients(r) { const ids = new Set(r.players.map(x => x.acc.id)); return [...clients].filter(o => o.p && ids.has(o.p.id)); }
+function pushRoom(r) { const v = MATCHES.view(r); for (const o of roomClients(r)) send(o.ws, { t: 'room', room: v }); }
+function matchCmd(c, p, m) {
+  let r;
+  switch (m.t) {
+    case 'mList': send(c.ws, { t: 'rooms', list: MATCHES.list(), mine: (MATCHES.roomOf(p) || {}).id || 0 }); return;
+    case 'mCreate': r = MATCHES.create(p, m.s || {}); break;
+    case 'mJoin': r = MATCHES.join(p, m.code, m.pass); break;
+    case 'mMe': r = MATCHES.me(p, m.f || {}); break;
+    case 'mSet': r = MATCHES.hostSet(p, m.s || {}); break;
+    case 'mKick': r = MATCHES.kick(p, m.pid | 0); if (r.kicked) for (const o of clients) if (o.p === r.kicked) send(o.ws, { t: 'room', room: null, kicked: 1 }); break;
+    case 'mLeave': { const was = MATCHES.roomOf(p); if (was && was.state === 'run') { const mp = was.game.players.get(was.byAcc.get(p.id)); if (mp && !mp.defeated) was.game.cmdSurrender(mp); } MATCHES.leave(p); send(c.ws, { t: 'room', room: null }); if (was && was.state === 'lobby') pushRoom(was); if (c.match) sendInit(c, p); return; }
+    case 'mStart': r = MATCHES.start(p); if (r.room) { for (const o of roomClients(r.room)) attachMatch(o, o.p, r.room); return; } break;
+    case 'mBack': if (c.match) sendInit(c, p); return; // after the results: back to the public world
+    case 'mRoom': { const rr = MATCHES.roomOf(p); send(c.ws, { t: 'room', room: rr ? MATCHES.view(rr) : null }); return; }
+    default: return;
+  }
+  if (r.err) return send(c.ws, { t: 'r', err: r.err });
+  pushRoom(r.room);
+}
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
-function garView(p) { const o = {}; for (const id of game.bset(p)) { const e = game.ents.get(id); if (e && e.gar && e.gar.length) o[id] = e.gar.length; } return o; }
+function garView(p, G = game) { const o = {}; for (const id of G.bset(p)) { const e = G.ents.get(id); if (e && e.gar && e.gar.length) o[id] = e.gar.length; } return o; }
 // active power-ups and own events for the top bar: [kind, seconds left, percent]
-function puView(p) {
+function puView(p, G = game) {
   const now = Date.now(), out = [];
   for (const [k, a] of Object.entries(p.pu || {})) if (a.until > now) out.push([k, Math.round((a.until - now) / 1000), a.pct]);
   if ((p.festUntil || 0) > now) out.push(['fest', Math.round((p.festUntil - now) / 1000), p.festPct]);
   if ((p.fairUntil || 0) > now) out.push(['fair', Math.round((p.fairUntil - now) / 1000), p.fairPct]);
-  if (game.feast && game.feast.until > now) out.push(['feast', Math.round((game.feast.until - now) / 1000), game.feast.pct]);
+  if (G.feast && G.feast.until > now) out.push(['feast', Math.round((G.feast.until - now) / 1000), G.feast.pct]);
   if (p.shieldWait) out.push(['shieldWait', 0, p.shieldWait]);
-  if (p.raid) out.push(['raid', Math.round((p.raid.until - now) / 1000), p.raid.ids.filter(id => game.ents.has(id)).length]);
+  if (p.raid) out.push(['raid', Math.round((p.raid.until - now) / 1000), p.raid.ids.filter(id => G.ents.has(id)).length]);
   return out;
 }
 function sendMe(c, p) {
@@ -438,6 +490,8 @@ function adminCmd(c, p, m) {
       let n = 0; for (const q of to) if (game.giveBox(q, type, 'admin')) n++;
       send(c.ws, { t: 'r', ack: 'adm', msg2: 'gift', n }); break;
     }
+    case 'mAdm': send(c.ws, { t: 'mAdm', list: MATCHES.list() }); break;
+    case 'mClose': { const r = MATCHES.close(m.id | 0); if (r) { for (const o of [...clients].filter(o => o.match === r)) { send(o.ws, { t: 'mEnd', res: r.results }); } ok('saved'); } send(c.ws, { t: 'mAdm', list: MATCHES.list() }); break; }
     case 'sndList': send(c.ws, { t: 'sndList', list: SOUNDS.list() }); break;
     case 'sndDel': case 'sndOrder': case 'sndVol': case 'sndReset': case 'sndImport': {
       const k = String(m.kind || ''), sl = String(m.slot || '');
@@ -467,12 +521,12 @@ function adminCmd(c, p, m) {
     }
   }
 }
-function playerList() {
+function playerList(G = game) {
   const cities = new Map();
-  game.cityOwner.forEach(o => { if (o) cities.set(o, (cities.get(o) || 0) + 1); });
+  G.cityOwner.forEach(o => { if (o) cities.set(o, (cities.get(o) || 0) + 1); });
   // leaderboard: glory = gold held, cities = town halls, wins = enemy town halls destroyed
-  return [...game.players.values()].sort((a, b) => b.res.g - a.res.g).slice(0, 100)
-    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0, Math.round(game.protLeft(p) / 1000), p.admin ? 1 : 0, game.titleOf(p), game.lookOf(p)]);
+  return [...G.players.values()].sort((a, b) => b.res.g - a.res.g).slice(0, 100)
+    .map(p => [p.id, p.name, p.color, Math.floor(p.res.g), p.online ? 1 : 0, p.tcCount || 0, p.tcKills || 0, p.team || 0, cities.get(p.id) || 0, p.sys ? 1 : 0, Math.round(G.protLeft(p) / 1000), p.admin ? 1 : 0, G.titleOf(p), G.lookOf(p)]);
 }
 
 // ---------- main loop ----------
@@ -488,6 +542,7 @@ setInterval(() => {
     if (tickN % 5 === 0) game.updateVision(new Set([...clients].filter(c => c.p).map(c => c.p.id)));
     if (tickN % 300 === 0) game.updateCities();
     broadcast();
+    matchTick();
     const ms = performance.now() - t0;
     tickAvg += (ms - tickAvg) * 0.02; tickMax = Math.max(tickMax * 0.999, ms);
     if (ms > 80) { slowTicks++; if (Date.now() - lastSlowLog > 60000) { lastSlowLog = Date.now(); console.warn(`slow ticks in last minute: ${slowTicks}, last ${ms.toFixed(0)} ms, entities ${game.ents.size}`); slowTicks = 0; } }
@@ -502,54 +557,79 @@ setInterval(() => { const m = process.memoryUsage().rss; if (m > MEM_LIMIT) { co
 process.on('uncaughtException', (e) => { console.error('uncaught', e && e.stack || e); });
 process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
 
+function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of its world (wp = its player there; p = the account)
+  const sendPl = tickN - (c.plAt || 0) >= 50, sendMM = tickN - (c.mmAt || 0) >= 30;
+  if (sendPl && !cache.pl) cache.pl = playerList(G);
+  const [x0, y0, x1, y1] = c.view;
+  const msg = {
+    t: 's', ts: tickN, e: G.encodeView(wp, c.view),
+    r: [Math.floor(wp.res.f), Math.floor(wp.res.w), Math.floor(wp.res.g), Math.floor(wp.res.s)],
+    pop: [wp.pop, wp.popCap], prot: Math.max(0, wp.protUntil - Date.now()), dead: wp.defeated || (c.match && wp.out) ? 1 : 0, gl: Math.floor(wp.res.g),
+    dc: wp.decayAt ? Math.max(0, wp.decayAt - Date.now()) : 0, fb: wp.freeBuilds || 0, tm: wp.team || 0, cards: wp.cards || [],
+    pu: puView(wp, G), inst: wp.instant || 0, fw: p.fireworks || 0, bx: (p.boxes || []).length, al: wp.alarm ? Math.max(0, Math.round((wp.alarm.until - Date.now()) / 1000)) : 0, gr: wp.alarm ? garView(wp, G) : undefined,
+    tk: [...wp.tech, ...(wp.researching || []).map(t => '~' + t)].map(t => t[0] === '~' ? -1 - TECH_LIST.indexOf(t.slice(1)) : TECH_LIST.indexOf(t)),
+  };
+  const allEv = c.evBuf ? c.evBuf.concat(ev) : ev; c.evBuf = null;
+  const myEv = allEv.filter(e => e.x >= x0 - 2 && e.x <= x1 + 2 && e.y >= y0 - 2 && e.y <= y1 + 2 && G.seesTile(wp, e.x, e.y));
+  if (myEv.length) msg.ev = myEv;
+  const allTc = c.tcBuf ? c.tcBuf.concat(tc) : tc; c.tcBuf = null;
+  if (allTc.length) msg.tc = allTc;
+  if (p.notify) { msg.n = p.notify; p.notify = null; } else if (wp !== p && wp.notify) { msg.n = wp.notify; wp.notify = null; }
+  if (wp.notifyBuilt) { msg.nb = wp.notifyBuilt; wp.notifyBuilt = null; }
+  if (wp.notifyTrained) { msg.nt = wp.notifyTrained; wp.notifyTrained = null; }
+  if (wp.notifyTech) { msg.nr = wp.notifyTech; wp.notifyTech = null; }
+  if (wp.notifyHunt) { msg.nh = wp.notifyHunt; wp.notifyHunt = null; }
+  if (wp.cardOffers && wp.cardOffers.length) msg.co3 = wp.cardOffers[0];
+  if (p.invite && Date.now() - p.invite.at < 10 * 60e3) msg.inv = p.invite.from;
+  if (sendPl) { msg.pl = cache.pl; msg.co = G.cityOwner; c.plAt = tickN; }
+  if (sendMM) { msg.mm = G.minimap(wp); c.mmAt = tickN; }
+  if (wp._rv && (wp._rv.length || c.rvSent)) { msg.rv = wp._rv; c.rvSent = wp._rv.length > 0; }
+  if (tickN % 10 === 0 || G.weatherNews) msg.wx = [G.wx.k, Math.round(G.wx.ang * 100) / 100];
+  if (tickN % 10 === 0 && wp._idle) msg.idl = wp._idle;
+  if (tickN % 10 === 0) msg.cn = [p.coins || 0, p.decoTokens || {}];
+  if (G.boss && tickN % 10 === 0) { const b = G.boss, l = G.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (G.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
+  if (G.event && tickN % 10 === 0) { const ev = G.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[wp.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(G.players.get(+id) || {}).name || '?', v])]; }
+  if (wxNews && G === game) msg.wxn = wxNews;
+  if (c.match && tickN % 10 === 0) msg.mt = MATCHES.status(c.match, wp);
+  send(c.ws, msg);
+}
+function matchTick() { // every running match: its own tick, fog, rules and snapshots
+  for (const r of MATCHES.rooms.values()) {
+    if (r.state !== 'run') continue;
+    const g = r.game, cl = [...clients].filter(o => o.match === r);
+    try {
+      g.tick(TICK);
+      if (tickN % 5 === 0) g.updateVision(new Set(cl.map(o => o.mp.id)));
+      if (tickN % 10 === 0) MATCHES.secondTick(r);
+    } catch (e) { console.error('match', r.id, e); MATCHES.end(r, [], 'error'); }
+    if (r.state === 'over') { for (const o of cl) send(o.ws, { t: 'mEnd', res: r.results }); continue; }
+    const ev = g.events; g.events = []; const tc = g.tileChanges; g.tileChanges = [];
+    const cache = {};
+    for (const o of cl) {
+      if (tickN % (o.http ? HTTP_EVERY : SEND_EVERY) !== 0) { if (ev.length) o.evBuf = (o.evBuf || []).concat(ev); if (tc.length) o.tcBuf = (o.tcBuf || []).concat(tc); continue; }
+      snapshot(o, g, o.p, o.mp, ev, tc, cache, null);
+    }
+    if (g.eventNews) { const n = g.eventNews; g.eventNews = null; for (const o of cl) send(o.ws, { t: 'event', ...n }); }
+    if (g.bossNews) { const n = g.bossNews; g.bossNews = null; for (const o of cl) send(o.ws, { t: 'boss', ...n }); }
+  }
+  if (tickN % 600 === 0) MATCHES.sweep();
+}
 function broadcast() {
   const wxNews = game.weatherNews;
-  if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'event', ...n }); }
-  if (game.suggAnn) { const a = game.suggAnn; game.suggAnn = null; for (const o of clients) if (o.p) send(o.ws, { t: 'suggAnn', ...a }); }
-  if (game.shopNews) { const n = game.shopNews; game.shopNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'shopNews', ...n }); }
+  if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'event', ...n }); }
+  if (game.suggAnn) { const a = game.suggAnn; game.suggAnn = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'suggAnn', ...a }); }
+  if (game.shopNews) { const n = game.shopNews; game.shopNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'shopNews', ...n }); }
   if (game.annNews) { game.annNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'annNew', n: (game.annQueue || []).length }); }
   if (game.suggNews) { game.suggNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'suggNew', n: (game.sugg || []).filter(x => x.st === 'new').length }); }
-  if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'boss', ...n }); }
+  if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'boss', ...n }); }
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
-  let pl = null;
+  const cache = {};
   for (const c of clients) {
     const p = c.p;
-    if (!p) continue;
+    if (!p || c.match) continue; // players in a match get their match's snapshots
     if (tickN % (c.http ? HTTP_EVERY : SEND_EVERY) !== 0) { if (ev.length) c.evBuf = (c.evBuf || []).concat(ev); if (tc.length) c.tcBuf = (c.tcBuf || []).concat(tc); continue; }
-    const sendPl = tickN - (c.plAt || 0) >= 50, sendMM = tickN - (c.mmAt || 0) >= 30;
-    if (sendPl && !pl) pl = playerList();
-    const [x0, y0, x1, y1] = c.view;
-    const msg = {
-      t: 's', ts: tickN, e: game.encodeView(p, c.view),
-      r: [Math.floor(p.res.f), Math.floor(p.res.w), Math.floor(p.res.g), Math.floor(p.res.s)],
-      pop: [p.pop, p.popCap], prot: Math.max(0, p.protUntil - Date.now()), dead: p.defeated ? 1 : 0, gl: Math.floor(p.res.g),
-      dc: p.decayAt ? Math.max(0, p.decayAt - Date.now()) : 0, fb: p.freeBuilds || 0, tm: p.team || 0, cards: p.cards || [],
-      pu: puView(p), inst: p.instant || 0, fw: p.fireworks || 0, bx: (p.boxes || []).length, al: p.alarm ? Math.max(0, Math.round((p.alarm.until - Date.now()) / 1000)) : 0, gr: p.alarm ? garView(p) : undefined,
-      tk: [...p.tech, ...(p.researching || []).map(t => '~' + t)].map(t => t[0] === '~' ? -1 - TECH_LIST.indexOf(t.slice(1)) : TECH_LIST.indexOf(t)),
-    };
-    const allEv = c.evBuf ? c.evBuf.concat(ev) : ev; c.evBuf = null;
-    const myEv = allEv.filter(e => e.x >= x0 - 2 && e.x <= x1 + 2 && e.y >= y0 - 2 && e.y <= y1 + 2 && game.seesTile(p, e.x, e.y));
-    if (myEv.length) msg.ev = myEv;
-    const allTc = c.tcBuf ? c.tcBuf.concat(tc) : tc; c.tcBuf = null;
-    if (allTc.length) msg.tc = allTc;
-    if (p.notify) { msg.n = p.notify; p.notify = null; }
-    if (p.notifyBuilt) { msg.nb = p.notifyBuilt; p.notifyBuilt = null; }
-    if (p.notifyTrained) { msg.nt = p.notifyTrained; p.notifyTrained = null; }
-    if (p.notifyTech) { msg.nr = p.notifyTech; p.notifyTech = null; }
-    if (p.notifyHunt) { msg.nh = p.notifyHunt; p.notifyHunt = null; }
-    if (p.cardOffers && p.cardOffers.length) msg.co3 = p.cardOffers[0];
-    if (p.invite && Date.now() - p.invite.at < 10 * 60e3) msg.inv = p.invite.from;
-    if (sendPl) { msg.pl = pl; msg.co = game.cityOwner; c.plAt = tickN; }
-    if (sendMM) { msg.mm = game.minimap(p); c.mmAt = tickN; }
-    if (p._rv && (p._rv.length || c.rvSent)) { msg.rv = p._rv; c.rvSent = p._rv.length > 0; }
-    if (tickN % 10 === 0 || game.weatherNews) msg.wx = [game.wx.k, Math.round(game.wx.ang * 100) / 100];
-    if (tickN % 10 === 0 && p._idle) msg.idl = p._idle;
-    if (tickN % 10 === 0) msg.cn = [p.coins || 0, p.decoTokens || {}];
-    if (game.boss && tickN % 10 === 0) { const b = game.boss, l = game.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (game.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
-    if (game.event && tickN % 10 === 0) { const ev = game.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[p.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(game.players.get(+id) || {}).name || '?', v])]; }
-    if (wxNews) msg.wxn = wxNews;
-    send(c.ws, msg);
+    snapshot(c, game, p, p, ev, tc, cache, wxNews);
   }
   if (wxNews) game.weatherNews = null;
 }

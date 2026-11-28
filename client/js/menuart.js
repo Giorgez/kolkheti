@@ -5,6 +5,11 @@ const R = (id, a, b) => `<radialGradient id="${id}" cx=".35" cy=".3" r=".8"><sto
 const shadow = (cx = 32, cy = 58, rx = 20) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="3.5" fill="rgba(0,0,0,.28)"/>`;
 
 const ART = {
+  matches: `<defs>${G('a', '#e8eef4', '#8a9aaa')}${G('b', '#ffe08a', '#c9962a')}${G('c', '#d84a3a', '#8a2a1e')}</defs>${shadow()}
+    <path d="M30 8 V46" stroke="#5a3a1e" stroke-width="3"/><path d="M31 9 L50 14 L31 21 Z" fill="url(#c)" stroke="#5a1a14" stroke-width="1.2"/>
+    <path d="M10 50 L40 20 L44 24 L14 54 Z" fill="url(#a)" stroke="#3a4a5a" stroke-width="1.5"/><path d="M8 46 L18 56" stroke="url(#b)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M54 50 L24 20 L20 24 L50 54 Z" fill="url(#a)" stroke="#3a4a5a" stroke-width="1.5"/><path d="M56 46 L46 56" stroke="url(#b)" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="32" cy="37" r="4" fill="url(#b)" stroke="#9a6a18" stroke-width="1"/>`,
   gift: `<defs>${G('a', '#e2463a', '#9a1e18')}${G('b', '#ffe08a', '#c9962a')}</defs>${shadow()}
     <rect x="12" y="28" width="40" height="28" rx="3" fill="url(#a)"/><rect x="9" y="20" width="46" height="11" rx="3" fill="#c22c22"/>
     <rect x="28" y="20" width="8" height="36" fill="url(#b)"/><rect x="9" y="23" width="46" height="5" fill="url(#b)" opacity=".9"/>
