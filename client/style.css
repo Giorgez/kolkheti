@@ -469,3 +469,24 @@ body.touch #drawer-handle[data-st="big"] i { border-bottom: 0; border-top: 9px s
 .btn-link { display: inline-block; padding: 9px 18px; border-radius: 8px; text-decoration: none; font-weight: 700; } .btn-link.primary { background: linear-gradient(#e8b830, #b8862a); color: #3a2208; border: 2px solid #8a6418; }
 body.touch #event-hud { right: auto; left: 50%; transform: translateX(-50%); top: 44px; width: 200px; font-size: 11.5px; padding: 5px 8px; } body.touch #event-hud .muted { display: none; }
 body.touch.drawer-open #event-hud { display: none; }
+/* Admin → თარგმანი */
+.tr-wrap { max-height: 52vh; }
+.tr-table td { vertical-align: top; font-size: 13px; }
+.tr-table code { font-size: 11px; color: #6a4a28; word-break: break-all; }
+.tr-table .trdef { max-width: 260px; }
+.tr-table textarea { width: 100%; min-width: 180px; font: inherit; padding: 4px; border-radius: 4px; border: 1px solid #8a6238; resize: vertical; }
+.tr-table .trerr { color: #b02a20; font-size: 12px; }
+.tr-table .tract { white-space: nowrap; } .tr-table .tract button { padding: 4px 8px; margin: 1px; }
+.trb { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 11px; font-weight: 700; color: #fff; background: #2f7a3a; }
+.trb.changed { background: #b8762a; }
+#adm-tr-n { color: #b02a20; }
+/* Admin → ხმები */
+#snd-list h3 { margin: 12px 0 4px; }
+.sndrow { border: 1px solid #c9a46a; border-radius: 6px; padding: 6px 8px; margin: 5px 0; background: rgba(255,255,255,.35); }
+.sndrow.own { border-color: #2f7a3a; } .sndrow.old { border-color: #b8762a; }
+.sndhead { font-size: 13px; } .sndhead .muted { font-size: 12px; }
+.sndst { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 6px; background: #8a7a5a; color: #fff; }
+.sndrow.own .sndst { background: #2f7a3a; } .sndrow.old .sndst { background: #b8762a; }
+.sndf { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 12px; flex-wrap: wrap; }
+.sndf .sndn { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sndf .snd-vol { width: 110px; } .sndf button { padding: 2px 8px; }

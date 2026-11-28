@@ -1,8 +1,9 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, FLOWERS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS } from '/defs.js';
 import { KA } from './ka.js';
+import { applyTexts, applyDom, t } from './i18n.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
-import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder, battleLayer } from './audio.js';
+import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder, battleLayer, previewFile, previewGenerated } from './audio.js';
 import { Weather } from './weather.js';
 import { icon as art, ico, TIER } from './icons.js';
 import { drawGeorgia } from './georgia.js';
@@ -42,7 +43,7 @@ function onOpen() {
   $('continue').disabled = false;
 }
 function onClosed(code) {
-  if (code === 4001) { toast('სხვა ფანჯარაში შეხვედი თამაშში', 'warn'); return; }
+  if (code === 4001) { toast(KA.otherWindow, 'warn'); return; }
   if (S.joined && code !== 4000) toast(KA.disconnected, 'warn');
   setTimeout(connect, code === 4000 ? 1500 : 2500);
 }
@@ -106,6 +107,7 @@ function onMsg(m) {
       if (m.err) { toast(KA.err[m.err] || m.err, 'warn'); sfx('error'); }
       if (m.msg) { toast(KA.err[m.msg] || m.msg, 'warn'); sfx('error'); }
       if (m.ack === 'adm') { toast(KA.adm.done); break; }
+      if (m.ack === 'tr') { onTrAck(m); break; }
       if (m.ack === 'truce') { sfx('bell'); toast(KA.truceOn); }
       if (m.ack) {
         sfx(m.ack === 'build' ? 'place' : m.ack === 'research' ? 'click' : m.ack === 'trade' || m.ack === 'offer' ? 'coins' : 'ack');
@@ -121,6 +123,9 @@ function onMsg(m) {
     case 'suggAll': S.suggAll = m.list; if (typeof renderAdminSugg === 'function') renderAdminSugg(); break;
     case 'admPlayers': onAdmPlayers(m); break;
     case 'event': onEventNews(m); break;
+    case 'tr': applyTexts(m.set); refreshTexts(); if (S.adm && S.adm.tr) admTrMerge(m.set); break;
+    case 'trList': onTrList(m); break;
+    case 'sndList': onSndList(m); break;
     case 'boss': onBossNews(m); break;
     case 'reqs': renderReqs(m.list); break;
     case 'insp': S.insp = m; updatePanel(true); break;
@@ -166,12 +171,12 @@ function tileState(id, on, txt) { const b = $(id); if (!b) return; b.classList.t
 function renderLog() {
   if ($('logdlg').classList.contains('hidden')) return;
   const now = Date.now();
-  $('log-list').innerHTML = S.log.length ? S.log.map((l, i) => { const a = Math.round((now - l.at) / 1000); const ago = a < 60 ? a + 'წმ' : Math.floor(a / 60) + 'წთ'; return `<div class="logrow ${l.kind}"><span class="ago">${ago} ${KA.log.ago}</span><span class="txt">${esc(l.text)}</span>${l.x != null ? `<button data-log="${i}">${KA.log.go}</button>` : ''}</div>`; }).join('') : `<p class="muted">${KA.log.empty}</p>`;
+  $('log-list').innerHTML = S.log.length ? S.log.map((l, i) => { const a = Math.round((now - l.at) / 1000); const ago = a < 60 ? a + KA.secs : Math.floor(a / 60) + KA.mins; return `<div class="logrow ${l.kind}"><span class="ago">${ago} ${KA.log.ago}</span><span class="txt">${esc(l.text)}</span>${l.x != null ? `<button data-log="${i}">${KA.log.go}</button>` : ''}</div>`; }).join('') : `<p class="muted">${KA.log.empty}</p>`;
   $('log-list').querySelectorAll('[data-log]').forEach(b => b.onclick = () => { const l = S.log[+b.dataset.log]; closeOverlays(); centerOn(l.x, l.y); });
 }
 // event log: last 20 things that happened (attacks are clickable and jump the camera there)
 S.log = [];
-function nearestCityName(x, y) { let best = '', bd = 1e9; for (const c of S.cities || []) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c.ka || c.name; } } return best; }
+function nearestCityName(x, y) { let best = '', bd = 1e9; for (const c of S.cities || []) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c.name; } } return best; }
 function logEvent(text, x, y, kind = '') {
   S.log.unshift({ at: Date.now(), text, x, y, kind });
   if (S.log.length > 20) S.log.length = 20;
@@ -181,19 +186,25 @@ const WX = new Weather();
 WX.onThunder = () => thunder();
 function setWeather(k, ang, news) {
   const changed = WX.k !== k; WX.set(k, ang);
-  if (!changed && !news) return;
+  if (!changed && !news && $('wx-name').textContent) return; // (first call: fill the pill even for the default clear sky)
   $('wx-ico').innerHTML = ico('wx_' + k); $('wx-name').textContent = KA.wx.name[k];
   $('wx-pill').title = `${KA.wx.name[k]}: ${KA.wx.fx[k]}`;
   weatherSound(k);
   if (news) { toast(`${KA.wx.news[k]} — ${KA.wx.fx[k]}`); if (typeof logEvent === 'function') logEvent(KA.wx.news[k]); }
 }
+function refreshTexts() { // the admin changed a text: show it everywhere without a reload
+  staticTexts(); nameGeo(S.cities, S.regions); chatTabs();
+  if (WX.k) { $('wx-name').textContent = KA.wx.name[WX.k]; $('wx-pill').title = `${KA.wx.name[WX.k]}: ${KA.wx.fx[WX.k]}`; }
+  if (S.joined) { updatePanel(true); updateEventHud(); }
+}
 function onInit(m) {
+  if (m.tr) { applyTexts(m.tr); staticTexts(); }
   if (m.wx) setWeather(m.wx[0], m.wx[1]);
   if (m.donateUrl) S.donateUrl = m.donateUrl;
   S.invSpots = m.inv ? m.inv.spots : null; S.invRegion = m.inv ? m.inv.region : null;
   S.me = m.you; S.token = m.token; S.name = m.name; S.joined = true;
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
-  S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; S.wipeAt = m.wipeAt; S.home = m.home;
+  S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; nameGeo(S.cities, S.regions); S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
   S.seeAll = !!m.all; S.admin = !!m.adm; S.evt = m.evt ? [m.evt[0], m.evt[1], 0, []] : null; S.evtAt = performance.now(); setTimeout(updateEventHud, 100); $('btn-admin').classList.toggle('hidden', !S.admin); S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
@@ -212,7 +223,7 @@ function onInit(m) {
 
 function setPlayers(list) {
   S.players.clear();
-  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm, title, lk] of list) { const [skin, banner, frame] = String(lk || '||').split('|'); S.players.set(id, { id, name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm, title, look: { skin, banner, frame } }); }
+  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm, title, lk] of list) { const [skin, banner, frame] = String(lk || '||').split('|'); S.players.set(id, { id, name: sys ? (KA.sys[name] || name) : name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm, title, look: { skin, banner, frame } }); }
 }
 const colorOf = (o) => (S.players.get(o) || {}).color || '#888';
 const nameHtml = (p) => `<span class="nm ${p.look && p.look.frame ? p.look.frame : ''}">${esc(p.name)}</span>${p.title ? ` <em class="ttl">${KA.titles[p.title] || ''}</em>` : ''}`;
@@ -788,7 +799,7 @@ function setChatCh(ch) {
   $('chat-log').scrollTop = 1e6;
 }
 function sendChat(v) {
-  const w = /^\/(w|მ)\s+(\S+)\s+(.+)$/.exec(v); // "/w name text" works from any tab
+  const w = /^\/(w|მ)\s+(\S+)\s+(.+)$/.exec(v); // "/w name text" works from any tab; text-ok: Georgian command alias
   if (w) { S.pmWith = w[2]; send({ t: 'chat', ch: 'pm', to: w[2], text: w[3] }); return; }
   if (S.chatCh === 'pm') { if (!S.pmWith) { toast(KA.chat.pmPh, 'warn'); return; } send({ t: 'chat', ch: 'pm', to: S.pmWith, text: v }); return; }
   send({ t: 'chat', ch: S.chatCh, text: v });
@@ -1072,11 +1083,12 @@ function shopArt(id) { // small previews drawn with the game's own renderer
   const u = c.toDataURL(); shopArtCache.set(id, u); return u;
 }
 // ---------------- events ----------------
-function inPlace(n) { return n.replace(/ი$/, '') + 'ში'; } // იმერეთი → იმერეთში, აჭარა → აჭარაში
+// city and region names come from the text files (editable in Admin → თარგმანი)
+function nameGeo(cities, regions) { for (const c of cities || []) c.name = (KA.cityNames && KA.cityNames[c.en]) || c.en; for (const r of regions || []) r.name = KA.regions[r.id] || r.id; }
 function onEventNews(m) {
   if (m.e === 'start') {
-    const where = m.where != null && S.cities[m.where] ? S.cities[m.where].ka : '';
-    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : '') + (m.target ? ' ' + KA.ev.aimed.replace('{n}', m.target) + (where ? ' ' + KA.ev.near.replace('{c}', where) : '') : (m.region && KA.regions[m.region] ? ' ' + KA.ev.inRegion.replace('{r}', inPlace(KA.regions[m.region])) : '')));
+    const where = m.where != null && S.cities[m.where] ? S.cities[m.where].name : '';
+    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : '') + (m.target ? ' ' + KA.ev.aimed.replace('{n}', m.target) + (where ? ' ' + KA.ev.near.replace('{c}', where) : '') : (m.region && KA.regions[m.region] ? ' ' + KA.ev.inRegion.replace('{r}', KA.regionsIn[m.region] || KA.regions[m.region]) : '')));
     S.invRegion = m.region || null;
     if (m.spots) { S.invSpots = m.spots; for (const [x, y] of m.spots) S.pings.push({ x, y, t: performance.now() }); }
     if (EVENTS[m.k].boss) { sfx('horn'); setTimeout(() => voice('boss'), 1600); if (where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); } }
@@ -1122,6 +1134,8 @@ document.querySelectorAll('.adm-tabs [data-tab]').forEach(b => b.onclick = () =>
   if (S.adm.tab === 'players' || S.adm.tab === 'server') send({ t: 'adm', a: 'players' });
   if (S.adm.tab === 'shop') send({ t: 'adm', a: 'reqs' });
   if (S.adm.tab === 'ideas') send({ t: 'adm', a: 'suggAll' });
+  if (S.adm.tab === 'tr') send({ t: 'adm', a: 'trList' });
+  if (S.adm.tab === 'snd') sndLoad();
 });
 function onAdmPlayers(m) {
   S.adm.list = m.list; S.adm.stat = m.stat;
@@ -1132,6 +1146,7 @@ function onAdmPlayers(m) {
   $('adm-wxnow').textContent = `${KA.adm.wxNow}: ${KA.wx.name[st.wx]} · ${st.wxLeft >= 0 ? KA.adm.wxLeft.replace('{m}', st.wxLeft) : KA.adm.wxForever}`;
   $('adm-auto-st').textContent = st.autoWeather ? KA.adm.autoOn : KA.adm.autoOff; $('adm-auto').textContent = st.autoWeather ? KA.adm.autoBtnOff : KA.adm.autoBtnOn;
   if (st.donateUrl && document.activeElement !== $('adm-durl')) $('adm-durl').value = st.donateUrl;
+  admTrBadge(st.trNew);
   renderAdmTable();
 }
 function renderAdmTable() {
@@ -1183,6 +1198,174 @@ $('adm-wxdur-l').textContent = KA.adm.wxDur + ':'; [...$('adm-wxmin').options].f
 $('adm-auto').onclick = () => { send({ t: 'adm', a: 'autoWeather', on: !(S.adm.stat && S.adm.stat.autoWeather) }); setTimeout(() => send({ t: 'adm', a: 'players' }), 400); };
 $('adm-durl-l').textContent = KA.adm.donateUrl + ':'; $('adm-durl-save').textContent = KA.adm.save;
 $('adm-durl-save').onclick = () => { const u = $('adm-durl').value.trim(); if (!/^https:\/\//.test(u)) { toast(KA.adm.badUrl, 'warn'); return; } send({ t: 'adm', a: 'donateUrl', url: u }); S.donateUrl = u; };
+
+// ---------- Admin → ხმები: own recordings per sound slot (saved on the server, survive every update) ----------
+function sndLoad() { send({ t: 'adm', a: 'sndList' }); }
+const sizeStr = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' ' + KA.snd.mb : Math.round(b / 1024) + ' ' + KA.snd.kb;
+function onSndList(m) {
+  S.adm.snd = m.list;
+  if (m.done === 'sndImport') toast(t('snd.imported', { n: m.n || 0 }));
+  renderSnd();
+}
+function renderSnd() {
+  const f = $('snd-filter').value, list = (S.adm.snd || []).filter(x => !f || (f === 'own' ? x.mode === 'own' : f === 'gen' ? x.mode === 'gen' : f === 'old' ? x.mode === 'old' : x.kind === f));
+  let kind = '', h = '';
+  for (const x of list) {
+    if (x.kind !== kind) { kind = x.kind; h += `<h3>${KA.snd.kinds[kind]}</h3>`; }
+    const music = x.kind === 'music', desc = KA.snd.desc[x.kind] && KA.snd.desc[x.kind][x.slot] || '';
+    const files = x.mode === 'own' ? x.own.map((o, i) => `<div class="sndf" data-f="${esc(o.f)}"><button class="secondary snd-play" data-u="audio/${x.kind}/${esc(o.f)}">▶</button><span class="sndn" title="${esc(o.name || o.f)}">${esc(o.name || o.f)}</span><span class="muted">${sizeStr(o.size)} · ${new Date(o.at).toLocaleDateString('ka-GE')}</span>` +
+      `<input type="range" class="snd-vol" min="0" max="2" step="0.05" value="${o.vol}" title="${KA.snd.vol}"><b class="sndv">${Math.round(o.vol * 100)}%</b>` +
+      (music && x.own.length > 1 ? `<button class="secondary snd-up" title="${KA.snd.up}"${i ? '' : ' disabled'}>↑</button><button class="secondary snd-down" title="${KA.snd.down}"${i < x.own.length - 1 ? '' : ' disabled'}>↓</button>` : '') +
+      `<button class="secondary snd-del" title="${KA.snd.del}">✕</button></div>`).join('')
+      : x.mode === 'old' ? x.old.map(o => `<div class="sndf"><button class="secondary snd-play" data-u="audio/${x.kind}/${esc(o.f)}">▶</button><span class="sndn">${esc(o.f)}</span><span class="muted">${sizeStr(o.size)}</span></div>`).join('') : '';
+    h += `<div class="sndrow ${x.mode}" data-kind="${x.kind}" data-slot="${x.slot}"><div class="sndhead"><b>${x.slot}</b> <span class="sndst">${KA.snd[x.mode]}</span> <span class="muted">${esc(desc)}</span></div>${files}` +
+      `<div class="adm-row">${music ? `<span class="muted">${KA.snd.noGenMusic}</span>` : `<button class="secondary snd-gen">${KA.snd.playGen}</button>`}<button class="snd-upload">${music ? KA.snd.addTrack : KA.snd.upload}</button>${x.mode !== 'gen' ? `<button class="secondary snd-reset">${KA.snd.toGen}</button>` : ''}</div></div>`;
+  }
+  $('snd-list').innerHTML = h;
+}
+$('snd-filter').innerHTML = [['', KA.snd.all], ['own', KA.snd.own], ['old', KA.snd.old], ['gen', KA.snd.gen], ['voice', KA.snd.kinds.voice], ['music', KA.snd.kinds.music], ['sfx', KA.snd.kinds.sfx]].map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+$('snd-filter').onchange = renderSnd;
+$('snd-refresh').onclick = sndLoad;
+$('snd-import').onclick = () => send({ t: 'adm', a: 'sndImport' });
+$('snd-list').addEventListener('click', e => {
+  const row = e.target.closest('.sndrow'); if (!row) return;
+  const kind = row.dataset.kind, slot = row.dataset.slot, fEl = e.target.closest('.sndf'), f = fEl && fEl.dataset.f;
+  const x = S.adm.snd.find(y => y.kind === kind && y.slot === slot);
+  if (e.target.closest('.snd-play')) { const v = fEl.querySelector('.snd-vol'); previewFile(e.target.closest('.snd-play').dataset.u, v ? +v.value : 1); }
+  else if (e.target.closest('.snd-gen')) previewGenerated(kind, slot);
+  else if (e.target.closest('.snd-upload')) { S.adm.sndTarget = { kind, slot }; $('snd-file').click(); }
+  else if (e.target.closest('.snd-reset')) { if (confirm(KA.snd.toGenSure)) send({ t: 'adm', a: 'sndReset', kind, slot }); }
+  else if (e.target.closest('.snd-del')) { if (confirm(KA.snd.delSure)) send({ t: 'adm', a: 'sndDel', kind, slot, f }); }
+  else if (e.target.closest('.snd-up') || e.target.closest('.snd-down')) {
+    const files = x.own.map(o => o.f), i = files.indexOf(f), j = i + (e.target.closest('.snd-up') ? -1 : 1);
+    if (j < 0 || j >= files.length) return; [files[i], files[j]] = [files[j], files[i]];
+    send({ t: 'adm', a: 'sndOrder', kind, slot, files });
+  }
+});
+$('snd-list').addEventListener('input', e => { const v = e.target.closest('.snd-vol'); if (v) v.parentElement.querySelector('.sndv').textContent = Math.round(v.value * 100) + '%'; });
+$('snd-list').addEventListener('change', e => {
+  const v = e.target.closest('.snd-vol'); if (!v) return;
+  const row = v.closest('.sndrow'); send({ t: 'adm', a: 'sndVol', kind: row.dataset.kind, slot: row.dataset.slot, f: v.closest('.sndf').dataset.f, vol: +v.value });
+});
+$('snd-file').onchange = async () => {
+  const file = $('snd-file').files[0], tg = S.adm.sndTarget; $('snd-file').value = ''; if (!file || !tg) return;
+  toast(KA.snd.uploading);
+  try {
+    const r = await fetch(`/admin/sound?kind=${tg.kind}&slot=${tg.slot}&name=${encodeURIComponent(file.name.slice(0, 80))}`, { method: 'POST', headers: { 'x-token': S.token }, body: file });
+    const o = await r.json().catch(() => ({ err: 'sndFail' }));
+    if (o.err) toast(KA.err[o.err] || o.err, 'warn'); else toast(KA.snd.uploaded);
+  } catch { toast(KA.err.sndFail, 'warn'); }
+  sndLoad();
+};
+
+// ---------- Admin → თარგმანი: the admin's own texts (saved on the server, survive every update) ----------
+const PHRE = /\{[A-Za-z0-9_]+\}/g;
+const phSet = (s) => [...new Set(String(s).match(PHRE) || [])].sort();
+function onTrList(m) {
+  S.adm.tr = { rows: m.rows, removed: m.removed || [], by: new Map(m.rows.map(r => [r[0], r])) };
+  admTrBadge(m.newN);
+  const cats = [...new Set(m.rows.map(r => r[1]))].sort();
+  const cur = $('tr-cat').value;
+  $('tr-cat').innerHTML = `<option value="">${KA.adm.tr.allCats}</option>` + cats.map(c => `<option${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join('');
+  renderTr();
+}
+function admTrBadge(n) { $('adm-tr-n').textContent = n ? `(${n})` : ''; }
+function admTrMerge(set) { for (const [k, v] of Object.entries(set || {})) { const r = S.adm.tr && S.adm.tr.by.get(k); if (r) r[4] = v || ''; } }
+function trFilterRows() {
+  const tr = S.adm.tr; if (!tr) return [];
+  const q = $('tr-search').value.trim().toLowerCase(), f = $('tr-filter').value, cat = $('tr-cat').value, en = $('tr-lang').value === 'en';
+  return tr.rows.filter(r => {
+    if (cat && r[1] !== cat) return false;
+    const mine = en ? r[5] : r[4];
+    if (f === 'new' && r[6] !== 'new') return false;
+    if (f === 'changed' && r[6] !== 'changed') return false;
+    if (f === 'mine' && !mine) return false;
+    if (f === 'untr' && (mine || (en ? r[3] : r[2]))) return false;
+    return !q || r[0].toLowerCase().includes(q) || r[2].toLowerCase().includes(q) || r[3].toLowerCase().includes(q) || r[4].toLowerCase().includes(q) || r[5].toLowerCase().includes(q);
+  });
+}
+function renderTr() {
+  const rows = trFilterRows(), en = $('tr-lang').value === 'en', MAX = 150;
+  $('tr-count').textContent = t('adm.tr.shown', { n: Math.min(MAX, rows.length), all: rows.length }) + (rows.length > MAX ? ' — ' + KA.adm.tr.more : '') + (S.adm.tr.removed.length ? ' · ' + t('adm.tr.removed', { n: S.adm.tr.removed.length }) : '');
+  $('tr-body').innerHTML = rows.slice(0, MAX).map(r => {
+    const mine = en ? r[5] : r[4], def = en ? (r[3] || '') : r[2];
+    const badge = r[6] ? `<span class="trb ${r[6]}">${KA.adm.tr[r[6]]}</span>` : '';
+    return `<tr data-k="${esc(r[0])}"><td><code>${esc(r[0])}</code>${badge}</td><td class="trdef">${esc(def)}${en ? `<div class="muted">${esc(r[2])}</div>` : ''}</td>` +
+      `<td><textarea rows="${Math.min(4, Math.ceil(Math.max(mine.length, def.length) / 40) || 1)}" placeholder="${esc(def)}">${esc(mine)}</textarea><div class="trerr"></div></td>` +
+      `<td class="tract"><button class="tr-save" title="${KA.adm.tr.save}">✓</button>${mine ? `<button class="secondary tr-reset" title="${KA.adm.tr.reset}">↺</button>` : ''}${r[6] ? `<button class="secondary tr-seen" title="${KA.adm.tr.seen}">👁</button>` : ''}</td></tr>`;
+  }).join('');
+}
+function trSave(tr, val) {
+  const k = tr.dataset.k, r = S.adm.tr.by.get(k), lang = $('tr-lang').value;
+  if (val) { const need = phSet(r[2]), got = phSet(val); if (need.join() !== got.join()) { tr.querySelector('.trerr').textContent = t('adm.tr.phMiss', { p: need.filter(p => !got.includes(p)).concat(got.filter(p => !need.includes(p))).join(' ') }); return; } }
+  tr.querySelector('.trerr').textContent = '';
+  S.adm.trPending = { k, lang, val };
+  send({ t: 'adm', a: 'trSet', lang, key: k, val });
+}
+$('tr-body').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-k]'); if (!tr) return;
+  if (e.target.closest('.tr-save')) trSave(tr, tr.querySelector('textarea').value.trim());
+  else if (e.target.closest('.tr-reset')) { if (confirm(KA.adm.tr.resetSure)) trSave(tr, ''); }
+  else if (e.target.closest('.tr-seen')) { send({ t: 'adm', a: 'trSeen', key: tr.dataset.k }); const r = S.adm.tr.by.get(tr.dataset.k); r[6] = ''; renderTr(); }
+});
+$('tr-body').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { const tr = e.target.closest('tr[data-k]'); if (tr) trSave(tr, e.target.value.trim()); } });
+let trTimer = 0;
+$('tr-search').oninput = () => { clearTimeout(trTimer); trTimer = setTimeout(renderTr, 200); };
+$('tr-filter').innerHTML = ['all', 'new', 'changed', 'mine', 'untr'].map(f => `<option value="${f === 'all' ? '' : f}">${KA.adm.tr[f]}</option>`).join('');
+$('tr-filter').onchange = $('tr-cat').onchange = $('tr-lang').onchange = renderTr;
+$('tr-seenall').onclick = () => { send({ t: 'adm', a: 'trSeen', key: '*' }); if (S.adm.tr) { for (const r of S.adm.tr.rows) r[6] = ''; renderTr(); } };
+function onTrAck(m) {
+  admTrBadge(m.newN);
+  const p = S.adm.trPending; S.adm.trPending = null;
+  if (S.adm.trImport) { const im = S.adm.trImport; im.ok += m.n; im.err += Object.keys(m.errs || {}).length; if (--im.left <= 0) { S.adm.trImport = null; toast(t('adm.tr.imported', { n: im.ok, e: im.err }), im.err ? 'warn' : ''); send({ t: 'adm', a: 'trList' }); } return; }
+  if (!p) return;
+  const e = m.errs && m.errs[p.k];
+  const row = [...$('tr-body').querySelectorAll('tr[data-k]')].find(x => x.dataset.k === p.k);
+  if (e) { if (row) row.querySelector('.trerr').textContent = KA.err[e] || e; return; }
+  const r = S.adm.tr.by.get(p.k); r[p.lang === 'en' ? 5 : 4] = p.val; r[6] = '';
+  toast(p.lang === 'en' ? KA.adm.tr.savedEn : KA.adm.tr.saved);
+  renderTr();
+}
+// export / import (JSON, or CSV that Excel and Google Sheets open)
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+const csvCell = (v) => /[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+$('tr-exp-json').onclick = () => { const tr = S.adm.tr; if (!tr) return; const o = { ka: {}, en: {} }; for (const r of tr.rows) { if (r[4]) o.ka[r[0]] = r[4]; if (r[5]) o.en[r[0]] = r[5]; } download('kolkheti-texts.json', JSON.stringify(o, null, 1), 'application/json'); };
+$('tr-exp-csv').onclick = () => {
+  const tr = S.adm.tr; if (!tr) return;
+  const lines = [['key', 'category', 'default_ka', 'my_ka', 'default_en', 'my_en'].join(',')].concat(tr.rows.map(r => [r[0], r[1], r[2], r[4], r[3], r[5]].map(csvCell).join(',')));
+  download('kolkheti-texts.csv', '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+};
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = text.replace(/^﻿/, '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true; else if (ch === ',' || ch === ';') { row.push(cell); cell = ''; } else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+$('tr-imp-btn').onclick = () => $('tr-imp').click();
+$('tr-imp').onchange = async () => {
+  const f = $('tr-imp').files[0]; $('tr-imp').value = ''; if (!f) return;
+  let data = { ka: {}, en: {} };
+  try {
+    const text = await f.text();
+    if (/\.json$/i.test(f.name) || text.trim().startsWith('{')) { const o = JSON.parse(text); data = { ka: o.ka || {}, en: o.en || {} }; }
+    else {
+      const [head, ...rows] = parseCsv(text), col = (n) => head.findIndex(h => h.trim() === n);
+      const ck = col('key'), cka = col('my_ka'), cen = col('my_en'); if (ck < 0) throw 0;
+      for (const r of rows) { const k = (r[ck] || '').trim(); if (!k) continue; if (cka >= 0 && (r[cka] || '').trim()) data.ka[k] = r[cka].trim(); if (cen >= 0 && (r[cen] || '').trim()) data.en[k] = r[cen].trim(); }
+    }
+  } catch { toast(KA.adm.tr.badFile, 'warn'); return; }
+  // send in small parts (one message may carry at most ~16 KB)
+  const parts = [];
+  for (const lang of ['ka', 'en']) { let cur = {}, size = 0; for (const [k, v] of Object.entries(data[lang])) { const n = (k.length + String(v).length) * 3 + 10; if (size + n > 12000 && size) { parts.push([lang, cur]); cur = {}; size = 0; } cur[k] = String(v); size += n; } if (size) parts.push([lang, cur]); }
+  if (!parts.length) { toast(t('adm.tr.imported', { n: 0, e: 0 })); return; }
+  S.adm.trImport = { left: parts.length, ok: 0, err: 0 };
+  for (const [lang, items] of parts) send({ t: 'adm', a: 'trBatch', lang, items });
+};
 $('adm-grant').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) send({ t: 'adm', a: 'grant', pid, item: $('adm-item').value }); };
 $('adm-see').onclick = () => send({ t: 'adm', a: 'see' });
 $('adm-save').onclick = () => send({ t: 'adm', a: 'save' });
@@ -1214,14 +1397,18 @@ $('surrender-yes').onclick = () => { $('surrender').classList.add('hidden'); sen
 $('help-list').innerHTML = (TOUCH ? KA.helpTouch : KA.help).map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join('');
 
 function showForm() { $('continue-box').classList.add('hidden'); $('form-box').classList.remove('hidden'); }
-function initLogin() {
+function loginTexts() {
   $('title').textContent = KA.title; $('subtitle').textContent = KA.subtitle;
-  $('name').placeholder = KA.namePh; $('pass').placeholder = KA.passPh; $('name').value = S.name; $('play').textContent = KA.play;
+  $('name').placeholder = KA.namePh; $('pass').placeholder = KA.passPh; $('play').textContent = KA.play;
   $('account-note').textContent = KA.accountNote;
-  $('login-status').textContent = KA.connecting; $('play').disabled = true;
   $('tips').textContent = KA.tips;
   $('news-title').textContent = KA.whatsNew;
   $('news').innerHTML = KA.news.map(n => `<li>${n}</li>`).join('');
+  $('other').textContent = KA.otherAccount; if (S.token && S.name) $('continue').textContent = `${KA.continueAs} ${S.name}`;
+}
+function initLogin() {
+  loginTexts(); $('name').value = S.name;
+  $('login-status').textContent = KA.connecting; $('play').disabled = true;
   if (S.token && S.name) {
     $('continue-box').classList.remove('hidden'); $('form-box').classList.add('hidden');
     $('continue').textContent = `${KA.continueAs} ${S.name}`; $('continue').disabled = true;
@@ -1249,7 +1436,7 @@ function initLogin() {
     const tiles = data ? Uint8Array.from(atob(data.map), c => c.charCodeAt(0)) : null;
     loginMap = drawGeorgia(lm, { tiles, W: data && data.W, H: data && data.H, sea: '#0f2438', regions: (data && data.regions) || [], pick: $('region').value });
     if (data && data.regions && $('region').options.length <= 1) {
-      $('region').innerHTML = `<option value="">${KA.regionAny}</option>` + data.regions.map(r => `<option value="${r.id}">${r.ka}</option>`).join('');
+      $('region').innerHTML = `<option value="">${KA.regionAny}</option>` + (nameGeo([], data.regions), data.regions).map(r => `<option value="${r.id}">${r.name}</option>`).join('');
       const saved = localStorage.getItem('kolkheti_region'); if (saved) $('region').value = saved;
     }
   };
@@ -1574,10 +1761,10 @@ function draw(now) {
     const [x, y] = iso(c.x + 0.5, c.y + 0.5);
     if (x < wx0 - 100 || x > wx1 + 100 || y < wy0 - 50 || y > wy1 + 50) return;
     const o = S.cityOwner[i];
-    g.fillStyle = 'rgba(0,0,0,0.45)'; const w = g.measureText(c.ka).width + 14;
+    g.fillStyle = 'rgba(0,0,0,0.45)'; const w = g.measureText(c.name).width + 14;
     g.fillRect(x - w / 2, y - 62, w, 19);
     if (o) { g.fillStyle = colorOf(o); g.fillRect(x - w / 2, y - 45, w, 2.5); }
-    g.fillStyle = '#f4ead0'; g.fillText(c.ka, x, y - 48);
+    g.fillStyle = '#f4ead0'; g.fillText(c.name, x, y - 48);
   });
   // effects
   S.fx = S.fx.filter(f => now - f.t < f.d);
@@ -1712,51 +1899,62 @@ $('chat-x').onclick = () => { document.body.classList.toggle('chat-hidden'); };
 $('panel-toggle').onclick = () => { document.body.classList.toggle('panel-hidden'); $('panel-toggle').innerHTML = `<img src="${art(document.body.classList.contains('panel-hidden') ? 'chevup' : 'chevdown')}">`; };
 
 // ---------------- boot ----------------
-document.title = KA.title;
-$('defeat-title').textContent = KA.defeated; $('defeat-sub').textContent = KA.defeatedSub; $('respawn').textContent = KA.respawn; $('rotate-text').textContent = KA.rotate; $('rotate-ok').textContent = KA.rotateOk;
-$('board-title').textContent = KA.leaderboard; $('help-title').textContent = KA.helpTitle;
-$('board-head').innerHTML = `<tr><th>#</th><th></th><th>${KA.glory}</th><th title="${KA.townhalls}">${KA.cities}</th><th title="${KA.destroyed}">${KA.kills}</th></tr>`;
-$('chat-input').placeholder = KA.chatPh; chatTabs();
-$('btn-surrender').title = KA.surrenderSub;
-$('surrender-title').textContent = `${KA.surrender} — ${KA.surrenderSub}`; $('surrender-text').textContent = KA.surrenderAsk;
-$('surrender-yes').textContent = KA.surrenderYes; $('surrender-no').textContent = KA.surrenderNo;
-$('wipe-l').textContent = KA.wipeIn; $('prot-l').textContent = KA.protection;
-'fwgs'.split('').forEach(k => { $('ri-' + k).innerHTML = ico(k); $('ri-' + k).parentElement.title = KA.res[k]; });
+// texts that sit on the page: set at start and again when the admin edits a text (Admin → თარგმანი)
+function staticTexts() {
+  applyDom();
+  document.title = KA.title;
+  $('defeat-title').textContent = KA.defeated; $('defeat-sub').textContent = KA.defeatedSub; $('respawn').textContent = KA.respawn; $('rotate-text').textContent = KA.rotate; $('rotate-ok').textContent = KA.rotateOk;
+  $('board-title').textContent = KA.leaderboard; $('help-title').textContent = KA.helpTitle;
+  $('board-head').innerHTML = `<tr><th>#</th><th></th><th>${KA.glory}</th><th title="${KA.townhalls}">${KA.cities}</th><th title="${KA.destroyed}">${KA.kills}</th></tr>`;
+  $('btn-surrender').title = KA.surrenderSub;
+  $('surrender-title').textContent = `${KA.surrender} — ${KA.surrenderSub}`; $('surrender-text').textContent = KA.surrenderAsk;
+  $('surrender-yes').textContent = KA.surrenderYes; $('surrender-no').textContent = KA.surrenderNo;
+  $('wipe-l').textContent = KA.wipeIn; $('prot-l').textContent = KA.protection;
+  $('menu-lbl').textContent = KA.menu.btn; $('menu-title').textContent = KA.menu.title;
+  $('log-title').textContent = KA.log.title; $('keys-title').textContent = KA.hotkeys.title;
+  $('keys-list').innerHTML = KA.hotkeys.rows.map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join('');
+  $('ideas-title').textContent = KA.sugg.title; $('sg-idea').textContent = '💡 ' + KA.sugg.idea; $('sg-bug').textContent = '🐞 ' + KA.sugg.bug; $('sg-text').placeholder = KA.sugg.ph; $('sg-send').textContent = KA.sugg.send;
+  $('idle-v').title = KA.idleV; $('idle-m').title = KA.idleM;
+  $('market-title').textContent = KA.marketTitle; $('offers-title').textContent = KA.offersTitle; $('team-title').textContent = KA.teamTitle; $('box-title').textContent = KA.boxTitle;
+  $('donate-title').textContent = KA.donateTitle; $('donate-text').textContent = KA.donateText;  $('donate-go').textContent = KA.donateGo; $('donate-note').textContent = KA.donateNote;
+  $('georgia-title').textContent = KA.mapTitle; $('georgia-note').textContent = KA.mapPlayable;
+  $('region-label').textContent = KA.regionLabel; $('region').title = KA.regionHint;
+  $('r-pop').parentElement.title = KA.pop; $('r-glory').parentElement.title = KA.glory;
+  'fwgs'.split('').forEach(k => { $('ri-' + k).parentElement.title = KA.res[k]; });
+  for (const k of ['gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) $('btn-' + k).querySelector('.mlbl').textContent = KA.menu[k];
+  $('coin-pill').title = KA.coin.title;
+  $('chat-x').title = KA.chatClose; $('panel-toggle').title = KA.panelToggle; $('chat-input').placeholder = KA.chatPh;
+}
+chatTabs();
+'fwgs'.split('').forEach(k => { $('ri-' + k).innerHTML = ico(k); });
 $('ri-pop').innerHTML = ico('pop'); $('ri-glory').innerHTML = ico('glory'); $('ri-shield').innerHTML = ico('shield'); $('ri-hour').innerHTML = ico('hourglass');
 // main menu: one big button in the top bar opens a grid of illustrated tiles
 for (const k of ['gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
-  $('btn-' + k).innerHTML = `<img src="${menuArt(k)}" alt=""><span class="mlbl">${KA.menu[k]}</span><span class="mstate"></span>`;
+  $('btn-' + k).innerHTML = `<img src="${menuArt(k)}" alt=""><span class="mlbl"></span><span class="mstate"></span>`;
 }
-$('menu-lbl').textContent = KA.menu.btn; $('menu-title').textContent = KA.menu.title;
-$('log-title').textContent = KA.log.title; $('keys-title').textContent = KA.hotkeys.title;
-$('keys-list').innerHTML = KA.hotkeys.rows.map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join('');
 $('btn-menu').onclick = () => { initAudio(); sfx('click'); if ($('menu').classList.contains('hidden')) openDlg('menu'); else closeOverlays(); };
 $('menu').addEventListener('click', (e) => { const t = e.target.closest('.mtile'); if (t && !t.classList.contains('keep')) $('menu').classList.add('hidden'); }, true);
 $('btn-log').onclick = () => { openDlg('logdlg'); renderLog(); };
 $('btn-keys').onclick = () => openDlg('keysdlg');
-$('ri-coin').src = coinArt(); $('coin-pill').title = KA.coin.title; $('coin-pill').onclick = () => { initAudio(); openDlg('shop'); send({ t: 'me' }); };
-$('ideas-title').textContent = KA.sugg.title; $('sg-idea').textContent = '💡 ' + KA.sugg.idea; $('sg-bug').textContent = '🐞 ' + KA.sugg.bug; $('sg-text').placeholder = KA.sugg.ph; $('sg-send').textContent = KA.sugg.send;
+$('ri-coin').src = coinArt(); $('coin-pill').onclick = () => { initAudio(); openDlg('shop'); send({ t: 'me' }); };
 S.suggKind = 'idea'; $('sg-note').textContent = KA.sugg.reward;
 const sgKind = (k) => { S.suggKind = k; $('sg-idea').classList.toggle('on', k === 'idea'); $('sg-bug').classList.toggle('on', k === 'bug'); $('sg-note').textContent = k === 'bug' ? KA.sugg.bugNote : KA.sugg.reward; };
 $('sg-idea').onclick = () => sgKind('idea'); $('sg-bug').onclick = () => sgKind('bug');
 $('sg-send').onclick = () => { const text = $('sg-text').value.trim(); if (text.length < 8) { toast(KA.err.suggShort, 'warn'); return; } send({ t: 'sugg', kind: S.suggKind, text }); $('sg-text').value = ''; toast(KA.sugg.sent); };
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
-$('idle-v').title = KA.idleV; $('idle-m').title = KA.idleM;
 setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);
 setInterval(() => { const hot = $('btn-gift').classList.contains('hot') || $('btn-team').classList.contains('hot'); $('menu-badge').classList.toggle('hidden', !hot); $('btn-menu').classList.toggle('hot', hot); }, 700);
-$('chat-x').innerHTML = `<img src="${art('close')}">`; $('chat-x').title = KA.chatClose;
-$('panel-toggle').innerHTML = `<img src="${art('chevdown')}">`; $('panel-toggle').title = KA.panelToggle;
-$('market-title').textContent = KA.marketTitle; $('offers-title').textContent = KA.offersTitle; $('team-title').textContent = KA.teamTitle; $('box-title').textContent = KA.boxTitle;
-$('donate-title').textContent = KA.donateTitle; $('donate-text').textContent = KA.donateText;  $('donate-go').textContent = KA.donateGo; $('donate-note').textContent = KA.donateNote;
-$('georgia-title').textContent = KA.mapTitle; $('georgia-note').textContent = KA.mapPlayable;
-$('region-label').textContent = KA.regionLabel; $('region').title = KA.regionHint;
+$('chat-x').innerHTML = `<img src="${art('close')}">`;
+$('panel-toggle').innerHTML = `<img src="${art('chevdown')}">`;
 $('region').innerHTML = `<option value="">${KA.regionAny}</option>`;
 document.querySelector('#rotate .rot-icon').innerHTML = `<img src="${art('rotate')}">`;
 if (localStorage.getItem('kolkheti_muted') === '1') audio.muted = true;
 buildLayerButtons(); updateAudioBtns();
-$('r-pop').parentElement.title = KA.pop; $('r-glory').parentElement.title = KA.glory;
+staticTexts();
 initLogin();
+// the admin's own texts, before anyone logs in (the login screen uses them too)
+fetch('/texts.json').then(r => r.ok ? r.json() : null).then(tr => { if (!tr || S.joined) return; applyTexts(tr); staticTexts(); loginTexts(); }).catch(() => { });
 connect();
 requestAnimationFrame(frame);
 window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn, setWeather }; // for debugging

@@ -31,8 +31,8 @@ export class Game {
   }
 
   addSystemPlayers() {
-    for (const [id, name, color] of [[NATURE, 'ბუნება', '#8a7a5a'], [BANDITS, 'ყაჩაღები', '#3a3a3a'], [BOSS, 'მტერი', '#9c2a24']]) {
-      if (this.players.has(id)) continue;
+    for (const [id, name, color] of [[NATURE, 'nature', '#8a7a5a'], [BANDITS, 'bandits', '#3a3a3a'], [BOSS, 'enemy', '#9c2a24']]) { // shown as KA.sys[name]
+      if (this.players.has(id)) { this.players.get(id).name = name; continue; }
       this.players.set(id, { id, name, color, sys: true, res: { f: 0, w: 0, g: 0, s: 0 }, pop: 0, popCap: 1e9, nb: 0, kills: 0, glory: 0, protUntil: 0, defeated: false, tech: [], cards: [], mods: techMods([]) });
     }
   }
@@ -2116,6 +2116,7 @@ export class Game {
       if (e.k === 'b') { this.bset(this.players.get(e.owner)).add(e.id); const d = BUILDINGS[e.type]; if ((d.heal || d.well) && e.progress >= 1) this.auraB.add(e.id); }
     }
     for (const p of this.players.values()) if (!p.sys) this.countTC(p);
+    this.addSystemPlayers(); // older saves stored the system players' Georgian names: reset to neutral ids
   }
 
   // weekly wipe: keep accounts, reset world

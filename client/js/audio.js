@@ -11,16 +11,16 @@ export const audio = { muted: false, voiceOn: true };
 const bufCache = new Map();
 let kaVoice = null;
 const lastPlay = new Map();
-export const files = { voice: {}, music: {}, sfx: {} }; // base name -> [urls]
+export const files = { voice: {}, music: {}, sfx: {} }; // slot -> [{ u: url, v: volume }] in playing order
 
-function indexFiles(list) { // ['under_attack.mp3', 'under_attack_2.wav'] -> { under_attack: [...] }
+function indexFiles(ix, kind) { // server: { slot: [[url, volume]] } (older servers: ['chop.mp3', 'chop_2.wav'])
   const out = {};
-  for (const f of list || []) {
-    const m = /^(.+?)(?:_(\d+))?\.(mp3|wav|ogg|m4a)$/i.exec(f); if (!m) continue;
-    (out[m[1]] = out[m[1]] || []).push(f);
-  }
+  if (Array.isArray(ix)) {
+    for (const f of ix) { const m = /^(.+?)(?:_(\d+))?\.(mp3|wav|ogg|m4a)$/i.exec(f); if (m) (out[m[1]] = out[m[1]] || []).push({ u: `audio/${kind}/${f}`, v: 1 }); }
+  } else for (const [slot, l] of Object.entries(ix || {})) out[slot] = l.map(([u, v]) => ({ u, v: v == null ? 1 : v }));
   return out;
 }
+let noUser = false; // preview of the generated sound in Admin → ხმები
 
 export function initAudio() {
   if (ctx) return;
@@ -33,7 +33,7 @@ export function initAudio() {
   ambBus = ctx.createGain(); ambBus.gain.value = 0.8; ambBus.connect(master);
   voiceBus = ctx.createGain(); voiceBus.gain.value = 1.1; voiceBus.connect(master);
   fetch('audio/index.json').then(r => r.ok ? r.json() : {}).then(ix => {
-    for (const k of ['voice', 'music', 'sfx']) files[k] = indexFiles(ix[k]);
+    for (const k of ['voice', 'music', 'sfx']) files[k] = indexFiles(ix[k], k);
     if (onFiles) onFiles();
   }).catch(() => { });
   const pick = () => { kaVoice = speechSynthesis.getVoices().find(v => /^ka/i.test(v.lang)) || null; };
@@ -91,8 +91,9 @@ function knock(freq, dur, vol, o, q = 6, delay = 0) { noise(dur, vol, freq, q, o
 
 // play one of the user's files if any exist for this sound; returns true if it did
 function playUser(kind, name, vol = 1, pan = 0, bus) {
-  const l = files[kind][name]; if (!l || !l.length) return false;
-  playFile(`audio/${kind}/${l[Math.floor(Math.random() * l.length)]}`, out(vol, pan, bus), kind === 'sfx' ? rnd(0.96, 1.04) : 1);
+  const l = files[kind][name]; if (noUser || !l || !l.length) return false;
+  const f = l[Math.floor(Math.random() * l.length)];
+  playFile(f.u, out(vol * f.v, pan, bus), kind === 'sfx' ? rnd(0.96, 1.04) : 1);
   return true;
 }
 async function playFile(url, dest, rate = 1) {
@@ -404,7 +405,7 @@ export function setMusic(on) {
 export function setMuted(m) { audio.muted = m; if (master) master.gain.setTargetAtTime(m ? 0 : 0.42, ctx.currentTime, 0.05); }
 
 // ---- recorded music: audio/music/<mood>.mp3, <mood>_2.mp3 ... (moods: peace, battle, boss, menu). Loops through the files of the mood.
-let track = null, trackMood = '';
+let track = null, trackMood = ''; const trackIdx = {};
 function stopTrack(fade = 1.2) { if (!track) return; const t = track; track = null; trackMood = ''; try { t.g.gain.setTargetAtTime(0, ctx.currentTime, fade / 3); t.s.stop(ctx.currentTime + fade + 0.1); } catch { } }
 function userTrack(m) {
   const l = files.music[m];
@@ -413,13 +414,28 @@ function userTrack(m) {
   stopTrack();
   for (const x of live) x.g.gain.setTargetAtTime(0, ctx.currentTime, 0.5); // fade mOut the generated phrase
   trackMood = m;
-  const url = `audio/music/${l[Math.floor(Math.random() * l.length)]}`, g = ctx.createGain(); g.gain.value = 0; g.connect(musicGain);
+  const f = l[(trackIdx[m] = ((trackIdx[m] ?? -1) + 1) % l.length)]; // the mood's tracks in the admin's order, round and round
+  const url = f.u, g = ctx.createGain(); g.gain.value = 0; g.connect(musicGain);
   const me = { g, s: null }; track = me;
   playFile(url, g).then(s => {
     if (!s || track !== me) { if (s) s.stop(); return; }
-    me.s = s; g.gain.setTargetAtTime(1, ctx.currentTime, 0.8);
+    me.s = s; g.gain.setTargetAtTime(f.v, ctx.currentTime, 0.8);
     s.onended = () => { if (track === me) { track = null; trackMood = ''; if (music.on) userTrack(m); } }; // next file of the same mood
   });
   return true;
 }
 onFiles = () => { if (music.on && musicGain) userTrack(mood); };
+
+// ---- Admin → ხმები: listen before choosing
+let preview = null;
+export function previewStop() { if (preview) { try { preview.stop(); } catch { } preview = null; } if (window.speechSynthesis) speechSynthesis.cancel(); }
+export async function previewFile(url, vol = 1) {
+  initAudio(); previewStop(); if (ctx.state === 'suspended') await ctx.resume();
+  const g = ctx.createGain(); g.gain.value = vol; g.connect(comp);
+  preview = await playFile(url, g);
+}
+export function previewGenerated(kind, slot) {
+  initAudio(); previewStop(); noUser = true; lastPlay.delete('voice');
+  try { if (kind === 'sfx') { const m = audio.muted; audio.muted = false; sfx(slot); audio.muted = m; } else if (kind === 'voice') { const m = audio.muted, v = audio.voiceOn; audio.muted = false; audio.voiceOn = true; voice(slot); audio.muted = m; audio.voiceOn = v; } }
+  finally { noUser = false; }
+}

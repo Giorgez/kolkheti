@@ -8,6 +8,8 @@ import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
 import { TECH_LIST, UNITS } from './defs.js';
 import { W, H, CITIES, REGIONS } from './map.js';
+import { Texts } from './texts.js';
+import { Sounds, MAX_BYTES } from './sounds.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 8080;
@@ -15,7 +17,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '1.1.1';
+const VERSION = '1.2';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -48,6 +50,8 @@ function saveSettings() {
 }
 const game = new Game();
 game.settings = SETTINGS;
+const TEXTS = await new Texts(DATA).load(); // the admin's own texts (Admin → თარგმანი)
+const SOUNDS = new Sounds(DATA, CLIENT); // the admin's own recordings (Admin → ხმები)
 if (fs.existsSync(WORLD_FILE)) {
   try { game.load(JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8'))); console.log('world loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
   catch (e) { console.error('could not load world, starting fresh', e); }
@@ -65,7 +69,7 @@ function ensureAdmin() {
   a.pass = ADMIN.pass; a.admin = true;
 }
 ensureAdmin();
-const reserved = (n) => /ადმინ|admin/i.test(n);
+const reserved = (n) => /ადმინ|admin/i.test(n); // text-ok: blocks look-alike admin names
 
 function save() {
   const tmp = WORLD_FILE + '.tmp';
@@ -94,16 +98,20 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
+  if (p === '/texts.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(TEXTS.liveKa())); }
   if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
   if (p === '/map.json') {
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
   }
-  if (p === '/audio/index.json') { // the user's own recordings (placeholders under 4 KB are ignored)
-    const out = {};
-    for (const k of ['voice', 'music', 'sfx']) { try { out[k] = fs.readdirSync(path.join(CLIENT, 'audio', k)).filter(f => /\.(mp3|wav|ogg|m4a)$/i.test(f) && fs.statSync(path.join(CLIENT, 'audio', k, f)).size >= 4096); } catch { out[k] = []; } }
-    return json(res, out);
-  }
+  if (p === '/audio/index.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(SOUNDS.index())); } // own recordings, slot → [[url, volume]]
+  if (p === '/admin/sound' && req.method === 'POST') return void soundUpload(url, req, res);
+  { const am = /^\/audio\/(voice|music|sfx)\/([\w.-]+)$/.exec(p); if (am) { // own folder (DATA_DIR/audio) first, then client/audio
+    const f = SOUNDS.resolve(am[1], am[2]); if (!f) { res.writeHead(404); return res.end(); }
+    const st = fs.statSync(f), ext = path.extname(f).toLowerCase();
+    res.writeHead(200, { 'Content-Type': { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4' }[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'max-age=86400' });
+    return void fs.createReadStream(f).pipe(res);
+  } }
   if (p === '/halloffame.json') { let h = '[]'; try { h = fs.readFileSync(HOF_FILE, 'utf8'); } catch { } res.writeHead(200, { 'Content-Type': MIME['.json'] }); return res.end(h); }
   if (p === '/admin/wipe') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) { res.writeHead(403); return res.end('no'); }
@@ -248,7 +256,7 @@ async function handle(c, m) {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
       players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
-      wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
+      wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
     });
     c.plAt = c.mmAt = -1e9;
     sendMe(c, p);
@@ -334,6 +342,23 @@ async function handle(c, m) {
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
 function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, donateUrl: SETTINGS.donateUrl }); }
+// Admin → ხმები upload: POST /admin/sound?kind=sfx&slot=chop&name=file.mp3, body = the file, header x-token = the admin's session
+function soundUpload(url, req, res) {
+  const done = (code, o) => { if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); } };
+  const tok = String(req.headers['x-token'] || ''), pid = game.tokens.get(tok), p = pid ? game.players.get(pid) : null;
+  if (!p || !p.admin) { req.resume(); return done(403, { err: 'noAdmin' }); }
+  const kind = url.searchParams.get('kind'), slot = url.searchParams.get('slot'), max = MAX_BYTES[kind];
+  if (!max) { req.resume(); return done(400, { err: 'sndSlot' }); }
+  if (+req.headers['content-length'] > max) { req.resume(); return done(413, { err: 'sndBig' }); }
+  const parts = []; let size = 0, over = false;
+  req.on('data', d => { if (over) return; size += d.length; if (size > max) { over = true; parts.length = 0; return; } parts.push(d); });
+  req.on('end', () => {
+    if (over) return done(413, { err: 'sndBig' });
+    try { const r = SOUNDS.add(kind, slot, Buffer.concat(parts), url.searchParams.get('name') || ''); done(r.err ? 400 : 200, r); }
+    catch (e) { console.error('sound upload', e); done(500, { err: 'sndFail' }); }
+  });
+  req.on('error', () => done(400, { err: 'sndFail' }));
+}
 function adminCmd(c, p, m) {
   const who = m.pid ? game.players.get(m.pid | 0) : null;
   const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
@@ -343,7 +368,7 @@ function adminCmd(c, p, m) {
     case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.p === who) o.ws.close(4003, 'banned'); ok('ban'); } break;
     case 'unban': if (who) { who.banned = false; ok('unban'); } break;
     case 'players': send(c.ws, { t: 'admPlayers', list: [...game.players.values()].filter(q => !q.sys).map(q => ({ id: q.id, name: q.name, on: q.online ? 1 : 0, ban: q.banned ? 1 : 0, g: Math.floor(q.res.g), f: Math.floor(q.res.f), w: Math.floor(q.res.w), s: Math.floor(q.res.s), coins: q.coins || 0, towns: q.tcCount || 0, home: q.home, team: q.team || 0, admin: q.admin ? 1 : 0, prot: Math.round(game.protLeft(q) / 60000) })),
-      stat: { online: [...clients].filter(o => o.p).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, wxLeft: game.wx.until ? Math.max(0, Math.round((game.wx.until - Date.now()) / 60000)) : -1, autoWeather: SETTINGS.autoWeather, donateUrl: SETTINGS.donateUrl, event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
+      stat: { online: [...clients].filter(o => o.p).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, wxLeft: game.wx.until ? Math.max(0, Math.round((game.wx.until - Date.now()) / 60000)) : -1, autoWeather: SETTINGS.autoWeather, donateUrl: SETTINGS.donateUrl, trNew: TEXTS.newCount(), event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
     case 'coins': if (who) { game.addCoins(who, Math.max(-10000, Math.min(10000, m.n | 0)), 'admin'); ok('coins'); } break;
     case 'suggSet': { const r = game.suggSet(m.id | 0, String(m.st || '')); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else { ok('sugg'); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); } break; }
     case 'suggAll': send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); break;
@@ -359,6 +384,27 @@ function adminCmd(c, p, m) {
     case 'reqs': send(c.ws, { t: 'reqs', list: [...game.players.values()].filter(q => q.shopReq).map(q => [q.id, q.name, q.shopReq.item, q.shopReq.at]) }); break;
     case 'weather': if (game.setWeather(String(m.k), Math.max(0, Math.min(1440, +m.min || 0)), true)) ok('weather'); break;
     case 'autoWeather': SETTINGS.autoWeather = !!m.on; saveSettings(); if (!SETTINGS.autoWeather && game.wx.until && !game.wx.forced) game.setWeather('clear', 0); ok('weather'); break;
+    case 'sndList': send(c.ws, { t: 'sndList', list: SOUNDS.list() }); break;
+    case 'sndDel': case 'sndOrder': case 'sndVol': case 'sndReset': case 'sndImport': {
+      const k = String(m.kind || ''), sl = String(m.slot || '');
+      const r = m.a === 'sndDel' ? SOUNDS.del(k, sl, String(m.f || '')) : m.a === 'sndOrder' ? SOUNDS.order(k, sl, m.files) : m.a === 'sndVol' ? SOUNDS.vol(k, sl, String(m.f || ''), m.vol) : m.a === 'sndReset' ? SOUNDS.reset(k, sl) : SOUNDS.importAll();
+      send(c.ws, { t: 'sndList', list: SOUNDS.list(), done: m.a, n: typeof r === 'number' ? r : undefined, ok: r !== false });
+      break;
+    }
+    case 'trList': send(c.ws, { t: 'trList', ...TEXTS.rows(), newN: TEXTS.newCount() }); break;
+    case 'trSet': case 'trBatch': { // one text, or many (import): {lang, items: {key: text}}; '' = back to the default
+      const lang = m.lang === 'en' ? 'en' : 'ka', items = m.a === 'trSet' ? { [String(m.key)]: m.val } : (m.items && typeof m.items === 'object' ? m.items : {});
+      const errs = {}, live = {};
+      for (const [k, v] of Object.entries(items).slice(0, 500)) {
+        const e = TEXTS.set(lang, k, v == null ? '' : String(v));
+        if (e) errs[k] = e; else { if (lang === 'ka') live[k] = TEXTS.own.ka[k] || null; if (m.seen !== false) TEXTS.seen(k); }
+      }
+      TEXTS.save();
+      if (Object.keys(live).length) for (const o of clients) send(o.ws, { t: 'tr', set: live }); // everyone sees it at once
+      send(c.ws, { t: 'r', ack: 'tr', n: Object.keys(items).length - Object.keys(errs).length, errs, newN: TEXTS.newCount() });
+      break;
+    }
+    case 'trSeen': TEXTS.seen(m.key === '*' ? '*' : String(m.key)); TEXTS.save(); send(c.ws, { t: 'r', ack: 'tr', n: 0, errs: {}, newN: TEXTS.newCount() }); break;
     case 'donateUrl': { const u = String(m.url || '').trim(); if (/^https:\/\/[^\s<>"']{4,300}$/.test(u)) { SETTINGS.donateUrl = u; saveSettings(); ok('saved'); } else send(c.ws, { t: 'r', err: 'badUrl' }); break; }
     case 'bolt': { // ⚡ lightning destroys one building
       const b = game.ents.get(m.id | 0);
@@ -499,4 +545,4 @@ async function startWss() {
 }
 startWss().catch(e => console.log('WSS error', e.message));
 
-server.listen(PORT, process.env.HOST || undefined, () => console.log(`კოლხეთი running on http://localhost:${PORT}  (next wipe ${new Date(game.wipeAt).toISOString()})`));
+server.listen(PORT, process.env.HOST || undefined, () => console.log(`Kolkheti running on http://localhost:${PORT}  (next wipe ${new Date(game.wipeAt).toISOString()})`));

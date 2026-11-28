@@ -9,10 +9,6 @@ const BORDER = [[40.00, 43.38], [40.55, 43.52], [41.05, 43.42], [41.60, 43.23], 
   [41.62, 41.64], [41.77, 41.85], [41.66, 42.15], [41.56, 42.39], [41.35, 42.70], [41.00, 42.95], [40.55, 43.10], [40.25, 43.25]];
 // playable area bounds (must match server/map.js)
 const PLAY = { lon0: 39.9, lon1: 46.8, lat0: 41.0, lat1: 43.65 };
-const REGIONS = [
-  ['აფხაზეთი', 40.85, 43.08], ['სვანეთი', 42.55, 43.02], ['შიდა ქართლი', 44.05, 42.12], ['მცხეთა-მთიანეთი', 44.75, 42.42],
-  ['თბილისი', 44.80, 41.72], ['ქვემო ქართლი', 44.35, 41.40], ['სამცხე-ჯავახეთი', 43.40, 41.45], ['კახეთი', 45.75, 41.80],
-];
 
 export function drawGeorgia(cv, opts = {}) {
   const g = cv.getContext('2d');
@@ -58,7 +54,7 @@ export function drawGeorgia(cv, opts = {}) {
   for (const r of regs) {
     const [x, y] = toScr(r.x, r.y), on = opts.pick === r.id;
     if (on) { g.fillStyle = 'rgba(255,215,90,0.35)'; g.beginPath(); g.arc(x, y - fs * 0.3, fs * 2.6, 0, 7); g.fill(); }
-    g.fillStyle = on ? '#ffe070' : '#f4ead0'; g.font = `${on ? 700 : 600} ${on ? fs + 1 : fs - 1}px "Noto Sans Georgian", sans-serif`; g.fillText(r.ka, x, y);
+    g.fillStyle = on ? '#ffe070' : '#f4ead0'; g.font = `${on ? 700 : 600} ${on ? fs + 1 : fs - 1}px "Noto Sans Georgian", sans-serif`; g.fillText(r.name || r.id, x, y);
   }
   g.shadowBlur = 0;
   return {

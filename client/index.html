@@ -7,11 +7,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="კოლხეთი">
+<meta name="apple-mobile-web-app-title" content="" data-tc="title">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<title>კოლხეთი</title>
+<title data-t="title"></title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;600;800&family=Noto+Serif+Georgian:wght@700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -19,7 +19,7 @@
 <body>
 <canvas id="game"></canvas>
 
-<!-- შესვლა -->
+
 <div id="login" class="overlay">
   <canvas id="login-map"></canvas>
   <div class="login-wrap">
@@ -200,60 +200,72 @@
   <div id="admin" class="overlay hidden">
     <div class="card admin-card">
       <button class="close">✕</button>
-      <div class="adm-head"><h2>ადმინის პანელი</h2><span id="adm-stat" class="muted"></span></div>
+      <div class="adm-head"><h2 data-t="ui.h21"></h2><span id="adm-stat" class="muted"></span></div>
       <div class="adm-tabs">
-        <button data-tab="players" class="on">👥 მოთამაშეები</button><button data-tab="events">⚔ ივენთები</button><button data-tab="weather">🌦 ამინდი</button><button data-tab="shop">🪙 მაღაზია</button><button data-tab="ideas">💡 იდეები <b id="adm-ideas-n"></b></button><button data-tab="server">🖥 სერვერი</button>
+        <button data-tab="players" class="on" data-t="ui.tab_players"></button><button data-tab="events" data-t="ui.tab_events"></button><button data-tab="weather" data-t="ui.tab_weather"></button><button data-tab="shop" data-t="ui.tab_shop"></button><button data-tab="ideas"><span data-t="ui.txt16"></span> <b id="adm-ideas-n"></b></button><button data-tab="server" data-t="ui.tab_server"></button><button data-tab="snd" data-t="ui.tab_snd"></button><button data-tab="tr"><span data-t="ui.tab_tr"></span> <b id="adm-tr-n"></b></button>
       </div>
-      <div class="adm-sel">მონიშნული: <b id="adm-selname">—</b> <span class="muted">(აირჩიე ცხრილში)</span></div>
+      <div class="adm-sel"><span data-t="ui.txt17"></span> <b id="adm-selname">—</b> <span class="muted" data-t="ui.span2"></span></div>
       <section data-pane="players">
-        <div class="adm-row"><input id="adm-search" placeholder="ძებნა სახელით..."><label class="chk"><input type="checkbox" id="adm-online"> მხოლოდ ონლაინ</label><button id="adm-refresh" class="secondary">↻</button></div>
-        <div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>მოთამაშე</th><th>ქალაქი</th><th>ოქრო</th><th>მონეტა</th><th>სტატუსი</th></tr></thead><tbody id="adm-ptable"></tbody></table></div>
+        <div class="adm-row"><input id="adm-search" placeholder="" data-tp="ui.adm-search_placeholder"><label class="chk"><input type="checkbox" id="adm-online"> <span data-t="ui.txt18"></span></label><button id="adm-refresh" class="secondary">↻</button></div>
+        <div class="adm-table-wrap"><table class="adm-table"><thead><tr><th data-t="ui.th3"></th><th data-t="ui.th4"></th><th data-t="ui.th5"></th><th data-t="ui.th6"></th><th data-t="ui.th7"></th></tr></thead><tbody id="adm-ptable"></tbody></table></div>
         <div class="adm-box">
-          <div class="adm-row"><button id="adm-goto" class="secondary">📍 კამერა ქალაქზე</button><button id="adm-kick" class="secondary">გაგდება</button><button id="adm-ban" class="danger-btn">დაბლოკვა</button><button id="adm-unban" class="secondary">განბლოკვა</button></div>
-          <div class="adm-row res"><input id="adm-f" type="number" placeholder="საკვები"><input id="adm-w" type="number" placeholder="ხე"><input id="adm-g" type="number" placeholder="ოქრო"><input id="adm-s" type="number" placeholder="ქვა"><button id="adm-give">რესურსის მიცემა</button></div>
-          <div class="adm-row"><input id="adm-coins" type="number" placeholder="მონეტა (+/−)" style="max-width:150px"><button id="adm-coin">მონეტის მიცემა</button></div>
+          <div class="adm-row"><button id="adm-goto" class="secondary" data-t="ui.adm-goto"></button><button id="adm-kick" class="secondary" data-t="ui.adm-kick"></button><button id="adm-ban" class="danger-btn" data-t="ui.adm-ban"></button><button id="adm-unban" class="secondary" data-t="ui.adm-unban"></button></div>
+          <div class="adm-row res"><input id="adm-f" type="number" placeholder="" data-tp="ui.adm-f_placeholder"><input id="adm-w" type="number" placeholder="" data-tp="ui.adm-w_placeholder"><input id="adm-g" type="number" placeholder="" data-tp="ui.adm-g_placeholder"><input id="adm-s" type="number" placeholder="" data-tp="ui.adm-s_placeholder"><button id="adm-give" data-t="ui.adm-give"></button></div>
+          <div class="adm-row"><input id="adm-coins" type="number" placeholder="" data-tp="ui.adm-coins_placeholder" style="max-width:150px"><button id="adm-coin" data-t="ui.adm-coin"></button></div>
         </div>
       </section>
       <section data-pane="events" class="hidden">
-        <h3>ივენთები</h3>
-        <div class="adm-row"><button data-ev="bandits">ყაჩაღების თავდასხმა</button><button data-ev="fleece">ოქროს საწმისი</button><button data-ev="festival">თამარის დღესასწაული</button><button data-ev="fair">ბაზრობა</button></div>
-        <div class="adm-row"><input id="adm-evmin" type="number" value="60" min="5" max="240" style="max-width:90px"> <span style="align-self:center">წუთი</span><button id="adm-evend" class="secondary">ივენთის დასრულება</button></div>
-        <h3>ბოსი (ისტორიული მტერი)</h3>
-        <div class="adm-row"><select id="adm-boss"><option value="shah">შაჰ-აბასი (1616, კახეთი)</option><option value="jalal">ჯალალ ად-დინი (1226, თბილისი)</option><option value="mongol">მონღოლთა ურდო (1236, ტალღებად)</option><option value="devi">დევი და ვეშაპი (ზღაპარი)</option></select>
+        <h3 data-t="ui.h38"></h3>
+        <div class="adm-row"><button data-ev="bandits" data-t="ui.ev_bandits"></button><button data-ev="fleece" data-t="ui.ev_fleece"></button><button data-ev="festival" data-t="ui.ev_festival"></button><button data-ev="fair" data-t="ui.ev_fair"></button></div>
+        <div class="adm-row"><input id="adm-evmin" type="number" value="60" min="5" max="240" style="max-width:90px"> <span style="align-self:center" data-t="ui.span9"></span><button id="adm-evend" class="secondary" data-t="ui.adm-evend"></button></div>
+        <h3 data-t="ui.h310"></h3>
+        <div class="adm-row"><select id="adm-boss"><option value="shah" data-t="ui.opt_shah"></option><option value="jalal" data-t="ui.opt_jalal"></option><option value="mongol" data-t="ui.opt_mongol"></option><option value="devi" data-t="ui.opt_devi"></option></select>
           <select id="adm-bwhere"></select><select id="adm-bregion" class="hidden"></select><button id="adm-bpick" class="secondary hidden"></button><select id="adm-bgroups"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
-          <select id="adm-bstr"><option value="1">სიძლიერე 1</option><option value="2" selected>სიძლიერე 2</option><option value="3">სიძლიერე 3</option><option value="4">სიძლიერე 4</option><option value="5">სიძლიერე 5</option></select></div>
-        <div class="adm-row"><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="ოქრო თითო გამარჯვებულს"><span style="align-self:center">ოქრო ჯილდოდ</span><button id="adm-bstart">დაწყება</button></div>
-        <div class="adm-row"><button id="adm-bretarget" class="secondary">ახალი სამიზნე</button><button id="adm-bwave" class="secondary">+ ტალღა</button><button id="adm-bretreat" class="secondary">უკან დახევა</button><button id="adm-bctl" class="secondary">ლაშქრის მართვა</button></div>
-        <p class="muted">„ლაშქრის მართვა“ ჩართულისას მონიშნე მტრის ჯარი და მარჯვენა ღილაკით უბრძანე. ქალაქის ცენტრს ბოსი არ ანგრევს. ⚡ ელვა: მონიშნე სხვისი შენობა და დააჭირე „ელვას“ ქვედა პანელში.</p>
+          <select id="adm-bstr"><option value="1" data-t="ui.opt_1"></option><option value="2" selected data-t="ui.opt_2"></option><option value="3" data-t="ui.opt_3"></option><option value="4" data-t="ui.opt_4"></option><option value="5" data-t="ui.opt_5"></option></select></div>
+        <div class="adm-row"><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="" data-tt="ui.adm-bgold_title"><span style="align-self:center" data-t="ui.span11"></span><button id="adm-bstart" data-t="ui.adm-bstart"></button></div>
+        <div class="adm-row"><button id="adm-bretarget" class="secondary" data-t="ui.adm-bretarget"></button><button id="adm-bwave" class="secondary" data-t="ui.adm-bwave"></button><button id="adm-bretreat" class="secondary" data-t="ui.adm-bretreat"></button><button id="adm-bctl" class="secondary" data-t="ui.adm-bctl"></button></div>
+        <p class="muted" data-t="ui.p12"></p>
       </section>
       <section data-pane="weather" class="hidden">
-        <div class="adm-row"><button data-wx="clear">☀ მოწმენდილი</button><button data-wx="rain">🌧 წვიმა</button><button data-wx="snow">❄ თოვლი</button><button data-wx="wind">🌬 ქარი</button></div>
+        <div class="adm-row"><button data-wx="clear" data-t="ui.wx_clear"></button><button data-wx="rain" data-t="ui.wx_rain"></button><button data-wx="snow" data-t="ui.wx_snow"></button><button data-wx="wind" data-t="ui.wx_wind"></button></div>
         <div class="adm-row"><span id="adm-wxdur-l" style="align-self:center"></span><select id="adm-wxmin"><option value="10">10</option><option value="30">30</option><option value="60">60</option><option value="120">120</option><option value="0" selected></option></select></div>
         <p id="adm-wxnow" class="muted"></p>
         <div class="adm-row"><span id="adm-auto-st" style="align-self:center"></span><button id="adm-auto" class="secondary"></button></div>
       </section>
       <section data-pane="shop" class="hidden">
         <div class="adm-row"><span id="adm-durl-l" style="align-self:center"></span><input id="adm-durl" type="url" style="flex:1;min-width:200px"><button id="adm-durl-save" class="secondary"></button></div>
-        <h3>გადახდები მოწმდება</h3>
+        <h3 data-t="ui.h313"></h3>
         <div id="adm-reqs"></div>
-        <h3>ნივთის მიცემა მონიშნულ მოთამაშეს</h3>
-        <div class="adm-row"><select id="adm-item"></select><button id="adm-grant">მიცემა</button></div>
+        <h3 data-t="ui.h314"></h3>
+        <div class="adm-row"><select id="adm-item"></select><button id="adm-grant" data-t="ui.adm-grant"></button></div>
       </section>
       <section data-pane="ideas" class="hidden">
-        <div class="adm-row"><label class="chk"><input type="checkbox" id="adm-ideas-new" checked> მხოლოდ ახალი</label><button id="adm-ideas-refresh" class="secondary">↻</button></div>
+        <div class="adm-row"><label class="chk"><input type="checkbox" id="adm-ideas-new" checked> <span data-t="ui.txt19"></span></label><button id="adm-ideas-refresh" class="secondary">↻</button></div>
         <div id="adm-ideas"></div>
       </section>
+      <section data-pane="tr" class="hidden">
+        <div class="adm-row"><input id="tr-search" data-tp="ui.tr-search"><select id="tr-filter"></select><select id="tr-cat"></select><select id="tr-lang"><option value="ka" data-t="ui.tr-ka"></option><option value="en" data-t="ui.tr-en"></option></select></div>
+        <div class="adm-row"><button id="tr-seenall" class="secondary" data-t="ui.tr-seenall"></button><button id="tr-exp-json" class="secondary" data-t="ui.tr-exp-json"></button><button id="tr-exp-csv" class="secondary" data-t="ui.tr-exp-csv"></button><button id="tr-imp-btn" class="secondary" data-t="ui.tr-imp"></button><input type="file" id="tr-imp" accept=".json,.csv,text/csv,application/json" class="hidden"></div>
+        <p id="tr-count" class="muted"></p>
+        <div class="adm-table-wrap tr-wrap"><table class="adm-table tr-table"><thead><tr><th data-t="ui.tr-h-text"></th><th data-t="ui.tr-h-default"></th><th data-t="ui.tr-h-mine"></th><th></th></tr></thead><tbody id="tr-body"></tbody></table></div>
+      </section>
+      <section data-pane="snd" class="hidden">
+        <div class="adm-row"><select id="snd-filter"></select><button id="snd-import" class="secondary" data-t="ui.snd-import"></button><button id="snd-refresh" class="secondary">↻</button></div>
+        <p class="muted" data-t="ui.snd-note"></p>
+        <div id="snd-list"></div>
+        <input type="file" id="snd-file" accept="audio/mpeg,audio/wav,audio/x-wav,audio/ogg,.mp3,.wav,.ogg" class="hidden">
+      </section>
       <section data-pane="server" class="hidden">
-        <div class="adm-row"><input id="adm-text" maxlength="200" placeholder="განცხადება ყველა მოთამაშეს..."><button id="adm-ann">გაგზავნა</button></div>
+        <div class="adm-row"><input id="adm-text" maxlength="200" placeholder="" data-tp="ui.adm-text_placeholder"><button id="adm-ann" data-t="ui.adm-ann"></button></div>
         <div id="adm-status" class="adm-status"></div>
-        <div class="adm-row"><button id="adm-see" class="secondary">მთელი რუკის ნახვა</button><button id="adm-save" class="secondary">შენახვა</button><button id="adm-restart" class="secondary">სერვერის გადატვირთვა</button><button id="adm-wipe" class="danger-btn">სამყაროს წაშლა</button></div>
+        <div class="adm-row"><button id="adm-see" class="secondary" data-t="ui.adm-see"></button><button id="adm-save" class="secondary" data-t="ui.adm-save"></button><button id="adm-restart" class="secondary" data-t="ui.adm-restart"></button><button id="adm-wipe" class="danger-btn" data-t="ui.adm-wipe"></button></div>
       </section>
     </div>
   </div>
   <div id="shop" class="overlay hidden">
     <div class="card wide-card">
       <button class="close">✕</button>
-      <h2>მაღაზია</h2>
+      <h2 data-t="ui.h215"></h2>
       <div id="shop-body"></div>
     </div>
   </div>
