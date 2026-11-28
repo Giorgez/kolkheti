@@ -291,9 +291,9 @@ function onSnap(m) {
   if (m.wx) setWeather(m.wx[0], m.wx[1], !!m.wxn);
   if (m.nb) { if (!WALLS.has(m.nb) && !BUILDINGS[m.nb].tile) { sfx(m.nb === 'church' ? 'bell' : 'built'); voice('built'); toast(`${KA.blds[m.nb]} ${KA.built}`); logEvent(`${KA.blds[m.nb]} ${KA.built}`); } else sfx('place'); }
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); logEvent(`${KA.units[m.nt]} — ${KA.log.trained}`); }
-  if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
+  if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : m.nr === 'stone' ? KA.alarm.stoneReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
-  if (m.pu) { S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; updatePuBar(); }
+  if (m.pu) { const was = S.al; S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; S.al = m.al || 0; S.gr = m.gr || null; R.ringing = S.al > 0 ? S.me : 0; if (S.al) S.pu = S.pu.concat([['alarm', S.al, 0]]); updatePuBar(); if (!!was !== !!S.al) updatePanel(true); }
   if (m.cn) { S.coins = m.cn[0]; S.tokens = m.cn[1] || {}; $('r-coin').textContent = S.coins; if (S.shop) S.shop.coins = S.coins; }
   if (S.pendSel && now < S.pendSel.until) { for (const id of S.pendSel.ids) if (S.ents.has(id)) S.sel.add(id); updatePanel(true); } else S.pendSel = null;
   if (S.groups) for (const ids of Object.values(S.groups)) for (const id of ids) { const e = S.ents.get(id); if (e) S.gpos[id] = [e.x, e.y]; }
@@ -311,6 +311,7 @@ function onSnap(m) {
   if (m.n && m.n.e === 'ownEv') { sfx(m.n.k === 'raid' ? 'horn' : 'victory'); showAnn(KA.loot.ownEv[m.n.k]); }
   if (m.n && m.n.e === 'raidWon') { sfx('victory'); toast(t('loot.raidWon', { g: m.n.g }), 'big'); }
   if (m.n && m.n.e === 'raidLost') toast(KA.loot.raidLost, 'warn');
+  if (m.n && m.n.e === 'alarmEnd') toast(KA.alarm.over);
   if (m.n && m.n.e === 'shieldOn') { sfx('bell'); toast(KA.loot.shieldOn, 'big'); }
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
@@ -360,7 +361,9 @@ function onEvent(ev) {
   else if (ev.e === 'fireworks') { for (let k = 0; k < (ev.n || 4); k++) S.fx.push({ k: 'firework', x: ev.x + (Math.random() - 0.5) * 3, y: ev.y + (Math.random() - 0.5) * 3, t: now + k * 380, d: 1500, c: ev.c || ['#ff5050', '#ffd040', '#50c0ff', '#60ff80', '#ff70e0'][k % 5] }); setTimeout(() => sfx('victory'), 200); }
   else if (ev.e === 'bolt') { S.fx.push({ k: 'bolt', x: ev.x, y: ev.y, t: now, d: 700 }); S.flashAt = now; sfx('alarm'); }
   else if (ev.e === 'truce') { sfx('bell'); }
-  else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfxAt('twang', ev.x, ev.y); }
+  else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: ev.big ? 1500 : 1100, big: ev.big }); sfxAt(ev.big ? 'thud' : 'twang', ev.x, ev.y); }
+  else if (ev.e === 'wine') { if (ev.o === S.me) S.fx.push({ k: 'pop', x: ev.x, y: ev.y, t: now, d: 1600, text: `🍷 +${ev.g} ${KA.res.g}` }); }
+  else if (ev.e === 'bell') { sfxAt('bell', ev.x, ev.y); if (ev.o === S.me) { S.fightAt = now; toast(KA.alarm.rung, 'warn'); } }
   else if (ev.e === 'rockHit') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 700 }); sfxAt('thud', ev.x, ev.y); }
   else if (ev.e === 'ram') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 500 }); sfxAt('thud', ev.x, ev.y); }
   else if (ev.e === 'hit') { S.fx.push({ k: 'spark', x: ev.x, y: ev.y, t: now, d: 200 }); sfxAt(Math.random() < 0.45 ? 'clash' : 'hit', ev.x, ev.y); }
@@ -545,7 +548,7 @@ function onRightClick(px, py) {
   S.fx.push({ k: 'marker', x: tx, y: ty, t: performance.now(), d: 500, c: enemy ? '#ff4040' : '#7fff7f' });
 }
 
-const isLine = (t) => t === 'fence' || t === 'wall' || !!(BUILDINGS[t] && BUILDINGS[t].line);
+const isLine = (t) => t === 'fence' || t === 'wall' || t === 'palisade' || !!(BUILDINGS[t] && BUILDINGS[t].line);
 function lineTiles(a, b) {
   const dx = b[0] - a[0], dy = b[1] - a[1], out = [];
   const adx = Math.abs(dx), ady = Math.abs(dy), sx = Math.sign(dx), sy = Math.sign(dy);
@@ -576,6 +579,7 @@ function tileFree(xx, yy) {
   const t = S.tiles[yy * S.W + xx];
   if (S.build === 'bridge') { if (!(t === T.WATER || t === T.FORD)) return false; }
   else if (S.build === 'road') { if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP)) return false; }
+  else if (S.build === 'moat') { if (!(t === T.GRASS || t === T.HILL || t === T.SAND)) return false; }
   else if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.SWAMP || t === T.ROAD)) return false;
   for (const e of S.ents.values()) if (e.k === 'b' && xx >= e.x && xx < e.x + e.size && yy >= e.y && yy < e.y + e.size) {
     if (S.build === 'gate' && e.owner === S.me && (e.type === 'fence' || e.type === 'wall')) continue; // gate replaces a wall piece
@@ -882,6 +886,7 @@ function updatePanel(force) {
       h += `<div class="sel-desc">${KA.desc[e.type]}</div>`;
     } else {
       if (e.progress < 100) h += `<div class="sel-state">${KA.underConstruction}: ${e.progress}%</div>`;
+      if (S.gr && S.gr[e.id]) h += `<div class="sel-state">🔔 ${t('alarm.inside', { n: S.gr[e.id] })}</div>`;
       else h += `<div class="sel-desc">${KA.desc[e.type]}</div>`;
       if (e.owner === S.me && e.q.length) {
         h += `<div class="queue">${e.q.map((q, i) => (q >= 100 ? `<img class="qtech" src="${art(TECH_LIST[q - 100])}" title="${KA.cancel}" data-cancel="1">` : `<img src="${icon(UNIT_TYPES[q])}" title="${KA.cancel}" data-cancel="1">`) + (i === 0 ? `<div class="bar small"><b style="width:${e.qp}%"></b></div>` : '')).join('')}</div>`;
@@ -990,6 +995,8 @@ function updatePanel(force) {
     marketPage(btn, act);
   }
   if (own.length === 1 && own[0].k === 'b' && BUILDINGS[own[0].type].truce && own[0].progress >= 100) { const b = btn(KA.truceBtn, art('truce'), costStr({ g: RULES.truceGold }), () => send({ t: 'truce', id: own[0].id }), KA.truceDesc); b.classList.add('tech'); }
+  if (own.length === 1 && own[0].type === 'post' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.alarm.stoneUp, icon('tower'), costStr(RULES.stoneTowerCost), () => send({ t: 'rock', id: own[0].id }), KA.alarm.stoneDesc); b.classList.add('tech'); }
+  if (own.length === 1 && own[0].type === 'bell' && own[0].progress >= 100) { const b = btn(S.al > 0 ? `${KA.alarm.stop} (${Math.ceil(S.al / 60)}')` : KA.alarm.ring, icon('bell'), '', () => send({ t: 'bell', id: own[0].id }), KA.alarm.desc); if (S.al > 0) b.classList.add('active'); }
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
@@ -1166,7 +1173,7 @@ function onShopNews(m) {
 function updatePuBar() { // active power-ups and own events, top-left under the resources
   const box = $('pu-bar'); if (!box) return;
   const el = Math.floor((performance.now() - (S.puAt || 0)) / 1000);
-  box.innerHTML = (S.pu || []).map(([k, sec, pct]) => { const left = Math.max(0, sec - el); return `<span class="pu" title="${esc(t('loot.pu.' + k, { pct }))}">${{ gather: '⛏', build: '🔨', train: '🛡', combat: '⚔', fest: '🎉', fair: '⚖', feast: '🍷', shieldWait: '🛡', raid: '🗡' }[k] || '⚡'} ${k === 'raid' ? pct : k === 'shieldWait' ? '…' : Math.ceil(left / 60) + "'"}</span>`; }).join('');
+  box.innerHTML = (S.pu || []).map(([k, sec, pct]) => { const left = Math.max(0, sec - el); return `<span class="pu" title="${esc(k === 'alarm' ? KA.alarm.desc : t('loot.pu.' + k, { pct }))}">${{ gather: '⛏', build: '🔨', train: '🛡', combat: '⚔', fest: '🎉', fair: '⚖', feast: '🍷', shieldWait: '🛡', raid: '🗡', alarm: '🔔' }[k] || '⚡'} ${k === 'raid' ? pct : k === 'shieldWait' ? '…' : Math.ceil(left / 60) + "'"}</span>`; }).join('');
 }
 setInterval(() => { if (S.joined) updatePuBar(); }, 5000);
 function onBossNews(m) {
@@ -1998,7 +2005,7 @@ function draw(now) {
       g.strokeStyle = `rgba(160,200,255,${0.6 * (1 - p)})`; g.lineWidth = 10; g.stroke();
       continue;
     }
-    if (f.k === 'rock') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y), hgt = 70 * (1 - p) + Math.sin(p * Math.PI) * 30; g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(sx, sy, 5, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#7d7468'; g.beginPath(); g.arc(sx, sy - 8 - hgt, 5, 0, 7); g.fill(); g.fillStyle = '#9a9084'; g.beginPath(); g.arc(sx - 1.5, sy - 9.5 - hgt, 2, 0, 7); g.fill(); }
+    if (f.k === 'rock') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y), hgt = f.big ? Math.sin(p * Math.PI) * 90 : 70 * (1 - p) + Math.sin(p * Math.PI) * 30; g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(sx, sy, 5, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#7d7468'; g.beginPath(); g.arc(sx, sy - 8 - hgt, 5, 0, 7); g.fill(); g.fillStyle = '#9a9084'; g.beginPath(); g.arc(sx - 1.5, sy - 9.5 - hgt, 2, 0, 7); g.fill(); }
     else if (f.k === 'stone') { const x = f.x + (f.x2 - f.x) * p, y = f.y + (f.y2 - f.y) * p, [sx, sy] = iso(x, y); g.fillStyle = '#777'; g.beginPath(); g.arc(sx, sy - 14 - Math.sin(p * Math.PI) * 20, 2, 0, 7); g.fill(); }
     else if (f.k === 'arrow') {
       const bend = f.wind ? Math.sin(p * Math.PI) * 0.7 : 0;

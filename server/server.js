@@ -19,7 +19,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '1.3';
+const VERSION = '1.4';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -282,6 +282,7 @@ async function handle(c, m) {
     }
     case 'rc': reply(c, game.cmdRightClick(p, m.ids, +m.x, +m.y, m.target | 0, m.f | 0)); break;
     case 'rock': reply(c, game.cmdRockUpgrade(p, m.id | 0)); break;
+    case 'bell': reply(c, game.cmdBell(p, m.id | 0)); break;
     case 'truce': reply(c, game.cmdTruce(p, m.id | 0)); break;
     case 'equip': reply(c, game.cmdEquip(p, String(m.kind || ''), m.item ? String(m.item) : null)); sendMe(c, p); break;
     case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); sendMe(c, p); break;
@@ -349,6 +350,7 @@ async function handle(c, m) {
 }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
+function garView(p) { const o = {}; for (const id of game.bset(p)) { const e = game.ents.get(id); if (e && e.gar && e.gar.length) o[id] = e.gar.length; } return o; }
 // active power-ups and own events for the top bar: [kind, seconds left, percent]
 function puView(p) {
   const now = Date.now(), out = [];
@@ -523,7 +525,7 @@ function broadcast() {
       r: [Math.floor(p.res.f), Math.floor(p.res.w), Math.floor(p.res.g), Math.floor(p.res.s)],
       pop: [p.pop, p.popCap], prot: Math.max(0, p.protUntil - Date.now()), dead: p.defeated ? 1 : 0, gl: Math.floor(p.res.g),
       dc: p.decayAt ? Math.max(0, p.decayAt - Date.now()) : 0, fb: p.freeBuilds || 0, tm: p.team || 0, cards: p.cards || [],
-      pu: puView(p), inst: p.instant || 0, fw: p.fireworks || 0, bx: (p.boxes || []).length,
+      pu: puView(p), inst: p.instant || 0, fw: p.fireworks || 0, bx: (p.boxes || []).length, al: p.alarm ? Math.max(0, Math.round((p.alarm.until - Date.now()) / 1000)) : 0, gr: p.alarm ? garView(p) : undefined,
       tk: [...p.tech, ...(p.researching || []).map(t => '~' + t)].map(t => t[0] === '~' ? -1 - TECH_LIST.indexOf(t.slice(1)) : TECH_LIST.indexOf(t)),
     };
     const allEv = c.evBuf ? c.evBuf.concat(ev) : ev; c.evBuf = null;

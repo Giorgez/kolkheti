@@ -14,6 +14,9 @@ export const UNITS = {
   khevsur: { cls: 'inf', hp: 115, atk: 11, range: 0.9, cd: 1.3, speed: 1.45, sight: 6, cost: { f: 90, g: 60 }, time: 24, bvs: 1.2, armor: 2 },
   aznauri: { cls: 'cav', hp: 150, atk: 12, range: 0.9, cd: 1.6, speed: 2.3, sight: 7, cost: { f: 120, g: 90 }, time: 30, bvs: 1, armor: 2, bonus: { arch: 4 } },
   ram: { cls: 'siege', hp: 220, atk: 45, range: 0.9, cd: 3, speed: 0.9, sight: 4, cost: { w: 160, g: 60 }, time: 30, bvs: 1, armor: 4, onlyBuildings: true },
+  // 1.4 counters: the catapult out-ranges towers and throws stones that hit an area (can't hit closer than minRange); sappers tear down walls
+  catapult: { cls: 'siege', hp: 120, atk: 28, range: 9.5, minRange: 3, cd: 5.5, speed: 0.75, sight: 10, cost: { w: 200, g: 120 }, time: 35, bvs: 2.5, armor: 1, splash: 1.3, rock: true },
+  sapper: { cls: 'inf', hp: 50, atk: 4, range: 0.9, cd: 1.3, speed: 1.6, sight: 6, cost: { f: 50, g: 30 }, time: 15, bvs: 0.6, wallBvs: 9 },
   // wild animals & bandits (owned by the "nature" / "bandits" system players)
   deer: { cls: 'animal', hp: 20, atk: 0, range: 0.9, cd: 1.5, speed: 1.35, sight: 5, food: 80, wild: true },
   boar: { cls: 'animal', hp: 45, atk: 5, range: 0.9, cd: 1.4, speed: 1.7, sight: 3, food: 120, wild: true, defends: true },
@@ -37,26 +40,32 @@ export const UNITS = {
   veshapi: { cls: 'cav', hp: 1500, atk: 16, range: 4, cd: 2, speed: 1.8, sight: 9, bvs: 2.5, armor: 3, boss: true, firebreath: true },
 };
 export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
-export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram', 'warboat', 'fireboat'];
+export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram', 'warboat', 'fireboat', 'catapult', 'sapper'];
 
 export const BUILDINGS = {
   tc: { size: 3, hp: 2400, cost: { w: 275, s: 100 }, time: 90, pop: 5, drop: true, trains: ['villager', 'scout'], atk: 7, range: 6, cd: 2,
-    researches: ['axe', 'pick', 'plough', 'basket', 'kalamani', 'masonry'] },
-  house: { size: 2, hp: 300, cost: { w: 30 }, time: 15, pop: 5 },
-  camp: { size: 2, hp: 400, cost: { w: 100 }, time: 25, drop: true },
-  farm: { size: 2, hp: 150, cost: { w: 60 }, time: 12, farm: true },
-  fence: { needs: 'market', size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true },
+    researches: ['axe', 'pick', 'plough', 'basket', 'kalamani', 'masonry'], gar: 15 },
+  house: { size: 2, hp: 300, cost: { w: 30 }, time: 15, pop: 5, wood: true, gar: 5 },
+  camp: { size: 2, hp: 400, cost: { w: 100 }, time: 25, drop: true, wood: true },
+  farm: { size: 2, hp: 150, cost: { w: 60 }, time: 12, farm: true, wood: true },
+  fence: { needs: 'market', size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true, wood: true },
+  palisade: { size: 1, hp: 350, cost: { w: 6 }, time: 4, wall: true, wood: true },              // პალისადი: cheap, quick wooden wall (drawn as a line)
+  bastion: { size: 1, hp: 1100, cost: { s: 60, w: 20 }, time: 25, wall: true, atk: 5, range: 6.5, cd: 1.8, sight: 8 }, // ბასტიონი: a wall piece that shoots
   wall: { size: 1, hp: 700, cost: { s: 5 }, time: 7, wall: true },
   gate: { size: 1, hp: 1000, cost: { s: 30 }, time: 20, wall: true, gate: true },
-  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger'] },
-  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'] },
-  market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace' },
+  barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger', 'sapper'], wood: true },
+  stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'], wood: true },
+  market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace', wood: true },
   palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow'] },
-  fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram'], atk: 9, range: 7, cd: 1.5 },
-  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'longbow1', 'longbow2', 'spikes'] },
+  fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram', 'catapult'], atk: 9, range: 7, cd: 1.5, gar: 20 },
+  smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'longbow1', 'longbow2', 'spikes', 'burnarrows'], wood: true },
   church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
-  tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2, sight: 9 },
-  table: { size: 1, hp: 400, cost: { w: 400, g: 400 }, time: 30, limit: 1, truce: true },       // მოლაპარაკების მაგიდა: unlocks ზავი
+  tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2, sight: 9, gar: 5 },
+  catplat: { size: 2, hp: 900, cost: { s: 200, w: 100 }, time: 45, sight: 11, cat: { min: 3, range: 10, cd: 5, dmg: 26, r: 1.4, bdmg: 45 } }, // ქვამსროლი: long range, hits groups, not close
+  bell: { size: 1, hp: 400, cost: { w: 60, s: 40 }, time: 15, bell: true, limit: 2, small: true },  // განგაშის ზარი: villagers hide in buildings and shoot
+  infirmary: { size: 2, hp: 600, cost: { w: 100, s: 60 }, time: 25, heal: true, healAmt: 3, healR: 5.5 }, // ლაზარეთი: heals nearby units (not with a campfire on top)
+  marani: { size: 2, hp: 500, cost: { w: 120, s: 60 }, time: 30, limit: 2, wine: true },          // მარანი: food → gold every minute, more with vines nearby
+  table: { size: 1, hp: 400, cost: { w: 400, g: 400 }, time: 30, limit: 1, truce: true, wood: true },       // მოლაპარაკების მაგიდა: unlocks ზავი
   mine: { size: 2, hp: 700, cost: { w: 150, s: 100 }, time: 30, limit: 3, mine: true, workers: 5 }, // მაღარო: must touch rocky ground
   // decorations (bought at the market, placed instantly; looks only, fires glow)
   d_flag: { size: 1, hp: 150, cost: { g: 500 }, deco: true }, d_skulls: { size: 1, hp: 150, cost: { g: 600 }, deco: true },
@@ -70,12 +79,13 @@ export const BUILDINGS = {
   // coin-shop decorations (premium: placed only with a token from the shop or a box)
   d_rustaveli: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_fleece: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_wolf: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_fountain: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_church: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_vineyard: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_supra: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_svan: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_garland: { size: 1, hp: 300, cost: {}, deco: true, premium: true, fire: true }, d_garden: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_ship: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_stable: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_belltower: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_pomegranate: { size: 1, hp: 300, cost: {}, deco: true, premium: true }, d_arch: { size: 1, hp: 300, cost: {}, deco: true, premium: true },
   // v1.0 useful little buildings. road/bridge: drag a line, villagers lay it, then it turns into ground everyone walks on
-  port: { size: 3, hp: 1600, cost: { w: 175 }, time: 40, shore: true, boatDrop: true, trains: ['fishboat', 'transport', 'warboat', 'fireboat'], sight: 8 }, // პორტი: on the shore
+  port: { size: 3, hp: 1600, cost: { w: 175 }, time: 40, shore: true, wood: true, boatDrop: true, trains: ['fishboat', 'transport', 'warboat', 'fireboat'], sight: 8 }, // პორტი: on the shore
   road: { size: 1, hp: 60, cost: { s: 2 }, time: 2, line: true, tile: 'ROAD', small: true, needs: 'market' },
   bridge: { size: 1, hp: 200, cost: { w: 15, s: 10 }, time: 8, line: true, tile: 'BRIDGE', onWater: true, small: true, needs: 'market' },
-  post: { size: 1, hp: 300, cost: { w: 60 }, time: 15, sight: 15, small: true },                 // საგუშაგო: sees far, no attack
+  moat: { size: 1, hp: 80, cost: { w: 2, s: 2 }, time: 4, line: true, tile: 'MOAT', small: true },  // თხრილი: enemies cross slowly, own and team units at normal speed
+  post: { size: 1, hp: 300, cost: { w: 60 }, time: 15, sight: 15, small: true, wood: true },                 // საგუშაგო: sees far, no attack
   well: { size: 1, hp: 400, cost: { s: 60 }, time: 15, well: true, small: true, needs: 'market' },                // ჭა: villagers nearby +10%, puts out fires
-  campfire: { size: 1, hp: 200, cost: { w: 50 }, time: 10, heal: true, small: true, needs: 'market' },           // კოცონი: nearby units heal slowly
+  campfire: { size: 1, hp: 200, cost: { w: 50 }, time: 10, heal: true, small: true, needs: 'market', wood: true },           // კოცონი: nearby units heal slowly
   sign: { size: 1, hp: 100, cost: { w: 20 }, time: 5, limit: 5, sign: true, small: true, needs: 'market' },      // ნიშანი: new units gather here, label on the map
 };
 // events, started by the admin. top 3 by score get a gift box, an upgrade card offer and a title for the week
@@ -129,12 +139,13 @@ export const TECHS = {
   spikes: { cost: { w: 2000 }, time: 600 },              // ეკლები: walls + gates hurt melee attackers 3/hit, enemies beside them 30% slower
   longbow1: { cost: { w: 200, g: 100 }, time: 40 },      // archers +1 range and sight
   longbow2: { cost: { w: 400, g: 250 }, time: 50, req: 'longbow1' },
+  burnarrows: { cost: { w: 250, g: 150 }, time: 40 },    // ცეცხლოვანი ისრები: archers and towers do 3× damage to wooden buildings
 };
 export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'port', 'church', 'tower', 'post', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc'];
 // the ბაზარი page of the villager's build list (needs a finished market)
 export const MARKET_BUILDS = ['road', 'bridge', 'well', 'fence', 'campfire', 'sign'];
 export const FLOWERS = ['d_roses', 'd_poppies', 'd_tulips', 'd_flowerpot'];
@@ -161,6 +172,9 @@ export const RULES = {
   cityRadius: 7,          // buildings within N tiles control a city
   maxWallLine: 40,
   rockCost: { w: 150, s: 100, g: 50 }, rockTime: 45,  // შურდული per-tower upgrade
+  stoneTowerCost: { s: 150, w: 30 }, stoneTower: { atk: 5, range: 8, cd: 2 }, // საგუშაგო → ციხე-კოშკი (same build time as the rock upgrade)
+  alarmMin: 3, alarmR: 15, hideR: 12, garArrow: { atk: 3, range: 6, cd: 2, max: 5 }, // განგაშის ზარი
+  wine: { every: 60, f: 60, g: 30, vines: 1.5, r: 6 }, burnMul: 3, moatSpeed: 0.35,
   revealSec: 120,
   truceGold: 1000, truceMin: 60, truceCooldownMin: 5,  // ზავი: 1 hour of protection for 1000 gold
   maxDecos: 15, mineEvery: 10,
@@ -203,7 +217,7 @@ export function techMods(tech, cards = []) {
     aura: has('prayer') ? 9 : 6,
     auraBoost: has('prayer') ? 1.8 : 1.5,
     heal: has('balm') ? 2 : 1,
-    spikes: has('spikes'),
+    spikes: has('spikes'), burn: has('burnarrows'),
     bowRange: (has('longbow1') ? 1 : 0) + (has('longbow2') ? 1 : 0),
   };
 }

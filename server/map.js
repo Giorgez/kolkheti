@@ -10,17 +10,17 @@ export const MAP_VERSION = 3; // a save from another map version is reset on loa
 
 export const T = {
   SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5,
-  SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13, FISH: 14,
+  SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13, FISH: 14, MOAT: 15,
 };
 // which tiles units can walk on
 export const PASSABLE = new Uint8Array(16);
-for (const t of [T.GRASS, T.HILL, T.SWAMP, T.SAND, T.FORD, T.ROAD, T.BRIDGE]) PASSABLE[t] = 1;
+for (const t of [T.GRASS, T.HILL, T.SWAMP, T.SAND, T.FORD, T.ROAD, T.BRIDGE, T.MOAT]) PASSABLE[t] = 1;
 export const SPEED = new Float32Array(16).fill(1);
 // where boats can sail
 export const NAV = new Uint8Array(16);
 for (const t of [T.SEA, T.WATER, T.FISH, T.FORD]) NAV[t] = 1; // boats also pass the marshy fords
 SPEED[T.SEA] = 1; SPEED[T.WATER] = 0.85; SPEED[T.FISH] = 1;
-SPEED[T.SWAMP] = 0.6; SPEED[T.HILL] = 0.8; SPEED[T.FORD] = 0.7; SPEED[T.ROAD] = 1.35; SPEED[T.BRIDGE] = 1.25;
+SPEED[T.SWAMP] = 0.6; SPEED[T.HILL] = 0.8; SPEED[T.FORD] = 0.7; SPEED[T.ROAD] = 1.35; SPEED[T.BRIDGE] = 1.25; SPEED[T.MOAT] = 0.35; // a moat: own and team units cross at normal speed (game.js)
 export const RES_OF = { [T.FOREST]: 'w', [T.GOLD]: 'g', [T.STONE]: 's', [T.BERRY]: 'f', [T.FISH]: 'f' };
 const RES_AMOUNT = { [T.FOREST]: 100, [T.GOLD]: 600, [T.STONE]: 500, [T.BERRY]: 150, [T.FISH]: 250 };
 

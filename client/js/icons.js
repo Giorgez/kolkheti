@@ -134,6 +134,19 @@ Object.assign(SVG, {
   campfire: `<g stroke="#6e4a2a" stroke-width="6" stroke-linecap="round"><path d="M14 56 L50 44"/><path d="M14 44 L50 56"/></g><path d="M32 48 C18 40 24 24 30 12 C34 22 44 26 40 38 C46 34 46 28 46 26 C52 38 46 50 32 48 Z" fill="#ff8a2a"/><path d="M32 48 C26 44 28 34 32 28 C36 36 40 40 32 48 Z" fill="#ffe070"/>`,
   sign: `<path d="M30 60 V6" stroke="#5a3a1e" stroke-width="6"/><path d="M33 12 H52 L58 19 L52 26 H33 Z" fill="#b8884e"/><path d="M27 32 H12 L6 39 L12 46 H27 Z" fill="#a07040"/>`,
 });
+// 1.4 defences, support buildings and counters
+Object.assign(SVG, {
+  palisade: `<g fill="#8a5a30" stroke="#5a3a1e" stroke-width="2">${[8, 20, 32, 44].map(x => `<path d="M${x} 58 V20 L${x + 6} 10 L${x + 12} 20 V58 Z"/>`).join('')}</g><path d="M6 34 H58" stroke="#4a3020" stroke-width="3"/>`,
+  bastion: `<path d="M10 58 V22 H54 V58 Z" fill="#cfc3a4" stroke="#8a7e62" stroke-width="2"/><path d="M10 22 V12 H18 V22 M24 22 V12 H32 V22 M38 22 V12 H46 V22 M50 22 V12 H54" fill="#cfc3a4" stroke="#8a7e62" stroke-width="2"/><path d="M30 32 V44 M22 36 V46 M38 36 V46" stroke="#2a2420" stroke-width="3"/>`,
+  moat: `<path d="M4 40 Q32 26 60 40 Q32 54 4 40 Z" fill="#4a7a92" stroke="#5a3a1e" stroke-width="3"/><path d="M14 36 L18 24 M26 32 L30 20 M38 32 L42 20 M50 36 L54 24" stroke="#6a4424" stroke-width="3"/><path d="M28 34 H40 V46 H28 Z" fill="#a87a48"/>`,
+  catplat: `<path d="M6 58 H58 V48 H6 Z" fill="#b8ab8e"/><path d="M16 48 L26 26 L36 48 M30 48 L40 28 L50 48" stroke="#5a3a1e" stroke-width="3" fill="none"/><path d="M8 40 L56 8" stroke="#7a5230" stroke-width="4"/><rect x="4" y="36" width="10" height="10" fill="#4a4a4a"/><circle cx="56" cy="12" r="5" fill="#8a8276"/>`,
+  bell: `<path d="M12 58 L16 12 M52 58 L48 12" stroke="#5a3a1e" stroke-width="4"/><path d="M8 14 L32 4 L56 14 Z" fill="#8a4a2a"/><path d="M20 44 Q32 8 44 44 Z" fill="#d8a838"/><rect x="18" y="42" width="28" height="4" fill="#9a7a20"/><circle cx="32" cy="50" r="3" fill="#5a4a20"/>`,
+  infirmary: `<path d="M8 56 V26 L32 10 L56 26 V56 Z" fill="#efe8d8" stroke="#9a8e74" stroke-width="2"/><rect x="25" y="26" width="14" height="24" fill="#d02a2a"/><rect x="20" y="31" width="24" height="14" fill="#d02a2a"/>`,
+  marani: `<path d="M6 56 V30 L32 16 L58 30 V56 Z" fill="#c8bca0" stroke="#8a7e62" stroke-width="2"/><path d="M24 56 V40 Q32 32 40 40 V56 Z" fill="#4a3020"/><path d="M16 24 Q32 10 48 24" stroke="#4f7a35" stroke-width="3" fill="none"/>${[22, 28, 34, 40].map(x => `<circle cx="${x}" cy="24" r="3" fill="#5b2a6e"/>`).join('')}`,
+  catapult: `<path d="M8 46 H56 V40 H8 Z" fill="#6b4a2a"/><circle cx="16" cy="50" r="6" fill="#3a2614"/><circle cx="48" cy="50" r="6" fill="#3a2614"/><path d="M24 40 L32 20 L40 40" stroke="#5a3a1e" stroke-width="3" fill="none"/><path d="M14 30 L54 10" stroke="#7a5230" stroke-width="4"/><circle cx="54" cy="10" r="5" fill="#8a8276"/>`,
+  sapper: `<circle cx="28" cy="16" r="7" fill="#e2b68c"/><path d="M20 14 A8 8 0 0 1 36 14 Z" fill="#6a6a70"/><path d="M18 26 H38 V48 H18 Z" fill="#7a5a38"/><path d="M22 48 V60 M34 48 V60" stroke="#3a2a1e" stroke-width="4"/><path d="M42 50 L52 16" stroke="#6a4424" stroke-width="3"/><path d="M42 18 Q52 8 62 18" stroke="#8a8a90" stroke-width="4" fill="none"/>`,
+  burnarrows: `<path d="M10 54 L48 16" stroke="#5a3a1e" stroke-width="4"/><path d="M48 16 L40 18 L46 24 Z" fill="#8a8a90"/><path d="M50 14 Q60 4 54 -2 Q58 10 46 10 Q52 4 50 14 Z" fill="#ff7020"/><path d="M8 50 L16 58 M12 46 L20 54" stroke="#c8a050" stroke-width="3"/><path d="M46 12 Q56 8 52 2" stroke="#ffd040" stroke-width="3" fill="none"/>`,
+});
 SVG.atk1 = SVG.atk2 = SVG.atk3 = SVG.atk;
 SVG.banners = SVG.flag; SVG.royalsteel = SVG.atk; SVG.irrigation = SVG.plough; SVG.wheelbarrow = SVG.basket;
 SVG.arm1 = SVG.arm2 = SVG.arm3 = SVG.arm;
