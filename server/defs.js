@@ -70,7 +70,7 @@ export const BUILDINGS = {
   // v1.0 useful little buildings. road/bridge: drag a line, villagers lay it, then it turns into ground everyone walks on
   port: { size: 3, hp: 1600, cost: { w: 175 }, time: 40, shore: true, boatDrop: true, trains: ['fishboat', 'transport', 'warboat', 'fireboat'], sight: 8 }, // პორტი: on the shore
   road: { size: 1, hp: 60, cost: { s: 2 }, time: 2, line: true, tile: 'ROAD', small: true, needs: 'market' },
-  bridge: { size: 1, hp: 200, cost: { w: 15, s: 10 }, time: 8, line: true, tile: 'BRIDGE', onWater: true, small: true },
+  bridge: { size: 1, hp: 200, cost: { w: 15, s: 10 }, time: 8, line: true, tile: 'BRIDGE', onWater: true, small: true, needs: 'market' },
   post: { size: 1, hp: 300, cost: { w: 60 }, time: 15, sight: 15, small: true },                 // საგუშაგო: sees far, no attack
   well: { size: 1, hp: 400, cost: { s: 60 }, time: 15, well: true, small: true, needs: 'market' },                // ჭა: villagers nearby +10%, puts out fires
   campfire: { size: 1, hp: 200, cost: { w: 50 }, time: 10, heal: true, small: true, needs: 'market' },           // კოცონი: nearby units heal slowly
@@ -132,9 +132,10 @@ export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'bridge', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'port', 'church', 'tower', 'post', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'wall', 'gate', 'barracks', 'stable', 'smithy', 'port', 'church', 'tower', 'post', 'fortress', 'palace', 'market', 'table', 'tc'];
 // the ბაზარი page of the villager's build list (needs a finished market)
-export const MARKET_BUILDS = ['road', 'well', 'fence', 'campfire', 'sign'];
+export const MARKET_BUILDS = ['road', 'bridge', 'well', 'fence', 'campfire', 'sign'];
+export const FLOWERS = ['d_roses', 'd_poppies', 'd_tulips', 'd_flowerpot'];
 
 export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
 export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index

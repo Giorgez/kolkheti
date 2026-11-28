@@ -132,7 +132,7 @@
   <div id="toasts"></div>
 
   <div id="tbar" class="touch-only">
-    <button id="tb-army"></button><button id="tb-idle"></button><button id="tb-box"></button><button id="tb-amove"></button><button id="tb-stop"></button><button id="tb-home"></button><button id="tb-map"></button><button id="tb-clear"></button>
+    <button id="tb-army"></button><button id="tb-idle"></button><button id="tb-box"></button><button id="tb-amove"></button><button id="tb-stop"></button><button id="tb-home"></button><button id="tb-map"></button><button id="tb-rot"></button><button id="tb-clear"></button>
   </div>
   <button id="drawer-handle" class="touch-only"><i></i></button>
   <button id="panel-toggle"></button>
@@ -220,17 +220,20 @@
         <div class="adm-row"><input id="adm-evmin" type="number" value="60" min="5" max="240" style="max-width:90px"> <span style="align-self:center">წუთი</span><button id="adm-evend" class="secondary">ივენთის დასრულება</button></div>
         <h3>ბოსი (ისტორიული მტერი)</h3>
         <div class="adm-row"><select id="adm-boss"><option value="shah">შაჰ-აბასი (1616, კახეთი)</option><option value="jalal">ჯალალ ად-დინი (1226, თბილისი)</option><option value="mongol">მონღოლთა ურდო (1236, ტალღებად)</option><option value="devi">დევი და ვეშაპი (ზღაპარი)</option></select>
+          <select id="adm-bwhere"></select><select id="adm-bregion" class="hidden"></select><button id="adm-bpick" class="secondary hidden"></button><select id="adm-bgroups"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
           <select id="adm-bstr"><option value="1">სიძლიერე 1</option><option value="2" selected>სიძლიერე 2</option><option value="3">სიძლიერე 3</option><option value="4">სიძლიერე 4</option><option value="5">სიძლიერე 5</option></select></div>
-        <div class="adm-row"><span style="align-self:center">სამიზნე = მონიშნული მოთამაშე ·</span><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="ოქრო თითო გამარჯვებულს"><span style="align-self:center">ოქრო ჯილდოდ</span><button id="adm-bstart">დაწყება</button></div>
+        <div class="adm-row"><input id="adm-bgold" type="number" value="500" min="0" style="max-width:100px" title="ოქრო თითო გამარჯვებულს"><span style="align-self:center">ოქრო ჯილდოდ</span><button id="adm-bstart">დაწყება</button></div>
         <div class="adm-row"><button id="adm-bretarget" class="secondary">ახალი სამიზნე</button><button id="adm-bwave" class="secondary">+ ტალღა</button><button id="adm-bretreat" class="secondary">უკან დახევა</button><button id="adm-bctl" class="secondary">ლაშქრის მართვა</button></div>
         <p class="muted">„ლაშქრის მართვა“ ჩართულისას მონიშნე მტრის ჯარი და მარჯვენა ღილაკით უბრძანე. ქალაქის ცენტრს ბოსი არ ანგრევს. ⚡ ელვა: მონიშნე სხვისი შენობა და დააჭირე „ელვას“ ქვედა პანელში.</p>
       </section>
       <section data-pane="weather" class="hidden">
         <div class="adm-row"><button data-wx="clear">☀ მოწმენდილი</button><button data-wx="rain">🌧 წვიმა</button><button data-wx="snow">❄ თოვლი</button><button data-wx="wind">🌬 ქარი</button></div>
-        <div class="adm-row"><input id="adm-wxmin" type="number" value="30" min="1" max="240" style="max-width:90px"> <span style="align-self:center">წუთი, მერე ისევ ავტომატური</span></div>
+        <div class="adm-row"><span id="adm-wxdur-l" style="align-self:center"></span><select id="adm-wxmin"><option value="10">10</option><option value="30">30</option><option value="60">60</option><option value="120">120</option><option value="0" selected></option></select></div>
         <p id="adm-wxnow" class="muted"></p>
+        <div class="adm-row"><span id="adm-auto-st" style="align-self:center"></span><button id="adm-auto" class="secondary"></button></div>
       </section>
       <section data-pane="shop" class="hidden">
+        <div class="adm-row"><span id="adm-durl-l" style="align-self:center"></span><input id="adm-durl" type="url" style="flex:1;min-width:200px"><button id="adm-durl-save" class="secondary"></button></div>
         <h3>გადახდები მოწმდება</h3>
         <div id="adm-reqs"></div>
         <h3>ნივთის მიცემა მონიშნულ მოთამაშეს</h3>
@@ -259,7 +262,7 @@
       <button class="close">✕</button>
       <h2 id="donate-title"></h2>
       <p id="donate-text"></p>
-      <div class="acc"><b id="donate-acc"></b> <span id="donate-name"></span> <button id="donate-copy" class="secondary small-btn"></button></div>
+      <div class="row center"><a id="donate-go" class="btn-link primary" target="_blank" rel="noopener"></a></div>
       <p id="donate-note" class="muted"></p>
     </div>
   </div>

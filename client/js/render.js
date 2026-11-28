@@ -22,7 +22,7 @@ const CH = 16;
 const BASE = {
   [T.SEA]: [38, 88, 138], [T.WATER]: [58, 124, 178], [T.GRASS]: [112, 156, 62], [T.FOREST]: [78, 116, 44],
   [T.MOUNTAIN]: [128, 118, 104], [T.HILL]: [140, 150, 84], [T.SWAMP]: [88, 106, 68], [T.SAND]: [221, 202, 146],
-  [T.FORD]: [120, 158, 178], [T.GOLD]: [126, 148, 70], [T.STONE]: [126, 144, 76], [T.BERRY]: [108, 152, 60],
+  [T.FORD]: [84, 108, 82], [T.GOLD]: [126, 148, 70], [T.STONE]: [126, 144, 76], [T.BERRY]: [108, 152, 60],
   [T.ROAD]: [176, 152, 110], [T.BRIDGE]: [58, 124, 178],
 };
 // which terrain paints over its neighbour at shared edges (soft transitions)
@@ -30,7 +30,7 @@ const PRI = { [T.SEA]: 0, [T.WATER]: 1, [T.FORD]: 2, [T.SAND]: 3, [T.SWAMP]: 4, 
 export const MINI = {
   [T.SEA]: [30, 70, 130], [T.WATER]: [60, 120, 190], [T.GRASS]: [110, 160, 70], [T.FOREST]: [40, 95, 40],
   [T.MOUNTAIN]: [130, 120, 108], [T.HILL]: [140, 150, 80], [T.SWAMP]: [90, 110, 70], [T.SAND]: [220, 200, 140],
-  [T.FORD]: [150, 170, 200], [T.GOLD]: [230, 200, 40], [T.STONE]: [170, 170, 170], [T.BERRY]: [200, 60, 90],
+  [T.FORD]: [96, 120, 86], [T.GOLD]: [230, 200, 40], [T.STONE]: [170, 170, 170], [T.BERRY]: [200, 60, 90],
   [T.ROAD]: [196, 170, 120], [T.BRIDGE]: [150, 104, 60], [T.FISH]: [80, 150, 200],
 };
 
@@ -175,9 +175,13 @@ export class Renderer {
         g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1.2;
         g.beginPath(); g.moveTo(sx - 12 + r * 8, sy + HH); g.quadraticCurveTo(sx - 4 + r * 8, sy + HH - 3, sx + 4 + r * 8, sy + HH); g.stroke();
       }
-    } else if (t === T.FORD) {
-      g.fillStyle = 'rgba(205,195,170,0.85)';
-      for (let k = 0; k < 5; k++) { g.beginPath(); g.ellipse(sx - 16 + k * 8, sy + HH + (k % 2) * 4 - 2, 3.5, 2, 0, 0, 7); g.fill(); }
+    } else if (t === T.FORD) { // marshy shallows: muddy pools, reeds and lily pads (boats pass, walkers wade)
+      g.fillStyle = 'rgba(52,82,86,0.75)'; g.beginPath(); g.ellipse(sx - 4 + r * 8, sy + HH + 1, 13, 5, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(150,190,200,0.3)'; g.beginPath(); g.ellipse(sx - 7 + r * 8, sy + HH, 5, 1.6, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(90,140,60,0.9)'; for (const [ox, oy] of [[-12, 4], [8, -2]]) { g.beginPath(); g.ellipse(sx + ox, sy + HH + oy, 2.6, 1.3, 0, 0.4, 6.0); g.fill(); }
+      g.strokeStyle = 'rgba(90,110,40,0.95)'; g.lineWidth = 1;
+      for (let k = 0; k < 6; k++) { const bx = sx + (k < 3 ? -18 : 10) + (k % 3) * 3; g.beginPath(); g.moveTo(bx, sy + HH + 6); g.lineTo(bx + (k % 2) - 0.5, sy + HH - 4 - hash(x + k, y) * 5); g.stroke(); }
+      g.fillStyle = 'rgba(110,70,40,0.9)'; g.fillRect(sx - 18, sy + HH - 6 - r * 3, 1.6, 3); // a cattail
     } else if (t === T.SWAMP) {
       g.fillStyle = 'rgba(46,76,72,0.65)'; g.beginPath(); g.ellipse(sx - 6 + r * 12, sy + HH, 9, 3.5, 0, 0, 7); g.fill();
       g.fillStyle = 'rgba(160,200,200,0.25)'; g.beginPath(); g.ellipse(sx - 8 + r * 12, sy + HH - 1, 4, 1.4, 0, 0, 7); g.fill();

@@ -18,7 +18,7 @@ for (const t of [T.GRASS, T.HILL, T.SWAMP, T.SAND, T.FORD, T.ROAD, T.BRIDGE]) PA
 export const SPEED = new Float32Array(16).fill(1);
 // where boats can sail
 export const NAV = new Uint8Array(16);
-for (const t of [T.SEA, T.WATER, T.FISH]) NAV[t] = 1;
+for (const t of [T.SEA, T.WATER, T.FISH, T.FORD]) NAV[t] = 1; // boats also pass the marshy fords
 SPEED[T.SEA] = 1; SPEED[T.WATER] = 0.85; SPEED[T.FISH] = 1;
 SPEED[T.SWAMP] = 0.6; SPEED[T.HILL] = 0.8; SPEED[T.FORD] = 0.7; SPEED[T.ROAD] = 1.35; SPEED[T.BRIDGE] = 1.25;
 export const RES_OF = { [T.FOREST]: 'w', [T.GOLD]: 'g', [T.STONE]: 's', [T.BERRY]: 'f', [T.FISH]: 'f' };

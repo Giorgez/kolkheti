@@ -1,5 +1,5 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, FLOWERS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS } from '/defs.js';
 import { KA } from './ka.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
 import { initAudio, sfx, voice, audio, ambient, setMusic, setMuted, music, setMood, weatherSound, thunder, battleLayer } from './audio.js';
@@ -114,7 +114,7 @@ function onMsg(m) {
       }
       break;
     case 'chat': addChat(m.from, m.color, m.text, m.pid, m.ch, m.to); break;
-    case 'me': S.shop = m; S.coins = m.coins || 0; $('r-coin').textContent = S.coins; renderShop(); break;
+    case 'me': S.shop = m; S.coins = m.coins || 0; if (m.donateUrl) S.donateUrl = m.donateUrl; $('r-coin').textContent = S.coins; renderShop(); break;
     case 'suggList': S.sugg = m; renderIdeas(); break;
     case 'suggAnn': showAnn(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); logEvent(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); break;
     case 'suggNew': toast(`💡 ${KA.adm.suggNew} (${m.n})`); break;
@@ -141,6 +141,16 @@ function showTip(el) {
   t.style.top = Math.max(6, r.top - h - 8) + 'px';
 }
 function hideTip() { const t = $('tip'); if (t) t.classList.add('hidden'); }
+// B5: the one ბაზარი page — yard things, flowers, decorations, gift-box decorations (same page for villagers and the market)
+function marketPage(btn, act) {
+  const pick = (t) => () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); };
+  const group = (name) => { const d = document.createElement('div'); d.className = 'grp'; d.textContent = name; act.appendChild(d); };
+  const tokens = Object.entries(S.tokens || {});
+  if (tokens.length) { group(KA.mgroup.gifts); for (const [t, n] of tokens) { const b = btn(`${KA.blds[t]} ×${n}`, icon(t), KA.coin.free, pick(t), KA.coin.tokens); b.classList.add('gift'); if (S.build === t) b.classList.add('active'); } }
+  group(KA.mgroup.yard); for (const t of MARKET_BUILDS) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.desc[t], KA.needsMarket); if (S.build === t) b.classList.add('active'); }
+  group(KA.mgroup.flowers); for (const t of FLOWERS) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.decoHint); if (S.build === t) b.classList.add('active'); }
+  group(KA.mgroup.decos); for (const t of DECOS) if (!FLOWERS.includes(t)) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.decoHint); if (S.build === t) b.classList.add('active'); }
+}
 function updateIdleBar() {
   const v = (S.idle[0] || []).length / 3, m = (S.idle[1] || []).length / 3;
   $('idle-v').classList.toggle('hidden', !v); $('idle-m').classList.toggle('hidden', !m);
@@ -161,6 +171,7 @@ function renderLog() {
 }
 // event log: last 20 things that happened (attacks are clickable and jump the camera there)
 S.log = [];
+function nearestCityName(x, y) { let best = '', bd = 1e9; for (const c of S.cities || []) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c.ka || c.name; } } return best; }
 function logEvent(text, x, y, kind = '') {
   S.log.unshift({ at: Date.now(), text, x, y, kind });
   if (S.log.length > 20) S.log.length = 20;
@@ -178,6 +189,8 @@ function setWeather(k, ang, news) {
 }
 function onInit(m) {
   if (m.wx) setWeather(m.wx[0], m.wx[1]);
+  if (m.donateUrl) S.donateUrl = m.donateUrl;
+  S.invSpots = m.inv ? m.inv.spots : null; S.invRegion = m.inv ? m.inv.region : null;
   S.me = m.you; S.token = m.token; S.name = m.name; S.joined = true;
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
   S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; S.wipeAt = m.wipeAt; S.home = m.home;
@@ -286,9 +299,17 @@ function onSnap(m) {
   if (m.n && m.n.e === 'reveal') { sfx('research'); toast(KA.revealed.replace('{name}', m.n.name)); S.pings.push({ x: m.n.x, y: m.n.y, t: now }); }
   if (m.n && m.n.e === 'underAttack') S.fightAt = now;
   if (m.n && m.n.e === 'underAttack') {
-    const { x, y } = m.n; S.lastAttack = [x, y];
-    sfx('alarm'); voice('under_attack'); toast(KA.underAttack + ' — ' + KA.log.go + ' ▸', 'warn', () => centerOn(x, y)); S.pings.push({ x, y, t: now });
-    logEvent(KA.log.attack, x, y, 'attack');
+    const n = m.n, { x, y } = n; S.lastAttack = [x, y];
+    const who = n.boss ? (KA.ev.name[n.boss] || KA.log.whoBoss[n.boss] || KA.log.enemy) : n.name ? n.name + (n.team && n.team.length ? ` (${KA.log.team}: ${n.team.join(', ')})` : '') : KA.log.enemy;
+    const what = KA.blds[n.hit] || KA.units[n.hit] || '';
+    const where = nearestCityName(x, y);
+    const text = KA.log.attackBy.replace('{who}', who).replace('{what}', what).replace('{where}', where);
+    if (now - (S.alarmAt || 0) > 15000) { S.alarmAt = now; sfx('alarm'); voice('under_attack'); }
+    toast(text + ' — ' + KA.log.go + ' ▸', 'warn', () => centerOn(x, y)); S.pings.push({ x, y, t: now });
+    // the same attacker again within 3 minutes: one line "X — n თავდასხმა"
+    const last = S.log.find(l => l.kind === 'attack' && l.by === n.by && Date.now() - l.at < 180000);
+    if (last) { last.n = (last.n || 1) + 1; last.at = Date.now(); last.x = x; last.y = y; last.text = KA.log.attackMany.replace('{who}', who).replace('{n}', last.n).replace('{where}', where); S.log.splice(S.log.indexOf(last), 1); S.log.unshift(last); renderLog(); }
+    else { logEvent(text, x, y, 'attack'); S.log[0].by = n.by; }
   }
   updateTop();
   updatePanel();
@@ -361,6 +382,7 @@ cv.addEventListener('mousedown', e => {
   if (e.button === 1) { mdrag = { x: e.clientX, y: e.clientY, cx: S.cam.x, cy: S.cam.y }; e.preventDefault(); return; }
   if (e.button === 2) { onRightClick(e.clientX, e.clientY); return; }
   if (e.button === 0) {
+    if (S.admPick) { const [tx, ty] = screenToTile(e.clientX, e.clientY); S.admPick = false; S.admSpot = [Math.floor(tx), Math.floor(ty)]; toast(KA.adm.invPicked.replace('{x}', S.admSpot[0]).replace('{y}', S.admSpot[1])); S.pings.push({ x: tx, y: ty, t: performance.now() }); openDlg('admin'); return; }
     if (S.build) {
       if (isLine(S.build) && !S.lineStart) { const [tx, ty] = screenToTile(e.clientX, e.clientY); S.lineStart = [Math.floor(tx), Math.floor(ty)]; S.lineDrag = true; sfx('click'); return; }
       placeBuilding(e.shiftKey); return;
@@ -389,6 +411,7 @@ cv.addEventListener('wheel', e => {
   S.cam.x += before[0] - after[0]; S.cam.y += before[1] - after[1];
 }, { passive: false });
 
+function isTyping() { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); }
 addEventListener('keydown', e => {
   if (document.activeElement === $('chat-input')) {
     if (e.key === 'Enter') { const v = $('chat-input').value.trim(); if (v) sendChat(v); $('chat-input').value = ''; $('chat-input').blur(); document.body.classList.remove('chat-open'); }
@@ -396,7 +419,7 @@ addEventListener('keydown', e => {
     if (e.key === 'Escape') $('chat-input').blur();
     return;
   }
-  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  if (isTyping()) { if (e.key === 'Escape') { document.activeElement.blur(); closeOverlays(); } return; } // typing in a text box: no game hotkeys
   if (!S.joined) return;
   keys.add(e.code);
   if (e.key === 'Enter') { $('chat-input').focus(); e.preventDefault(); }
@@ -510,7 +533,7 @@ function placeBuilding(keep) {
   if (isLine(S.build)) {
     const [tx, ty] = screenToTile(mouse.x, mouse.y), here = [Math.floor(tx), Math.floor(ty)];
     if (!S.lineStart) { S.lineStart = here; sfx('click'); return; }
-    send({ t: 'line', ids: vills.map(v => v.id), type: S.build, tiles: lineTiles(S.lineStart, here) });
+    send({ t: 'line', ids: vills.map(v => v.id), type: S.build, tiles: lineTiles(S.lineStart, here), q: keep ? 1 : 0 });
     S.lineStart = keep ? here : null;
     if (!keep) S.build = null;
     updatePanel(true);
@@ -518,7 +541,7 @@ function placeBuilding(keep) {
   }
   const g = ghost();
   if (!g) return;
-  send({ t: 'build', ids: vills.map(v => v.id), type: S.build, x: g.x, y: g.y });
+  send({ t: 'build', ids: vills.map(v => v.id), type: S.build, x: g.x, y: g.y, q: keep ? 1 : 0 });
   if (!keep) S.build = null;
   updatePanel(true);
 }
@@ -700,11 +723,25 @@ tbBtn('tb-amove', '➹', KA.tbar.amove, () => { S.amove = !S.amove; S.boxMode = 
 tbBtn('tb-stop', '✋', KA.tbar.stop, () => { const u = selectedOwn().filter(e => e.k === 'u'); if (u.length) send({ t: 'stop', ids: u.map(e => e.id) }); });
 tbBtn('tb-home', '🏠', KA.tbar.home, () => { if (S.home) centerOn(S.home[0] + 1.5, S.home[1] + 1.5); });
 tbBtn('tb-map', '🗺', KA.tbar.map, () => document.body.classList.toggle('bigmap'));
+tbBtn('tb-rot', '⟳', KA.tbar.rot, () => $('btn-rotate').click());
 tbBtn('tb-clear', '✕', KA.tbar.clear, () => { S.sel.clear(); S.amove = false; updatePanel(true); });
 setInterval(() => { if (TOUCH && S.joined) tbarUpdate(); }, 400);
-$('drawer-handle').onclick = () => { document.body.classList.toggle('drawer-open'); sfx('click'); };
+// B8: the phone panel has three states — closed, normal, big. Tap the handle to go round; swipe up/down to step.
+const PANEL_STATES = ['closed', 'normal', 'big'];
+function panelState() { const b = document.body.classList; return b.contains('panel-hidden') ? 'closed' : b.contains('drawer-open') ? 'big' : 'normal'; }
+function setPanelState(st) {
+  const b = document.body.classList; b.toggle('panel-hidden', st === 'closed'); b.toggle('drawer-open', st === 'big');
+  $('drawer-handle').dataset.st = st; $('drawer-handle').title = KA.panelStates[st];
+  if (st !== 'closed' && S.joined) updatePanel(true);
+}
+let handleSwipe = 0;
+$('drawer-handle').addEventListener('click', (e) => { e.preventDefault(); if (Date.now() - handleSwipe < 400) return; const st = panelState(); setPanelState(st === 'normal' ? 'big' : st === 'big' ? 'closed' : 'normal'); sfx('click'); });
 { let y0 = 0; $('drawer-handle').addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
-  $('drawer-handle').addEventListener('touchend', e => { const dy = e.changedTouches[0].clientY - y0; if (dy < -25) document.body.classList.add('drawer-open'); else if (dy > 25) document.body.classList.remove('drawer-open'); }, { passive: true }); }
+  $('drawer-handle').addEventListener('touchend', e => {
+    const dy = e.changedTouches[0].clientY - y0, i = PANEL_STATES.indexOf(panelState());
+    if (Math.abs(dy) > 25) { handleSwipe = Date.now(); setPanelState(PANEL_STATES[Math.max(0, Math.min(2, i + (dy < 0 ? 1 : -1)))]); sfx('click'); }
+  }, { passive: true }); }
+document.body.classList.remove('panel-hidden', 'drawer-open'); $('drawer-handle').dataset.st = 'normal';
 
 // fullscreen + landscape (phones)
 $('btn-full').onclick = async () => {
@@ -878,14 +915,11 @@ function updatePanel(force) {
   };
   const vills = own.filter(e => e.k === 'u' && e.type === 'villager');
   if (vills.length) {
-    const page = S.bpage === 'market' ? MARKET_BUILDS : BUILD_MENU;
-    if (S.bpage === 'market') { const bk = btn(`◂ ${KA.back}`, null, '', () => { S.bpage = null; S.build = null; updatePanel(true); }); bk.classList.add('pagebtn'); }
+    const page = S.bpage === 'market' ? [] : BUILD_MENU;
+    if (S.bpage === 'market') { const bk = btn(`◂ ${KA.back}`, null, '', () => { S.bpage = null; S.build = null; updatePanel(true); }); bk.classList.add('pagebtn'); marketPage(btn, act); }
     for (const t of page) {
       const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
       if (S.build === t) b.classList.add('active');
-    }
-    if (S.bpage === 'market') for (const [t, n] of Object.entries(S.tokens || {})) { // decorations won in gift boxes: free, no market needed
-      const b = btn(`${KA.blds[t]} ×${n}`, icon(t), KA.coin.free, () => { S.build = t; S.touchGhost = null; if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.coin.tokens); b.classList.add('gift'); if (S.build === t) b.classList.add('active');
     }
     if (S.bpage !== 'market') { const mb = btn(`${KA.blds.market} ▸`, icon('market'), '', () => { S.bpage = 'market'; S.build = null; updatePanel(true); }, KA.marketPage); mb.classList.add('pagebtn'); if (Object.keys(S.tokens || {}).length) mb.classList.add('hot'); }
   }
@@ -926,7 +960,7 @@ function updatePanel(force) {
   }
   if (own.length === 1 && own[0].type === 'market' && own[0].progress >= 100) {
     btn(KA.marketTitle, art('market'), '', () => openMarket());
-    for (const t of DECOS) btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.touchGhost = null; if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.decoHint);
+    marketPage(btn, act);
   }
   if (own.length === 1 && own[0].k === 'b' && BUILDINGS[own[0].type].truce && own[0].progress >= 100) { const b = btn(KA.truceBtn, art('truce'), costStr({ g: RULES.truceGold }), () => send({ t: 'truce', id: own[0].id }), KA.truceDesc); b.classList.add('tech'); }
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
@@ -980,7 +1014,7 @@ function renderShop(buying) {
   if ($('shop').classList.contains('hidden') || !S.shop) return;
   const me = S.shop, look = me.look || {}, vip = me.vip > 0;
   const cats = [['skin', KA.shop.cat.skin], ['banner', KA.shop.cat.banner], ['color', KA.shop.cat.color], ['frame', KA.shop.cat.frame], ['pass', KA.shop.cat.pass]];
-  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro}</p>`;
+  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-donate" class="secondary">❤ ${KA.coin.donate}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro}</p>`;
   if (vip) h += `<p class="vip">${KA.shop.passLeft} ${fmtTime(me.vip)}</p>`;
   for (const [k, label] of cats) {
     const items = Object.entries(SHOP).filter(([, d]) => d.k === k).map(([id]) => id);
@@ -996,13 +1030,14 @@ function renderShop(buying) {
     h = `<h3>${KA.coin.packs}</h3><p class="muted">${KA.coin.rate}</p><div class="shop-grid">` + Object.entries(COIN_PACKS).map(([id, p]) => `<div class="shop-item"><img src="${coinArt(3)}"><b>${p.coins} ${KA.coin.name}</b><span>${p.gel} ₾</span><button data-pack="${id}">${KA.shop.buy}</button></div>`).join('') + `</div><div class="adm-row"><button id="shop-back" class="secondary">${KA.shop.back}</button></div>`;
   } else if (buying && COIN_PACKS[buying]) {
     const d = COIN_PACKS[buying], code = `KOLKHETI ${S.name} ${buying}`;
-    h = `<div class="pay"><h3>${d.coins} ${KA.coin.name} — ${d.gel} ₾</h3><p>${KA.shop.payHow}</p><div class="acc"><b>${KA.donateAcc}</b> <span>${KA.donateName}</span></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` : '');
+    h = `<div class="pay"><h3>${d.coins} ${KA.coin.name} — ${d.gel} ₾</h3><p>${KA.shop.payHow} <b>${d.gel} ₾</b></p><div class="acc"><a class="btn-link primary" href="${esc(S.donateUrl || '#')}" target="_blank" rel="noopener">${KA.shop.payGo}</a></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p>${KA.shop.payStep3}</p><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` : '');
   } else if (me.req) h = `<p class="vip">${KA.shop.pending}: ${COIN_PACKS[me.req] ? COIN_PACKS[me.req].coins + ' ' + KA.coin.name : KA.shop.items[me.req] || me.req}</p>` + h;
   $('shop-body').innerHTML = h;
   $('shop-body').querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: b.dataset.eq, item: b.dataset.item || null }); });
   $('shop-body').querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const id = b.dataset.buy; if ((me.coins || 0) < SHOP[id].coins) { toast(KA.coin.need.replace('{n}', SHOP[id].coins - (me.coins || 0)), 'warn'); renderShop('packs'); return; } if (confirm(KA.coin.sure.replace('{i}', KA.shop.items[id]).replace('{n}', SHOP[id].coins))) { send({ t: 'buy', item: id }); sfx('coins'); } });
   $('shop-body').querySelectorAll('[data-pack]').forEach(b => b.onclick = () => { sfx('click'); renderShop(b.dataset.pack); });
   if ($('coin-buy')) $('coin-buy').onclick = () => renderShop('packs');
+  if ($('coin-donate')) $('coin-donate').onclick = () => $('btn-donate').click();
   if ($('coin-ad')) $('coin-ad').onclick = () => send({ t: 'ad' });
   if (buying === 'packs') { $('shop-back').onclick = () => renderShop(); return; }
   if (buying) {
@@ -1037,10 +1072,13 @@ function shopArt(id) { // small previews drawn with the game's own renderer
   const u = c.toDataURL(); shopArtCache.set(id, u); return u;
 }
 // ---------------- events ----------------
+function inPlace(n) { return n.replace(/ი$/, '') + 'ში'; } // იმერეთი → იმერეთში, აჭარა → აჭარაში
 function onEventNews(m) {
   if (m.e === 'start') {
     const where = m.where != null && S.cities[m.where] ? S.cities[m.where].ka : '';
-    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : '') + (m.target ? ' ' + KA.ev.aimed.replace('{n}', m.target) + (where ? ' ' + KA.ev.near.replace('{c}', where) : '') : ''));
+    showAnn(KA.ev.start[m.k] + (m.k === 'fleece' && where ? ' ' + KA.ev.near.replace('{c}', where) : '') + (m.target ? ' ' + KA.ev.aimed.replace('{n}', m.target) + (where ? ' ' + KA.ev.near.replace('{c}', where) : '') : (m.region && KA.regions[m.region] ? ' ' + KA.ev.inRegion.replace('{r}', inPlace(KA.regions[m.region])) : '')));
+    S.invRegion = m.region || null;
+    if (m.spots) { S.invSpots = m.spots; for (const [x, y] of m.spots) S.pings.push({ x, y, t: performance.now() }); }
     if (EVENTS[m.k].boss) { sfx('horn'); setTimeout(() => voice('boss'), 1600); if (where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); } }
     logEvent(KA.ev.name[m.k]);
     if (m.k === 'fleece' && where) { const c = S.cities[m.where]; S.pings.push({ x: c.x, y: c.y, t: performance.now() }); }
@@ -1048,7 +1086,7 @@ function onEventNews(m) {
   } else {
     if (!m.lost && m.winners && m.winners.includes(S.name)) sfx('victory');
     showAnn(m.lost ? KA.ev.bossLost : KA.ev.end[m.k] + ' ' + (m.winners && m.winners.length ? KA.ev.winners + ' ' + m.winners.join(', ') : KA.ev.noWinner));
-    S.evt = null; S.bs = null; updateEventHud(); logEvent(KA.ev.end[m.k]);
+    S.evt = null; S.bs = null; S.invSpots = null; updateEventHud(); logEvent(KA.ev.end[m.k]);
   }
 }
 function onBossNews(m) {
@@ -1061,7 +1099,7 @@ function updateEventHud() {
   const [k, left, mine, top] = S.evt, l = Math.max(0, left - Math.floor((performance.now() - S.evtAt) / 1000));
   d.classList.remove('hidden');
   const bs = S.bs && S.bs[0] === k ? S.bs : null;
-  const boss = bs ? `<div>${KA.ev.target}: <b>${esc(bs[3])}</b> · ${KA.ev.army}: <b>${bs[1]}</b></div><div class="bossbar"><span>${KA.ev.lord}</span><i><b style="width:${bs[2]}%"></b></i></div>` : '';
+  const boss = bs ? `<div>${bs[3] ? `${KA.ev.target}: <b>${esc(bs[3])}</b> · ` : (S.invRegion && KA.regions[S.invRegion] ? `📍 <b>${KA.regions[S.invRegion]}</b> · ` : '')}${KA.ev.army}: <b>${bs[1]}</b></div><div class="bossbar"><span>${KA.ev.lord}</span><i><b style="width:${bs[2]}%"></b></i></div>` : '';
   d.innerHTML = `<b>${KA.ev.name[k]}</b> <span>${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}</span><div class="muted">${KA.ev.goal[k]}</div>${boss}<div>${KA.ev.mine}: <b>${mine}</b></div>` + (top && top.length ? `<ol>${top.map(([n, v]) => `<li>${esc(n)} — ${v}</li>`).join('')}</ol>` : '');
 }
 setInterval(() => { if (S.evt) updateEventHud(); }, 1000);
@@ -1091,7 +1129,9 @@ function onAdmPlayers(m) {
   $('adm-stat').textContent = `v${st.version} · ${st.online} ${KA.adm.online} · ${st.tickMs} ms`;
   $('adm-ideas-n').textContent = st.ideasNew ? `(${st.ideasNew})` : '';
   $('adm-status').innerHTML = `<div><b>${st.online}</b> ${KA.adm.online} / ${st.players} ${KA.adm.accounts}</div><div>${KA.adm.ents}: <b>${st.ents}</b></div><div>${KA.adm.tick}: <b>${st.tickMs} ms</b> (${KA.adm.worst} ${st.tickMaxMs} ms)</div><div>${KA.adm.mem}: <b>${st.mem} MB</b></div><div>${KA.adm.wx}: <b>${KA.wx.name[st.wx]}</b>${st.event ? ` · ${KA.ev.name[st.event]}` : ''}</div><div>${KA.adm.wipe}: <b>${new Date(st.wipeAt).toLocaleString('ka-GE')}</b></div>`;
-  $('adm-wxnow').textContent = `${KA.adm.wxNow}: ${KA.wx.name[st.wx]}`;
+  $('adm-wxnow').textContent = `${KA.adm.wxNow}: ${KA.wx.name[st.wx]} · ${st.wxLeft >= 0 ? KA.adm.wxLeft.replace('{m}', st.wxLeft) : KA.adm.wxForever}`;
+  $('adm-auto-st').textContent = st.autoWeather ? KA.adm.autoOn : KA.adm.autoOff; $('adm-auto').textContent = st.autoWeather ? KA.adm.autoBtnOff : KA.adm.autoBtnOn;
+  if (st.donateUrl && document.activeElement !== $('adm-durl')) $('adm-durl').value = st.donateUrl;
   renderAdmTable();
 }
 function renderAdmTable() {
@@ -1119,12 +1159,30 @@ $('adm-ban').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.s
 $('adm-unban').onclick = () => { const pid = admPid(); if (pid) { send({ t: 'adm', a: 'unban', pid }); setTimeout(() => send({ t: 'adm', a: 'players' }), 300); } };
 document.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[b.dataset.ev]))) send({ t: 'adm', a: 'event', k: b.dataset.ev, min: +$('adm-evmin').value || 60 }); });
 $('adm-evend').onclick = () => send({ t: 'adm', a: 'eventEnd' });
-$('adm-bstart').onclick = () => { const k = $('adm-boss').value, pid = admPid(); if (!pid) return; if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[k]) + ' → ' + admSelName())) send({ t: 'adm', a: 'event', k, min: +$('adm-evmin').value || EVENTS[k].min, target: pid, str: +$('adm-bstr').value, gold: +$('adm-bgold').value || 0 }); };
+// T1: where the invasion starts
+$('adm-bwhere').innerHTML = ['random', 'map', 'region', 'player'].map(w => `<option value="${w}">${KA.adm.invWhere}: ${KA.adm['inv' + w[0].toUpperCase() + w.slice(1)]}</option>`).join('');
+$('adm-bregion').innerHTML = Object.entries(KA.regions).map(([id, n]) => `<option value="${id}">${n}</option>`).join('');
+[...$('adm-bgroups').options].forEach(o => o.textContent = `${o.value} ${KA.adm.invGroups}`);
+$('adm-bpick').textContent = '📍 ' + KA.adm.invMap;
+$('adm-bwhere').onchange = () => { const w = $('adm-bwhere').value; $('adm-bregion').classList.toggle('hidden', w !== 'region'); $('adm-bpick').classList.toggle('hidden', w !== 'map'); };
+$('adm-bpick').onclick = () => { S.admPick = true; closeOverlays(); toast(KA.adm.invPick); };
+$('adm-bstart').onclick = () => {
+  const k = $('adm-boss').value, where = $('adm-bwhere').value, o = { t: 'adm', a: 'event', k, min: +$('adm-evmin').value || EVENTS[k].min, str: +$('adm-bstr').value, gold: +$('adm-bgold').value || 0, where, groups: +$('adm-bgroups').value };
+  let label = KA.adm['inv' + where[0].toUpperCase() + where.slice(1)];
+  if (where === 'player') { const pid = admPid(); if (!pid) return; o.target = pid; label = admSelName(); }
+  if (where === 'region') { o.region = $('adm-bregion').value; label = KA.regions[o.region]; }
+  if (where === 'map') { if (!S.admSpot) { toast(KA.adm.invNoSpot, 'warn'); return; } o.x = S.admSpot[0]; o.y = S.admSpot[1]; }
+  if (confirm(KA.adm.evSure.replace('{e}', KA.ev.name[k]) + ' → ' + label)) send(o);
+};
 $('adm-bretarget').onclick = () => { const pid = admPid(); if (pid) send({ t: 'adm', a: 'boss', b: 'retarget', target: pid }); };
 $('adm-bwave').onclick = () => send({ t: 'adm', a: 'boss', b: 'wave' });
 $('adm-bretreat').onclick = () => send({ t: 'adm', a: 'boss', b: 'retreat' });
 $('adm-bctl').onclick = () => { S.bossCtl = !S.bossCtl; $('adm-bctl').classList.toggle('on', S.bossCtl); toast(S.bossCtl ? KA.adm.ctlOn : KA.adm.ctlOff); };
-document.querySelectorAll('[data-wx]').forEach(b => b.onclick = () => { send({ t: 'adm', a: 'weather', k: b.dataset.wx, min: +$('adm-wxmin').value || 30 }); setTimeout(() => send({ t: 'adm', a: 'players' }), 400); });
+document.querySelectorAll('[data-wx]').forEach(b => b.onclick = () => { send({ t: 'adm', a: 'weather', k: b.dataset.wx, min: +$('adm-wxmin').value }); setTimeout(() => send({ t: 'adm', a: 'players' }), 400); });
+$('adm-wxdur-l').textContent = KA.adm.wxDur + ':'; [...$('adm-wxmin').options].forEach(o => o.textContent = +o.value ? `${o.value} ${KA.adm.min}` : KA.adm.wxForever);
+$('adm-auto').onclick = () => { send({ t: 'adm', a: 'autoWeather', on: !(S.adm.stat && S.adm.stat.autoWeather) }); setTimeout(() => send({ t: 'adm', a: 'players' }), 400); };
+$('adm-durl-l').textContent = KA.adm.donateUrl + ':'; $('adm-durl-save').textContent = KA.adm.save;
+$('adm-durl-save').onclick = () => { const u = $('adm-durl').value.trim(); if (!/^https:\/\//.test(u)) { toast(KA.adm.badUrl, 'warn'); return; } send({ t: 'adm', a: 'donateUrl', url: u }); S.donateUrl = u; };
 $('adm-grant').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) send({ t: 'adm', a: 'grant', pid, item: $('adm-item').value }); };
 $('adm-see').onclick = () => send({ t: 'adm', a: 'see' });
 $('adm-save').onclick = () => send({ t: 'adm', a: 'save' });
@@ -1290,6 +1348,7 @@ function drawMinimap() {
   });
   const now = performance.now();
   S.pings = S.pings.filter(p => now - p.t < 4000);
+  if (S.invSpots) for (const [sx, sy] of S.invSpots) { const [x, y] = mmPt(sx, sy); mmG.fillStyle = '#ff3030'; mmG.strokeStyle = '#000'; mmG.lineWidth = 1; mmG.beginPath(); mmG.moveTo(x, y - 5); mmG.lineTo(x + 4, y + 3); mmG.lineTo(x - 4, y + 3); mmG.closePath(); mmG.fill(); mmG.stroke(); }
   for (const p of S.pings) { const [x, y] = mmPt(p.x, p.y); mmG.strokeStyle = `rgba(255,60,60,${1 - (now - p.t) / 4000})`; mmG.lineWidth = 2; mmG.beginPath(); mmG.arc(x, y, 4 + ((now - p.t) / 120) % 10, 0, 7); mmG.stroke(); }
   const cs = [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]].map(([x, y]) => mmPt(...screenToTile(x, y)));
   mmG.strokeStyle = '#fff'; mmG.lineWidth = 1; mmG.beginPath();
@@ -1647,8 +1706,8 @@ function showCards(offer) {
 }
 $('btn-gift').onclick = () => { initAudio(); openBoxes(); };
 $('btn-team').onclick = () => { initAudio(); openTeam(); };
-$('btn-donate').onclick = () => { initAudio(); openDlg('donate'); };
-$('donate-copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText('42001039901'); toast(KA.copied); };
+$('btn-donate').onclick = () => { initAudio(); $('donate-go').href = S.donateUrl || 'https://www.kisa.ge/donate/ezpz'; openDlg('donate'); };
+
 $('chat-x').onclick = () => { document.body.classList.toggle('chat-hidden'); };
 $('panel-toggle').onclick = () => { document.body.classList.toggle('panel-hidden'); $('panel-toggle').innerHTML = `<img src="${art(document.body.classList.contains('panel-hidden') ? 'chevup' : 'chevdown')}">`; };
 
@@ -1689,7 +1748,7 @@ setInterval(() => { const hot = $('btn-gift').classList.contains('hot') || $('bt
 $('chat-x').innerHTML = `<img src="${art('close')}">`; $('chat-x').title = KA.chatClose;
 $('panel-toggle').innerHTML = `<img src="${art('chevdown')}">`; $('panel-toggle').title = KA.panelToggle;
 $('market-title').textContent = KA.marketTitle; $('offers-title').textContent = KA.offersTitle; $('team-title').textContent = KA.teamTitle; $('box-title').textContent = KA.boxTitle;
-$('donate-title').textContent = KA.donateTitle; $('donate-text').textContent = KA.donateText; $('donate-acc').textContent = KA.donateAcc; $('donate-name').textContent = KA.donateName; $('donate-note').textContent = KA.donateNote; $('donate-copy').textContent = KA.copy;
+$('donate-title').textContent = KA.donateTitle; $('donate-text').textContent = KA.donateText;  $('donate-go').textContent = KA.donateGo; $('donate-note').textContent = KA.donateNote;
 $('georgia-title').textContent = KA.mapTitle; $('georgia-note').textContent = KA.mapPlayable;
 $('region-label').textContent = KA.regionLabel; $('region').title = KA.regionHint;
 $('region').innerHTML = `<option value="">${KA.regionAny}</option>`;

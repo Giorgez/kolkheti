@@ -15,7 +15,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '1.1';
+const VERSION = '1.1.1';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -38,7 +38,16 @@ function nextWipe(from = Date.now()) {
 
 import { RULES } from './defs.js';
 if (process.env.DEV_RICH) RULES.startRes = { f: 9999, w: 9999, g: 9999, s: 9999 }; // testing only
+// admin settings (survive updates): server/data/settings.json, previous version kept as settings.bak.json
+const SETTINGS_FILE = path.join(DATA, 'settings.json');
+const SETTINGS_DEFAULT = { autoWeather: false, donateUrl: 'https://www.kisa.ge/donate/ezpz' };
+let SETTINGS = { ...SETTINGS_DEFAULT };
+try { SETTINGS = { ...SETTINGS_DEFAULT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch { }
+function saveSettings() {
+  try { if (fs.existsSync(SETTINGS_FILE)) fs.copyFileSync(SETTINGS_FILE, path.join(DATA, 'settings.bak.json')); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS, null, 1)); } catch (e) { console.error('settings not saved', e); }
+}
 const game = new Game();
+game.settings = SETTINGS;
 if (fs.existsSync(WORLD_FILE)) {
   try { game.load(JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8'))); console.log('world loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
   catch (e) { console.error('could not load world, starting fresh', e); }
@@ -66,6 +75,7 @@ function save() {
 
 function doWipe() {
   const ranking = game.wipe();
+  game.setWeather('clear', 0); game.weatherNews = null; // a new week starts under a clear sky
   ensureAdmin();
   let hof = [];
   try { hof = JSON.parse(fs.readFileSync(HOF_FILE, 'utf8')); } catch { }
@@ -238,7 +248,7 @@ async function handle(c, m) {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
       players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
-      wx: [game.wx.k, game.wx.ang],
+      wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
     });
     c.plAt = c.mmAt = -1e9;
     sendMe(c, p);
@@ -269,13 +279,13 @@ async function handle(c, m) {
     case 'like': game.cmdLike(p, m.id | 0); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'me': sendMe(c, p); break;
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
-    case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y)); break;
+    case 'build': reply(c, game.cmdBuild(p, m.ids, String(m.type), +m.x, +m.y, !!m.q)); break;
     case 'train': reply(c, game.cmdTrain(p, m.id | 0, String(m.type), m.n | 0 || 1)); break;
     case 'unload': reply(c, game.cmdUnload(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [])); break;
     case 'minefill': reply(c, game.cmdMineFill(p, m.id | 0)); break;
     case 'amove': reply(c, game.cmdAttackMove(p, Array.isArray(m.ids) ? m.ids.slice(0, 200) : [], +m.x, +m.y)); break;
     case 'repeat': reply(c, game.cmdRepeat(p, m.id | 0, m.type ? String(m.type) : null)); break;
-    case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles)); break;
+    case 'line': reply(c, game.cmdBuildLine(p, m.ids, String(m.type), m.tiles, !!m.q)); break;
     case 'research': reply(c, game.cmdResearch(p, m.id | 0, String(m.tech))); break;
     case 'surrender': if (!p.defeated) game.cmdSurrender(p); break;
     case 'auto': reply(c, game.cmdAuto(p, m.ids, String(m.r))); break;
@@ -323,7 +333,7 @@ async function handle(c, m) {
 }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
-function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn }); }
+function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, donateUrl: SETTINGS.donateUrl }); }
 function adminCmd(c, p, m) {
   const who = m.pid ? game.players.get(m.pid | 0) : null;
   const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
@@ -333,7 +343,7 @@ function adminCmd(c, p, m) {
     case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.p === who) o.ws.close(4003, 'banned'); ok('ban'); } break;
     case 'unban': if (who) { who.banned = false; ok('unban'); } break;
     case 'players': send(c.ws, { t: 'admPlayers', list: [...game.players.values()].filter(q => !q.sys).map(q => ({ id: q.id, name: q.name, on: q.online ? 1 : 0, ban: q.banned ? 1 : 0, g: Math.floor(q.res.g), f: Math.floor(q.res.f), w: Math.floor(q.res.w), s: Math.floor(q.res.s), coins: q.coins || 0, towns: q.tcCount || 0, home: q.home, team: q.team || 0, admin: q.admin ? 1 : 0, prot: Math.round(game.protLeft(q) / 60000) })),
-      stat: { online: [...clients].filter(o => o.p).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
+      stat: { online: [...clients].filter(o => o.p).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, wxLeft: game.wx.until ? Math.max(0, Math.round((game.wx.until - Date.now()) / 60000)) : -1, autoWeather: SETTINGS.autoWeather, donateUrl: SETTINGS.donateUrl, event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
     case 'coins': if (who) { game.addCoins(who, Math.max(-10000, Math.min(10000, m.n | 0)), 'admin'); ok('coins'); } break;
     case 'suggSet': { const r = game.suggSet(m.id | 0, String(m.st || '')); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else { ok('sugg'); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); } break; }
     case 'suggAll': send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); break;
@@ -342,12 +352,14 @@ function adminCmd(c, p, m) {
     case 'save': save(); ok('save'); break;
     case 'restart': ok('restart'); setTimeout(shutdown, 500); break;
     case 'wipe': doWipe(); ok('wipe'); break;
-    case 'event': { const r = game.startEvent(String(m.k || ''), Math.max(5, Math.min(240, m.min | 0 || 60)), { target: m.target | 0, str: m.str | 0, gold: m.gold | 0 }); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('event'); break; }
+    case 'event': { const r = game.startEvent(String(m.k || ''), Math.max(5, Math.min(240, m.min | 0 || 60)), { target: m.target | 0, str: m.str | 0, gold: m.gold | 0, where: ['random', 'map', 'region', 'player'].includes(m.where) ? m.where : 'player', x: +m.x, y: +m.y, region: String(m.region || ''), groups: m.groups | 0 }); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('event'); break; }
     case 'boss': { const r = game.bossCmd(String(m.b || ''), m); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('boss'); break; }
     case 'eventEnd': game.endEvent(); ok('end'); break;
     case 'grant': if (who && game.grantItem(who, String(m.item || ''))) ok('grant'); break;
     case 'reqs': send(c.ws, { t: 'reqs', list: [...game.players.values()].filter(q => q.shopReq).map(q => [q.id, q.name, q.shopReq.item, q.shopReq.at]) }); break;
-    case 'weather': if (game.setWeather(String(m.k), Math.max(1, Math.min(240, +m.min || 30)), true)) ok('weather'); break;
+    case 'weather': if (game.setWeather(String(m.k), Math.max(0, Math.min(1440, +m.min || 0)), true)) ok('weather'); break;
+    case 'autoWeather': SETTINGS.autoWeather = !!m.on; saveSettings(); if (!SETTINGS.autoWeather && game.wx.until && !game.wx.forced) game.setWeather('clear', 0); ok('weather'); break;
+    case 'donateUrl': { const u = String(m.url || '').trim(); if (/^https:\/\/[^\s<>"']{4,300}$/.test(u)) { SETTINGS.donateUrl = u; saveSettings(); ok('saved'); } else send(c.ws, { t: 'r', err: 'badUrl' }); break; }
     case 'bolt': { // ⚡ lightning destroys one building
       const b = game.ents.get(m.id | 0);
       if (b && b.k === 'b') { game.events.push({ e: 'bolt', x: b.x + b.size / 2, y: b.y + b.size / 2 }); game.removeEnt(b, 0); }

@@ -46,7 +46,8 @@ export class Game {
     this.gateOwner = new Int32Array(W * H);
     this.walkCache = new Map();
     this.auraB = new Set(); // finished wells and campfires
-    if (!this.wx) this.wx = { k: 'clear', until: Date.now() + 10 * 60e3, ang: 0, forced: false };
+    this.land = null;
+    if (!this.wx) this.wx = { k: 'clear', until: 0, ang: 0, forced: false }; // clear sky after start
     this.buckets = Array.from({ length: BW * BH }, () => new Set());
     this.ents.clear();
     this.cityOwner = CITIES.map(() => 0);
@@ -54,6 +55,31 @@ export class Game {
   }
 
   walk = (i) => PASSABLE[this.tiles[i]] === 1 && this.occ[i] === 0;
+  computeLand() { // which land area (island, enclosed valley) each walkable tile belongs to; buildings are ignored
+    const n = W * H, c = this.land = new Int32Array(n), st = new Int32Array(n);
+    let id = 0;
+    for (let i = 0; i < n; i++) {
+      if (c[i] || !PASSABLE[this.tiles[i]]) continue;
+      id++; let sp = 0; st[sp++] = i; c[i] = id;
+      while (sp) {
+        const j = st[--sp], x = j % W;
+        if (x > 0 && !c[j - 1] && PASSABLE[this.tiles[j - 1]]) { c[j - 1] = id; st[sp++] = j - 1; }
+        if (x < W - 1 && !c[j + 1] && PASSABLE[this.tiles[j + 1]]) { c[j + 1] = id; st[sp++] = j + 1; }
+        if (j >= W && !c[j - W] && PASSABLE[this.tiles[j - W]]) { c[j - W] = id; st[sp++] = j - W; }
+        if (j < n - W && !c[j + W] && PASSABLE[this.tiles[j + W]]) { c[j + W] = id; st[sp++] = j + W; }
+      }
+    }
+  }
+  canReach(u, x, y, size, again = true) { // can this walker get next to the footprint at all?
+    if (!this.land) { this.computeLand(); this.landAt = Date.now(); }
+    const a = this.land[Math.floor(u.y) * W + Math.floor(u.x)]; if (!a) return true;
+    for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) {
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      if (this.land[yy * W + xx] === a) return true;
+    }
+    if (again && Date.now() - (this.landAt || 0) > 5000) { this.land = null; return this.canReach(u, x, y, size, false); } // trees may have been cut since: look again
+    return false;
+  }
   sail = (i) => NAV[this.tiles[i]] === 1 && this.occ[i] === 0; // boats
   walkOf(u) { return UNITS[u.type].naval ? this.sail : this.walkFor(u.owner); }
   // per-player walkability: your own gates are open for you
@@ -162,6 +188,7 @@ export class Game {
   hostile(a, b) {
     if (this.allies(a, b)) return false;
     if (a === BOSS && this.boss && b === this.boss.target) return true;
+    if (a === BOSS && this.boss && !this.boss.target && b > 0 && !(this.players.get(b) || {}).sys) return true; // an untargeted invasion is the admin's event: it ignores newcomer protection
     if (b < 0) return true; // hunting animals / fighting bandits is always allowed
     return !this.isProt(a) && !this.isProt(b);
   }
@@ -172,7 +199,7 @@ export class Game {
   evScore(p, n) { if (this.event && this.event.until > Date.now() && p && !p.sys) this.event.scores[p.id] = (this.event.scores[p.id] || 0) + n; }
   startEvent(k, min, opt = {}) {
     if (!EVENTS[k]) return { err: 'bad' };
-    if (EVENTS[k].boss) { // check the target before anything is torn down
+    if (EVENTS[k].boss && (opt.where || 'player') === 'player') { // check the target before anything is torn down
       const t = this.players.get(+opt.target);
       if (!t || t.sys || t.defeated || !t.home) return { err: 'noTarget' };
     }
@@ -192,7 +219,8 @@ export class Game {
       where = best;
     }
     if (k === 'bandits') this.banditWave();
-    this.eventNews = { e: 'start', k, until: this.event.until, where, target: this.boss ? this.players.get(this.boss.target).name : null, str: this.boss ? this.boss.str : 0 };
+    const tgt = this.boss && this.boss.target ? this.players.get(this.boss.target) : null;
+    this.eventNews = { e: 'start', k, until: this.event.until, where, target: tgt ? tgt.name : null, str: this.boss ? this.boss.str : 0, region: this.boss ? this.boss.region : null, spots: this.boss ? this.boss.homes.map(h => [h[0], h[1]]) : null };
     return { ack: 'event' };
   }
   banditWave() { // a band of 5 bandits marches on every active town
@@ -241,36 +269,67 @@ export class Game {
     }
     return null;
   }
+  // T1: where the army appears — random spot (default), a spot picked on the map, a region, or a player's town
+  freeSpot(cx, cy, r0, r1, minTC = 25) { // walkable, on the main land, at least minTC tiles from every town hall
+    if (!this.land) this.computeLand();
+    const tcs = [...this.ents.values()].filter(e => e.k === 'b' && e.type === 'tc');
+    const mainLand = this.mainLand();
+    for (let tries = 0; tries < 400; tries++) {
+      const a = Math.random() * 6.283, r = r0 + Math.random() * (r1 - r0), x = Math.floor(cx + Math.cos(a) * r), y = Math.floor(cy + Math.sin(a) * r);
+      if (x < 3 || y < 3 || x >= W - 3 || y >= H - 3 || !this.walk(y * W + x) || this.land[y * W + x] !== mainLand) continue;
+      if (tcs.some(t => Math.hypot(t.x + 1.5 - x, t.y + 1.5 - y) < minTC)) continue;
+      return [x, y];
+    }
+    return null;
+  }
+  mainLand() { if (this._mainLand && this._mainLandOf === this.land) return this._mainLand; const cnt = new Map(); for (const v of this.land) if (v) cnt.set(v, (cnt.get(v) || 0) + 1); let best = 0, bn = 0; for (const [k, n] of cnt) if (n > bn) { bn = n; best = k; } this._mainLand = best; this._mainLandOf = this.land; return best; }
   startBoss(k, opt) {
-    const tp = this.players.get(+opt.target);
-    if (!tp || tp.sys || tp.defeated || !tp.home) return { err: 'noTarget' };
+    const where = opt.where || 'player', groups = Math.max(1, Math.min(5, opt.groups | 0 || 1));
     const B = BOSSES[k], bp = this.players.get(BOSS);
+    let tp = null, homes = [], region = null;
+    if (where === 'player') {
+      tp = this.players.get(+opt.target);
+      if (!tp || tp.sys || tp.defeated || !tp.home) return { err: 'noTarget' };
+      const first = this.bossSpawnSpot({ k }, tp); if (!first) return { err: 'noSpot' };
+      homes.push(first); for (let g = 1; g < groups; g++) { const s2 = this.freeSpot(tp.home[0], tp.home[1], 25, 45, 12) || first; homes.push(s2); }
+    } else {
+      let cx, cy, r0 = 0, r1 = 30;
+      if (where === 'map') { cx = +opt.x; cy = +opt.y; r1 = 8; if (!Number.isFinite(cx) || !Number.isFinite(cy)) return { err: 'noSpot' }; }
+      else if (where === 'region') { const R = REGIONS.find(r => r.id === opt.region); if (!R) return { err: 'noSpot' }; cx = R.x; cy = R.y; region = R.id; r1 = 30; }
+      else { cx = W / 2; cy = H / 2; r1 = Math.max(W, H) / 2; } // random: anywhere on the main land
+      for (let g = 0; g < groups; g++) {
+        const s2 = (where === 'random' ? this.freeSpot(cx, cy, 0, r1) : this.freeSpot(homes[0] ? homes[0][0] : cx, homes[0] ? homes[0][1] : cy, g ? 6 : r0, g ? 20 : r1, where === 'map' ? 0 : 25)) || this.freeSpot(cx, cy, 0, r1 + 20, 10);
+        if (s2) homes.push(s2);
+      }
+      if (!homes.length) return { err: 'noSpot' };
+    }
+    if (!region) { let bd = 1e9; for (const R of REGIONS) { const d = Math.hypot(R.x - homes[0][0], R.y - homes[0][1]); if (d < bd) { bd = d; region = R.id; } } }
     bp.color = B.color;
-    this.boss = { k, target: tp.id, str: Math.max(1, Math.min(5, opt.str | 0 || 2)), gold: Math.max(0, Math.min(100000, opt.gold | 0)), ids: new Set(), lord: 0, waves: 0, waveAt: 0, home: null };
-    const spot = this.bossSpawnSpot(this.boss, tp);
-    if (!spot) { this.boss = null; return { err: 'noSpot' }; }
-    this.boss.home = spot;
+    this.boss = { k, target: tp ? tp.id : 0, str: Math.max(1, Math.min(5, opt.str | 0 || 2)), gold: Math.max(0, Math.min(100000, opt.gold | 0)), ids: new Set(), lord: 0, waves: 0, waveAt: 0, home: homes[0], homes, region };
     this.bossWave(true);
-    let where = null, bd = 1e9; CITIES.forEach((c, i) => { const d = Math.hypot(c.x - tp.home[0], c.y - tp.home[1]); if (d < bd) { bd = d; where = i; } });
-    return { where };
+    const ref = tp ? tp.home : homes[0];
+    let wc = null, bd = 1e9; CITIES.forEach((c, i) => { const d = Math.hypot(c.x - ref[0], c.y - ref[1]); if (d < bd) { bd = d; wc = i; } });
+    return { where: wc };
   }
   bossWave(first = false) {
     const b = this.boss; if (!b) return;
-    const B = BOSSES[b.k], bp = this.players.get(BOSS), [x, y] = b.home;
-    const list = [];
-    if (first) list.push(B.lord);
-    if (first && B.dragon && b.str >= B.dragon) list.push('veshapi');
-    for (let s = 0; s < b.str; s++) for (const [t, n] of Object.entries(B.mix)) for (let i = 0; i < n; i++) list.push(t);
-    let k = 0;
-    for (const t of list) {
-      const a = k * 2.4, r = 0.6 * Math.sqrt(k); k++;
-      let ux = x + 0.5 + Math.cos(a) * r, uy = y + 0.5 + Math.sin(a) * r;
-      if (!this.walk(Math.floor(uy) * W + Math.floor(ux))) { ux = x + 0.5; uy = y + 0.5; }
-      const u = this.createUnit(bp, t, ux, uy);
-      b.ids.add(u.id); if (UNITS[t].lord && !b.lord) b.lord = u.id;
-    }
+    const B = BOSSES[b.k], bp = this.players.get(BOSS), homes = b.homes || [b.home];
+    homes.forEach(([x, y], gi) => {
+      const list = [];
+      if (first && gi === 0) list.push(B.lord);
+      if (first && gi === 0 && B.dragon && b.str >= B.dragon) list.push('veshapi');
+      for (let s = 0; s < b.str; s++) for (const [t, n] of Object.entries(B.mix)) for (let i = 0; i < n; i++) list.push(t);
+      let k = 0;
+      for (const t of list) {
+        const a = k * 2.4, r = 0.6 * Math.sqrt(k); k++;
+        let ux = x + 0.5 + Math.cos(a) * r, uy = y + 0.5 + Math.sin(a) * r;
+        if (!this.walk(Math.floor(uy) * W + Math.floor(ux))) { ux = x + 0.5; uy = y + 0.5; }
+        const u = this.createUnit(bp, t, ux, uy); u.bhome = [x, y];
+        b.ids.add(u.id); if (UNITS[t].lord && !b.lord) b.lord = u.id;
+      }
+      this.events.push({ e: 'horn', x: x + 0.5, y: y + 0.5 });
+    });
     b.waves++; b.waveAt = this.time;
-    this.events.push({ e: 'horn', x: x + 0.5, y: y + 0.5 });
     this.bossNews = { e: 'wave', n: b.waves };
   }
   bossTick() { // every second: idle boss soldiers look for something to burn near the target town
@@ -281,18 +340,30 @@ export class Game {
     if (B.waves && !b.retreat && b.waves < b.str + 1 && this.time - b.waveAt > 180) this.bossWave();
     for (const id of b.ids) {
       const u = this.ents.get(id); if (!u) { b.ids.delete(id); continue; }
+      const hm = u.bhome || b.home;
       if (b.retreat) { // march home, vanish there
-        if (Math.hypot(u.x - b.home[0], u.y - b.home[1]) < 3) { this.removeEnt(u, 0, true); continue; }
-        if (u.st !== ST.move) this.setMove(u, b.home[0] + 0.5, b.home[1] + 0.5);
+        if (Math.hypot(u.x - hm[0], u.y - hm[1]) < 3) { this.removeEnt(u, 0, true); continue; }
+        if (u.st !== ST.move) this.setMove(u, hm[0] + 0.5, hm[1] + 0.5);
         continue;
       }
       if (u.ctlT > this.time) continue; // the admin is steering this one
       if (u.st === ST.attack) continue;
       const t = this.bossTarget(u, tp);
-      if (t) this.setAttack(u, t);
-      else if (tp && tp.home && u.st !== ST.move) this.setMove(u, tp.home[0] + 1.5 + (Math.random() - 0.5) * 8, tp.home[1] + 1.5 + (Math.random() - 0.5) * 8);
+      if (t) { this.setAttack(u, t); continue; }
+      if (u.st === ST.move) continue;
+      if (tp && tp.home) this.setMove(u, tp.home[0] + 1.5 + (Math.random() - 0.5) * 8, tp.home[1] + 1.5 + (Math.random() - 0.5) * 8);
+      else { // no chosen target: march on the nearest town it may attack (never burns the town hall itself)
+        const tc = this.nearestTownFor(u);
+        if (tc) this.setMove(u, tc.x + 1.5 + (Math.random() - 0.5) * 10, tc.y + 1.5 + (Math.random() - 0.5) * 10);
+      }
     }
     if (b.retreat && b.ids.size === 0) { this.endEvent(); }
+  }
+  nearestTownFor(u) {
+    if (!u.townT || this.time - u.townT > 20) { u.townT = this.time; let best = null, bd = 1e9;
+      for (const e of this.ents.values()) if (e.k === 'b' && e.type === 'tc' && this.hostile(BOSS, e.owner)) { const d = Math.hypot(e.x - u.x, e.y - u.y); if (d < bd) { bd = d; best = e; } }
+      u.townId = best ? best.id : 0; }
+    return this.ents.get(u.townId);
   }
   bossTarget(u, tp) { // nearest enemy unit, else nearest non-town-hall building, within sight
     const r = UNITS[u.type].sight + 2;
@@ -310,7 +381,7 @@ export class Game {
     const b = this.boss; if (!b) return { err: 'noBoss' };
     if (a === 'retarget') { const t = this.players.get(+m.target); if (!t || t.sys || !t.home) return { err: 'noTarget' }; b.target = t.id; for (const id of b.ids) { const u = this.ents.get(id); if (u && !(u.ctlT > this.time)) { u.st = ST.idle; u.path = null; } } this.bossNews = { e: 'retarget', name: t.name }; return { ack: 'boss' }; }
     if (a === 'wave') { this.bossWave(); return { ack: 'boss' }; }
-    if (a === 'retreat') { b.retreat = true; for (const id of b.ids) { const u = this.ents.get(id); if (u) { u.ctlT = 0; this.setMove(u, b.home[0] + 0.5, b.home[1] + 0.5); } } this.bossNews = { e: 'retreat' }; return { ack: 'boss' }; }
+    if (a === 'retreat') { b.retreat = true; for (const id of b.ids) { const u = this.ents.get(id); if (u) { u.ctlT = 0; const hm = u.bhome || b.home; this.setMove(u, hm[0] + 0.5, hm[1] + 0.5); } } this.bossNews = { e: 'retreat' }; return { ack: 'boss' }; }
     if (a === 'gold') { b.gold = Math.max(0, Math.min(100000, m.gold | 0)); return { ack: 'boss' }; }
     return { err: 'bad' };
   }
@@ -579,6 +650,7 @@ export class Game {
       const i = b.y * W + b.x;
       this.removeEnt(b, 0, true);
       this.tiles[i] = T[d.tile]; this.res[i] = 0; this.tileChanges.push([i, this.tiles[i]]);
+      if (d.onWater) this.computeLand();
       return;
     }
     if (d.heal || d.well) this.auraB.add(b.id);
@@ -918,7 +990,7 @@ export class Game {
     }
     return false;
   }
-  cmdBuild(p, ids, type, x, y) {
+  cmdBuild(p, ids, type, x, y, q = false) {
     const d = BUILDINGS[type];
     if (!d) return;
     if (d.deco) {
@@ -952,18 +1024,18 @@ export class Game {
     if (d.needs && !this.hasDone(p, d.needs)) return { err: d.needs === 'market' ? 'needMarket' : 'needPalace' };
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
     if (d.shore && !this.onShore(x, y, d.size)) return { err: 'needShore' };
-    if (!units.some(u => Math.hypot(u.x - x, u.y - y) < RULES.buildRadius)) return { err: 'tooFar' };
+    if (!units.some(u => this.canReach(u, x, y, d.size))) return { err: 'noPath' }; // only when it can't be reached at all (another island)
     if (p.nb - (p.nd || 0) >= RULES.maxBuildings) return { err: 'bldLimit' };
     const free = p.freeBuilds > 0 && !d.wall && !d.small;
     if (!free && !this.canAfford(p, d.cost)) return { err: 'noRes' };
     if (free) p.freeBuilds--;
     const b = this.placeAt(p, type, x, y, free);
-    for (const u of units) this.setBuild(u, b);
+    for (const u of units) this.orderBuild(u, b, q);
     return { ack: 'build' };
   }
 
   // fences & walls placed as a line of 1x1 segments
-  cmdBuildLine(p, ids, type, tiles) {
+  cmdBuildLine(p, ids, type, tiles, q = false) {
     const d = BUILDINGS[type];
     if (!d || !(d.wall || d.line) || !Array.isArray(tiles) || !tiles.length) return;
     if (d.needs && !this.hasDone(p, d.needs)) return { err: d.needs === 'market' ? 'needMarket' : 'needPalace' };
@@ -971,7 +1043,7 @@ export class Game {
     if (!units.length) return { err: 'needVillager' };
     tiles = tiles.slice(0, d.onWater ? RULES.maxBridge : RULES.maxWallLine).map(t => [Math.floor(+t[0]), Math.floor(+t[1])]).filter(t => Number.isFinite(t[0]) && Number.isFinite(t[1]));
     const [fx, fy] = tiles[0];
-    if (!units.some(u => Math.hypot(u.x - fx, u.y - fy) < RULES.buildRadius)) return { err: 'tooFar' };
+    if (!units.some(u => this.canReach(u, fx, fy, 1))) return { err: 'noPath' };
     const placed = [];
     let poor = false;
     for (const [x, y] of tiles) {
@@ -982,12 +1054,22 @@ export class Game {
       placed.push(this.placeAt(p, type, x, y));
     }
     if (!placed.length) return { err: poor ? 'noRes' : 'badPlace' };
-    if (d.onWater) units.forEach(u => this.setBuild(u, placed[0])); // bridges are laid from the bank outwards
-    else units.forEach((u, k) => this.setBuild(u, placed[Math.min(placed.length - 1, Math.floor(k * placed.length / units.length))]));
+    // everyone gets the whole line as a queue, starting at a different piece (bridges: all from the bank outwards)
+    units.forEach((u, k) => {
+      const s0 = d.onWater ? 0 : Math.min(placed.length - 1, Math.floor(k * placed.length / units.length));
+      const order = placed.slice(s0).concat(placed.slice(0, s0));
+      this.orderBuild(u, order[0], q); if (!u.bq) u.bq = []; for (const b of order.slice(1)) u.bq.push(b.id);
+    });
     return poor ? { err: 'noRes', ack: 'build' } : { ack: 'build' };
   }
 
-  setBuild(u, b) { if (u.st === ST.gather && u.task) u.prevTask = u.task; u.st = ST.build; u.target = b.id; u.task = null; this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1); }
+  setBuild(u, b) { if (u.st === ST.gather && u.task) u.prevTask = u.task; u.st = ST.build; u.target = b.id; u.task = null; u.bfail = 0; this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1); }
+  orderBuild(u, b, queue) { // B4: Shift adds to the villager's build queue, otherwise it replaces it
+    const cur = this.ents.get(u.target);
+    if (queue && u.st === ST.build && cur && cur.progress < 1) { (u.bq = u.bq || []).push(b.id); return; }
+    u.bq = []; u.auto = null; this.setBuild(u, b);
+  }
+  nextQueued(u) { while (u.bq && u.bq.length) { const b = this.ents.get(u.bq.shift()); if (b && b.owner === u.owner && b.progress < 1) return b; } return null; }
 
   cmdResearch(p, bid, tech) {
     const b = this.ents.get(bid);
@@ -1380,7 +1462,15 @@ export class Game {
     target.hp -= amount;
     if (!tp.sys && (target.k === 'b' || target.type === 'villager')) {
       const p = tp;
-      if (p && Date.now() - p.lastAttackWarn > 15000) { p.lastAttackWarn = Date.now(); p.notify = { e: 'underAttack', x: target.x, y: target.y }; }
+      // B6: who attacks, what was hit, where (once per attacker every 15 s)
+      p.warnBy = p.warnBy || {};
+      const key = attackerOwner || 0, now = Date.now();
+      if (now - (p.warnBy[key] || 0) > 15000) {
+        p.warnBy[key] = now; p.lastAttackWarn = now;
+        const ap = this.players.get(attackerOwner), tm = ap && ap.team ? this.teams.get(ap.team) : null;
+        const who = attackerOwner === BOSS ? { boss: this.boss ? this.boss.k : 'boss' } : attackerOwner === BANDITS ? { boss: 'bandits' } : attackerOwner === NATURE ? { boss: 'wild' } : ap ? { name: ap.name, color: ap.color, team: tm ? tm.members.filter(id => id !== ap.id).map(id => (this.players.get(id) || {}).name).filter(Boolean).slice(0, 3) : [] } : {};
+        p.notify = { e: 'underAttack', x: target.x + (target.size || 1) / 2, y: target.y + (target.size || 1) / 2, hit: target.type, ...who, by: key };
+      }
     }
     if (target.hp <= 0) { this.removeEnt(target, attackerOwner); return; }
     // idle soldiers retaliate
@@ -1438,6 +1528,9 @@ export class Game {
     }
     for (const p of this.players.values()) if (!p.sys) p._idle = L.get(p.id) || [[], []];
     for (const b of this.ents.values()) if (b.type === 'mine') b.mw = mw.get(b.id) || 0;
+    // B4: idle villagers help finish their own unfinished buildings within 12 tiles
+    for (const p of this.players.values()) { const l = p._idle && p._idle[0]; if (!l) continue;
+      for (let i = 0; i < l.length; i += 3) { const u = this.ents.get(l[i]); if (!u || u.st !== ST.idle) continue; const n = this.nextUnfinished(u, 12); if (n) this.setBuild(u, n); } }
   }
   auraTick() { // wells: villagers work faster, fires go out; campfires: units heal slowly
     for (const id of this.auraB) {
@@ -1457,15 +1550,18 @@ export class Game {
     }
   }
 
-  setWeather(k, min, forced = false) {
+  setWeather(k, min, forced = false) { // min 0 = until the admin changes it (until: 0)
     if (!(k in WEATHER)) return false;
-    const [a, b] = RULES.weatherMin;
-    this.wx = { k, until: Date.now() + (min || a + Math.random() * (b - a)) * 60e3, ang: Math.random() * Math.PI * 2, forced };
+    const [a, b] = RULES.weatherMin, auto = this.settings && this.settings.autoWeather;
+    const mins = min === undefined ? (auto ? a + Math.random() * (b - a) : 0) : min;
+    this.wx = { k, until: mins > 0 ? Date.now() + mins * 60e3 : 0, ang: Math.random() * Math.PI * 2, forced };
     this.weatherNews = k;
     return true;
   }
   weatherTick(now) {
-    if (now >= this.wx.until) { // the sky changes: never the same twice in a row
+    const auto = this.settings && this.settings.autoWeather;
+    if (this.wx.until && now >= this.wx.until && !auto) this.setWeather('clear', 0); // timed weather is over: clear sky until the admin says otherwise
+    else if (auto && (!this.wx.until || now >= this.wx.until) && !(this.wx.forced && !this.wx.until)) { // automatic mode: the sky changes, never the same twice in a row
       const ks = Object.keys(WEATHER).filter(k => k !== this.wx.k), tot = ks.reduce((n, k) => n + WEATHER[k], 0);
       let r = Math.random() * tot, k = ks[0];
       for (const q of ks) { r -= WEATHER[q]; if (r <= 0) { k = q; break; } }
@@ -1733,7 +1829,8 @@ export class Game {
         const b = this.ents.get(u.target);
         const bd = b && BUILDINGS[b.type];
         if (!b || b.owner !== u.owner || (b.progress >= 1 && b.hp >= bd.hp)) {
-          const next = (!b || bd.wall) ? this.nextUnfinished(u) : null;
+          const q = this.nextQueued(u);
+          const next = q || (b && (bd.farm || bd.mine) && b.progress >= 1 ? null : this.nextUnfinished(u));
           if (next) this.setBuild(u, next);
           else if (b && bd.farm && b.progress >= 1) this.setGatherFarm(u, b);
           else if (b && bd.mine && b.progress >= 1 && this.setMine(u, b, true)) { /* builders become the first miners */ }
@@ -1745,7 +1842,10 @@ export class Game {
         }
         if (this.distTo(u, b) > 0.8) {
           if (!u.path && !u.inQ) this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
-          else if (u.path && this.follow(u, dt) && this.distTo(u, b) > 0.8) u.path = null;
+          else if (u.path && this.follow(u, dt) && this.distTo(u, b) > 0.8) {
+            if (!u.path.length) { u.bfail = (u.bfail || 0) + 1; if (u.bfail > 4) { const n = this.nextQueued(u); if (n) this.setBuild(u, n); else u.st = ST.idle; break; } } // blocked in: move on
+            u.path = null;
+          }
           break;
         }
         u.working = true;
@@ -1869,9 +1969,9 @@ export class Game {
     return found;
   }
 
-  nextUnfinished(u) {
-    let best = null, bd = 7;
-    this.query(u.x - 7, u.y - 7, u.x + 7, u.y + 7, (e) => {
+  nextUnfinished(u, r = 12) {
+    let best = null, bd = r;
+    this.query(u.x - r, u.y - r, u.x + r, u.y + r, (e) => {
       if (e.k !== 'b' || e.owner !== u.owner || e.progress >= 1) return;
       const d = this.distTo(u, e);
       if (d < bd) { bd = d; best = e; }

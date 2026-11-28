@@ -459,3 +459,13 @@ body.bigmap #panel { z-index: 40; } body.bigmap #tbar, body.bigmap #drawer-handl
 body.bigmap #mm-wrap { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(92vw, calc(86vh * 300 / 210)); box-shadow: 0 0 0 100vmax rgba(0,0,0,.55); border-radius: 8px; }
 body.bigmap #minimap { width: 100% !important; height: auto !important; aspect-ratio: 300 / 210; }
 @media (max-width: 950px), (max-height: 560px) { body.touch #actions button { min-width: 64px; } }
+/* v1.1.1: phone panel states, market page groups */
+body.touch.panel-hidden #drawer-handle { bottom: 0; }
+body.touch.panel-hidden #idlebar { bottom: 30px; }
+body.touch #drawer-handle { width: 96px; height: 26px; }
+body.touch #drawer-handle i { width: 0; height: 0; background: none; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 9px solid #e8c46a; border-radius: 0; }
+body.touch #drawer-handle[data-st="big"] i { border-bottom: 0; border-top: 9px solid #e8c46a; }
+#actions .grp { display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px; border-radius: 6px; border: 1px dashed rgba(232,196,106,.6); color: #e8c46a; font-weight: 700; font-size: 12px; line-height: 1.2; background: rgba(0,0,0,.18); }
+.btn-link { display: inline-block; padding: 9px 18px; border-radius: 8px; text-decoration: none; font-weight: 700; } .btn-link.primary { background: linear-gradient(#e8b830, #b8862a); color: #3a2208; border: 2px solid #8a6418; }
+body.touch #event-hud { right: auto; left: 50%; transform: translateX(-50%); top: 44px; width: 200px; font-size: 11.5px; padding: 5px 8px; } body.touch #event-hud .muted { display: none; }
+body.touch.drawer-open #event-hud { display: none; }
