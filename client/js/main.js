@@ -115,8 +115,8 @@ function onMsg(m) {
         if (selectedOwn().some(e => e.type === 'horseman')) sfx('horse');
       }
       break;
-    case 'chat': addChat(m.from, m.color, m.text, m.pid, m.ch, m.to); break;
-    case 'me': S.shop = m; S.coins = m.coins || 0; if (m.donateUrl) S.donateUrl = m.donateUrl; $('r-coin').textContent = S.coins; renderShop(); break;
+    case 'chat': addChat(m.from, m.nc || m.color, m.text, m.pid, m.ch, m.to, m.sticker); break;
+    case 'me': $('sticker-btn').classList.toggle('hidden', !(m.owned || []).includes('stickers')); S.shop = m; S.coins = m.coins || 0; if (m.donateUrl) S.donateUrl = m.donateUrl; $('r-coin').textContent = S.coins; renderShop(); renderBoxInv(); if (m.boxes && m.boxes.length + m.daily > 0) $('btn-gift').classList.add('hot'); break;
     case 'suggList': S.sugg = m; renderIdeas(); break;
     case 'suggAnn': showAnn(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); logEvent(KA.sugg.ann.replace('{n}', m.name).replace('{t}', m.text)); break;
     case 'suggNew': toast(`💡 ${KA.adm.suggNew} (${m.n})`); break;
@@ -132,7 +132,12 @@ function onMsg(m) {
     case 'ann': showAnn(m.text); break;
     case 'seeAll': S.seeAll = !!m.v; updateFog(); toast(S.seeAll ? KA.adm.seeOn : KA.adm.seeOff); break;
     case 'mkt': S.mkt = m; renderMarket(); break;
-    case 'box': S.boxLeft = m.left; renderBoxes(); break;
+    case 'box': renderBoxes(m.pick, m.bt); break;
+    case 'shopNews': onShopNews(m); break;
+    case 'annNew': toast('📣 ' + m.n, 'warn'); if (S.adm && S.adm.tab === 'shop') send({ t: 'adm', a: 'shopList' }); break;
+    case 'shopAdm': onShopAdm(m); break;
+    case 'lootAdm': onLootAdm(m); break;
+    case 'lootSim': onLootSim(m); break;
     case 'boxResult': showBoxResult(m); break;
     case 'wipe': toast(KA.wiped, 'big'); S.ents.clear(); S.sel.clear(); break;
     case 'home': S.home = m.home; centerOn(m.home[0], m.home[1]); break;
@@ -151,10 +156,10 @@ function marketPage(btn, act) {
   const pick = (t) => () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); };
   const group = (name) => { const d = document.createElement('div'); d.className = 'grp'; d.textContent = name; act.appendChild(d); };
   const tokens = Object.entries(S.tokens || {});
-  if (tokens.length) { group(KA.mgroup.gifts); for (const [t, n] of tokens) { const b = btn(`${KA.blds[t]} ×${n}`, icon(t), KA.coin.free, pick(t), KA.coin.tokens); b.classList.add('gift'); if (S.build === t) b.classList.add('active'); } }
+  if (tokens.length) { group(KA.mgroup.gifts); for (const [t, n] of tokens) { const b = btn(`${KA.blds[t]} ×${n}`, decoIcon(t), KA.coin.free, pick(t), KA.coin.tokens); b.classList.add('gift'); if (S.build === t) b.classList.add('active'); } }
   group(KA.mgroup.yard); for (const t of MARKET_BUILDS) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.desc[t], KA.needsMarket); if (S.build === t) b.classList.add('active'); }
   group(KA.mgroup.flowers); for (const t of FLOWERS) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.decoHint); if (S.build === t) b.classList.add('active'); }
-  group(KA.mgroup.decos); for (const t of DECOS) if (!FLOWERS.includes(t)) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.decoHint); if (S.build === t) b.classList.add('active'); }
+  group(KA.mgroup.decos); for (const t of DECOS) if (!FLOWERS.includes(t) && !BUILDINGS[t].premium) { const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), pick(t), KA.decoHint); if (S.build === t) b.classList.add('active'); }
 }
 function updateIdleBar() {
   const v = (S.idle[0] || []).length / 3, m = (S.idle[1] || []).length / 3;
@@ -223,7 +228,7 @@ function onInit(m) {
 
 function setPlayers(list) {
   S.players.clear();
-  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm, title, lk] of list) { const [skin, banner, frame] = String(lk || '||').split('|'); S.players.set(id, { id, name: sys ? (KA.sys[name] || name) : name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm, title, look: { skin, banner, frame } }); }
+  const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm, title, lk] of list) { const [skin, banner, frame, fx, nc, mm, town] = String(lk || '||').split('|'); S.players.set(id, { id, name: sys ? (KA.sys[name] || name) : name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm, title, look: { skin, banner, frame, fx: new Set((fx || '').split(',').filter(Boolean)), nc: nc || '', mm: !!mm, town: town || '' } }); }
 }
 const colorOf = (o) => (S.players.get(o) || {}).color || '#888';
 const nameHtml = (p) => `<span class="nm ${p.look && p.look.frame ? p.look.frame : ''}">${esc(p.name)}</span>${p.title ? ` <em class="ttl">${KA.titles[p.title] || ''}</em>` : ''}`;
@@ -288,6 +293,7 @@ function onSnap(m) {
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); logEvent(`${KA.units[m.nt]} — ${KA.log.trained}`); }
   if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
+  if (m.pu) { S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; updatePuBar(); }
   if (m.cn) { S.coins = m.cn[0]; S.tokens = m.cn[1] || {}; $('r-coin').textContent = S.coins; if (S.shop) S.shop.coins = S.coins; }
   if (S.pendSel && now < S.pendSel.until) { for (const id of S.pendSel.ids) if (S.ents.has(id)) S.sel.add(id); updatePanel(true); } else S.pendSel = null;
   if (S.groups) for (const ids of Object.values(S.groups)) for (const id of ids) { const e = S.ents.get(id); if (e) S.gpos[id] = [e.x, e.y]; }
@@ -301,6 +307,11 @@ function onSnap(m) {
     else if (n.e === 'offerTaken') { toast(`${KA.marketTitle}: ${n.by} ✓`); sfx('research'); }
   }
   if (m.n && m.n.e === 'granted') { sfx('research'); toast(KA.shop.granted.replace('{item}', KA.shop.items[m.n.item] || m.n.item)); send({ t: 'me' }); }
+  if (m.n && m.n.e === 'boxGot') { sfx('chest'); toast(t('loot.got', { b: boxName(m.n.t) }) + ' — ' + (KA.loot.src[m.n.src] || ''), 'big'); $('btn-gift').classList.add('hot'); send({ t: 'me' }); }
+  if (m.n && m.n.e === 'ownEv') { sfx(m.n.k === 'raid' ? 'horn' : 'victory'); showAnn(KA.loot.ownEv[m.n.k]); }
+  if (m.n && m.n.e === 'raidWon') { sfx('victory'); toast(t('loot.raidWon', { g: m.n.g }), 'big'); }
+  if (m.n && m.n.e === 'raidLost') toast(KA.loot.raidLost, 'warn');
+  if (m.n && m.n.e === 'shieldOn') { sfx('bell'); toast(KA.loot.shieldOn, 'big'); }
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
@@ -333,6 +344,8 @@ function sfxAt(name, tx, ty) {
   if (d > 1.6) return;
   sfx(name, { pan: Math.max(-1, Math.min(1, sx / hw)) * 0.8, vol: Math.max(0, Math.min(1, 1.25 - d * 0.7)) * (S.cam.z < 0.6 ? 0.6 : 1) });
 }
+const decoIcon = (d) => BUILDINGS[d] && BUILDINGS[d].premium ? shopArt(d) : icon(d);
+function hasFx(pid, f) { const p = S.players.get(pid); return !!(p && p.look && p.look.fx && p.look.fx.has(f)); }
 function onEvent(ev) {
   const now = performance.now();
   if (ev.e === 'arrow' || ev.e === 'stone' || ev.e === 'hit' || ev.e === 'rock' || ev.e === 'ram') S.fightAt = now;
@@ -344,14 +357,16 @@ function onEvent(ev) {
     S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2 + (wx ? wx[0] * miss : 0), y2: ev.y2 + (wx ? wx[1] * miss : 0), wind: wx, t: now, d: 300 });
     if (ev.e === 'arrow') { sfxAt('twang', ev.x, ev.y); setTimeout(() => sfxAt('arrow', (ev.x + ev.x2) / 2, (ev.y + ev.y2) / 2), 80); } else sfxAt('twang', ev.x, ev.y);
   }
+  else if (ev.e === 'fireworks') { for (let k = 0; k < (ev.n || 4); k++) S.fx.push({ k: 'firework', x: ev.x + (Math.random() - 0.5) * 3, y: ev.y + (Math.random() - 0.5) * 3, t: now + k * 380, d: 1500, c: ev.c || ['#ff5050', '#ffd040', '#50c0ff', '#60ff80', '#ff70e0'][k % 5] }); setTimeout(() => sfx('victory'), 200); }
   else if (ev.e === 'bolt') { S.fx.push({ k: 'bolt', x: ev.x, y: ev.y, t: now, d: 700 }); S.flashAt = now; sfx('alarm'); }
   else if (ev.e === 'truce') { sfx('bell'); }
   else if (ev.e === 'rock') { S.fx.push({ k: 'rock', x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, t: now, d: 1100 }); sfxAt('twang', ev.x, ev.y); }
   else if (ev.e === 'rockHit') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 700 }); sfxAt('thud', ev.x, ev.y); }
   else if (ev.e === 'ram') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 500 }); sfxAt('thud', ev.x, ev.y); }
   else if (ev.e === 'hit') { S.fx.push({ k: 'spark', x: ev.x, y: ev.y, t: now, d: 200 }); sfxAt(Math.random() < 0.45 ? 'clash' : 'hit', ev.x, ev.y); }
-  else if (ev.e === 'ud') { S.fx.push({ k: 'puff', x: ev.x, y: ev.y, t: now, d: 600 }); if (!/^(deer|boar|wolf|bear|goldram)$/.test(ev.t || '')) sfxAt('death', ev.x, ev.y); else sfxAt('hit', ev.x, ev.y); }
-  else if (ev.e === 'bd') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 1200 }); sfxAt('collapse', ev.x, ev.y); }
+  else if (ev.e === 'ud') { S.fx.push({ k: 'puff', x: ev.x, y: ev.y, t: now, d: 600 }); if (ev.ko && hasFx(ev.ko, 'dance')) for (const u of S.ents.values()) if (u.k === 'u' && u.owner === ev.ko && MILITARY_TYPES.includes(u.type) && Math.hypot(u.x - ev.x, u.y - ev.y) < 7) u.danceUntil = now + 2600; if (!/^(deer|boar|wolf|bear|goldram)$/.test(ev.t || '')) sfxAt('death', ev.x, ev.y); else sfxAt('hit', ev.x, ev.y); }
+  else if (ev.e === 'built') { if (hasFx(ev.o, 'gold')) S.fx.push({ k: 'gold', x: ev.x, y: ev.y, t: now, d: 1600 }); }
+  else if (ev.e === 'bd') { S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 1200 }); if (ev.ko && hasFx(ev.ko, 'gold')) S.fx.push({ k: 'gold', x: ev.x, y: ev.y, t: now + 300, d: 1600 }); sfxAt('collapse', ev.x, ev.y); }
   else if (ev.e === 'heal') { S.fx.push({ k: 'heal', x: ev.x, y: ev.y, t: now, d: 900 }); sfxAt('heal', ev.x, ev.y); }
 }
 
@@ -774,12 +789,12 @@ function toast(text, kind = '', onClick = null) {
 }
 // chat with three channels: all / team / private (/w name text)
 S.chatCh = 'all'; S.chatUnread = { team: 0, pm: 0 }; S.pmWith = '';
-function addChat(from, color, text, pid, ch = 'all', to = '') {
+function addChat(from, color, text, pid, ch = 'all', to = '', sticker = null) {
   const d = document.createElement('div'); d.dataset.ch = ch; d.className = 'cm-' + ch;
   if (ch !== 'all') { const tag = document.createElement('span'); tag.className = 'ctag'; tag.textContent = ch === 'team' ? KA.chat.teamTag : (pid === S.me ? `→ ${to}` : KA.chat.pmTag); d.appendChild(tag); }
   const n = document.createElement('b'); n.style.color = color; const pp = pid && S.players.get(pid);
   if (pp) { n.innerHTML = nameHtml(pp) + ': '; } else n.textContent = from + ': ';
-  d.appendChild(n); d.appendChild(document.createTextNode(text));
+  d.appendChild(n); if (sticker != null && STICKERS[sticker]) { const st = document.createElement('span'); st.className = 'chat-sticker'; st.textContent = STICKERS[sticker]; d.appendChild(st); } else d.appendChild(document.createTextNode(text));
   if (ch === 'pm' && pid !== S.me) { S.pmWith = from; n.style.cursor = 'pointer'; }
   n.onclick = () => { if (pid && pid !== S.me) { setChatCh('pm'); S.pmWith = from; $('chat-input').value = ''; $('chat-input').placeholder = KA.chat.to.replace('{n}', from); $('chat-input').focus(); } };
   d.style.display = S.chatCh === 'all' || S.chatCh === ch ? '' : 'none';
@@ -946,6 +961,7 @@ function updatePanel(force) {
     act.appendChild(info);
     if (n < W5) btn(KA.mineFill, icon('villager'), '', () => send({ t: 'minefill', id: mb.id }), KA.mineFillHelp);
   }
+  if (own.length === 1 && own[0].k === 'b' && own[0].progress < 100 && S.inst > 0) btn(t('loot.instant', { n: S.inst }), null, '', () => send({ t: 'instant', id: own[0].id }));
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'sign' && own[0].progress >= 100) {
     const sg = own[0];
     btn(KA.signName, icon('sign'), '', () => { const v = prompt(KA.signAsk, sg.label || ''); if (v !== null) send({ t: 'sign', id: sg.id, text: v.slice(0, RULES.signLen) }); });
@@ -1021,32 +1037,70 @@ $('btn-rotate').onclick = () => rotateView(1);
 function updateGfxBtn() { const b = $('btn-gfx'); tileState('btn-gfx', R.hi, R.hi ? 'HD' : 'SD'); b.title = R.hi ? KA.gfxHi : KA.gfxLo; }
 // ---------------- shop ----------------
 $('btn-shop').onclick = () => { openDlg('shop'); send({ t: 'me' }); renderShop(); };
+// ---------- coin shop (items, prices and sales come from the server: Admin → მაღაზია) ----------
+const itemName = (id, it) => (it && it.name) || KA.shop.items[id] || KA.blds[id] || id;
+const itemDesc = (id, it) => (it && it.desc) || t('shop.desc.' + id, { min: it && it.min || '', pct: it && it.pct || '' }).replace('shop.desc.' + id, '');
+const SHOP_SECTIONS = [['skin', () => KA.shop.cat.skin], ['banner', () => KA.shop.cat.banner], ['color', () => KA.shop.cat.color], ['frame', () => KA.shop.cat.frame], ['pass', () => KA.shop.cat.pass],
+  ['deco', () => KA.shop.cat2.deco], ['fx', () => KA.shop.cat2.fx], ['events', () => KA.shop.cat2.events], ['profile', () => KA.shop.cat2.profile]];
+const SECTION_OF = { skin: 'skin', banner: 'banner', color: 'color', frame: 'frame', pass: 'pass', deco: 'deco', fx: 'fx', fireworks: 'fx', ev_own: 'events', ev_server: 'events', rename: 'profile', townname: 'profile', namecol: 'profile', mmflag: 'profile', stickers: 'profile', annmsg: 'profile', decoslots: 'profile' };
+const NAME_COLORS = ['#e8c43a', '#e05a4a', '#4aa0e8', '#5ac86a', '#c070e0', '#f0f0f0', '#f09030', '#40d0c8'];
+const STICKERS = ['🍇', '🍷', '⚔️', '🛡️', '🏰', '👑', '🐺', '🐎', '🔥', '🎉', '😂', '🙏'];
 function renderShop(buying) {
   if ($('shop').classList.contains('hidden') || !S.shop) return;
-  const me = S.shop, look = me.look || {}, vip = me.vip > 0;
-  const cats = [['skin', KA.shop.cat.skin], ['banner', KA.shop.cat.banner], ['color', KA.shop.cat.color], ['frame', KA.shop.cat.frame], ['pass', KA.shop.cat.pass]];
-  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-donate" class="secondary">❤ ${KA.coin.donate}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro}</p>`;
+  const me = S.shop, look = me.look || {}, vip = me.vip > 0, cat = me.cat || {};
+  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}${me.shards ? ` · 💎 <b>${me.shards}</b> ${KA.shop.shards}` : ''}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-donate" class="secondary">❤ ${KA.coin.donate}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro} ${KA.shop.noPay2win}</p>`;
   if (vip) h += `<p class="vip">${KA.shop.passLeft} ${fmtTime(me.vip)}</p>`;
-  for (const [k, label] of cats) {
-    const items = Object.entries(SHOP).filter(([, d]) => d.k === k).map(([id]) => id);
-    if (k === 'banner' && vip) items.push('ban_pass'); if (k === 'frame' && vip) items.push('fr_pass');
-    h += `<h3>${label}</h3><div class="shop-grid">` + items.map(id => {
-      const own = id === 'ban_pass' || id === 'fr_pass' ? vip : (me.owned || []).includes(id), on = look[k] === id, d = SHOP[id];
-      const poor = d && (me.coins || 0) < d.coins;
-      const act = id === 'pass' ? `<button data-buy="${id}" ${poor ? 'class="poor"' : ''}>${vip ? KA.shop.extend : KA.shop.buy}</button>` : own ? `<button data-eq="${k}" data-item="${on ? '' : id}" class="${on ? 'on' : ''}">${on ? KA.shop.off : KA.shop.use}</button>` : `<button data-buy="${id}" ${poor ? 'class="poor"' : ''}>${KA.shop.buy}</button>`;
-      return `<div class="shop-item ${on ? 'equipped' : ''}"><img src="${shopArt(id)}"><b>${KA.shop.items[id]}</b><span class="price">${d ? `<img src="${coinArt()}">${d.coins}` : KA.shop.passOnly}</span>${act}</div>`;
-    }).join('') + '</div>';
-  }
-  if (buying === 'packs') { // coin packs: pay by bank transfer, the admin confirms
-    h = `<h3>${KA.coin.packs}</h3><p class="muted">${KA.coin.rate}</p><div class="shop-grid">` + Object.entries(COIN_PACKS).map(([id, p]) => `<div class="shop-item"><img src="${coinArt(3)}"><b>${p.coins} ${KA.coin.name}</b><span>${p.gel} ₾</span><button data-pack="${id}">${KA.shop.buy}</button></div>`).join('') + `</div><div class="adm-row"><button id="shop-back" class="secondary">${KA.shop.back}</button></div>`;
+  h += `<div class="shop-tabs">${SHOP_SECTIONS.map(([k, l]) => `<button data-sec="${k}" class="${(S.shopSec || 'skin') === k ? 'on' : ''}">${l()}</button>`).join('')}</div>`;
+  const sec = S.shopSec || 'skin';
+  const ids = Object.keys(cat).filter(id => SECTION_OF[cat[id].k] === sec);
+  if (sec === 'banner' && vip) ids.push('ban_pass'); if (sec === 'frame' && vip) ids.push('fr_pass');
+  if (sec === 'events' && me.serverEvLeft > 0) h += `<p class="muted">${t('shop.serverEvIn', { m: Math.ceil(me.serverEvLeft / 60000) })}</p>`;
+  h += `<div class="shop-grid">` + ids.map(id => {
+    const it = cat[id], pass = id === 'ban_pass' || id === 'fr_pass', k = it ? it.k : sec;
+    const own = pass ? vip : (me.owned || []).includes(id), sold = it && it.stock === 0, lim = it && it.limit && (me.bought[id] || 0) >= it.limit;
+    let act = '';
+    if (['skin', 'banner', 'color', 'frame'].includes(k) && own) { const on = look[k] === id; act = `<button data-eq="${k}" data-item="${on ? '' : id}" class="${on ? 'on' : ''}">${on ? KA.shop.off : KA.shop.use}</button>`; }
+    else if (k === 'fx' && own) { const on = (look.fx || []).includes(it.fx); act = `<button data-eq="fx" data-item="${id}" class="${on ? 'on' : ''}">${on ? KA.shop.off : KA.shop.use}</button>`; }
+    else if (k === 'namecol' && own) act = `<div class="swatches">${NAME_COLORS.map((c, i) => `<i data-col="${i}" style="background:${c}" class="${me.nameCol === c ? 'on' : ''}"></i>`).join('')}<i data-col="" class="off" title="${KA.shop.namecolOff}">✕</i></div>`;
+    else if (k === 'mmflag' && own) act = `<button data-eq="mmflag" class="${look.mm ? 'on' : ''}">${look.mm ? KA.shop.mmOn : KA.shop.mmOff}</button>`;
+    else if (k === 'stickers' && own) act = `<span class="stk">${STICKERS.slice(0, 6).join('')}</span>`;
+    else if (pass) act = `<span class="price">${KA.shop.passOnly}</span>`;
+    else if (sold) act = `<button disabled>${KA.shop.soldOut}</button>`;
+    else if (lim) act = `<button disabled>✓</button>`;
+    else {
+      const label = k === 'pass' && vip ? KA.shop.extend : k.startsWith('ev_') ? KA.shop.start : KA.shop.buy;
+      act = `<button data-buy="${id}" ${(me.coins || 0) < it.coins ? 'class="poor"' : ''}>${label}</button>` + (it.shards ? `<button data-buy="${id}" data-sh="1" class="secondary">💎 ${it.shards}</button>` : '');
+      if (k === 'fireworks' && me.fw > 0) act += `<button id="fw-use" class="secondary">🎆 ${t('shop.fwUse', { n: me.fw })}</button>`;
+      if (k === 'deco' && S.tokens && S.tokens[it.d]) act += `<span class="muted">✓ ${S.tokens[it.d]}</span>`;
+    }
+    const price = !it || pass ? '' : `<span class="price">${it.was ? `<s>${it.was}</s> ` : ''}<img src="${coinArt()}">${it.coins}</span>` + (it.saleUntil ? `<span class="sale">${t('shop.saleTill', { d: new Date(it.saleUntil).toLocaleDateString('ka-GE') })}</span>` : '') + (it.stock != null && it.stock > 0 ? `<span class="muted">${t('shop.left', { n: it.stock })}</span>` : '') + (it.limit ? `<span class="muted">${t('shop.limitN', { n: it.limit })}</span>` : '');
+    const ds = itemDesc(id, it);
+    return `<div class="shop-item ${['skin', 'banner', 'color', 'frame'].includes(k) && look[k] === id ? 'equipped' : ''}" title="${esc(ds)}"><img src="${shopArt(id)}"><b>${esc(itemName(id, it))}</b>${ds ? `<span class="sdesc">${esc(ds)}</span>` : ''}${price}${act}</div>`;
+  }).join('') + '</div>';
+  if (buying === 'packs') { // coin packs: pay on kisa.ge, the admin confirms
+    h = `<h3>${KA.coin.packs}</h3><p class="muted">${KA.coin.rate}</p><div class="shop-grid">` + Object.entries(COIN_PACKS).map(([id, p]) => `<div class="shop-item"><img src="${coinArt(3)}"><b>${p.coins} ${KA.coin.name}</b><span>${p.gel} ₾</span><button data-pack="${id}">${KA.shop.buy}</button></div>`).join('') + `</div><button id="shop-back" class="secondary">${KA.shop.back}</button>`;
   } else if (buying && COIN_PACKS[buying]) {
     const d = COIN_PACKS[buying], code = `KOLKHETI ${S.name} ${buying}`;
-    h = `<div class="pay"><h3>${d.coins} ${KA.coin.name} — ${d.gel} ₾</h3><p>${KA.shop.payHow} <b>${d.gel} ₾</b></p><div class="acc"><a class="btn-link primary" href="${esc(S.donateUrl || '#')}" target="_blank" rel="noopener">${KA.shop.payGo}</a></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p>${KA.shop.payStep3}</p><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req]}</p>` : '');
+    h = `<div class="pay"><h3>${d.coins} ${KA.coin.name} — ${d.gel} ₾</h3><p>${KA.shop.payHow} <b>${d.gel} ₾</b></p><div class="acc"><a class="btn-link primary" href="${esc(S.donateUrl || '#')}" target="_blank" rel="noopener">${KA.shop.payGo}</a></div><p>${KA.shop.payNote}</p><div class="acc"><code>${esc(code)}</code> <button id="shop-copy" class="secondary small-btn">${KA.shop.copy}</button></div><p>${KA.shop.payStep3}</p><p class="muted">${KA.shop.payWait}</p><div class="adm-row"><button id="shop-paid">${KA.shop.paid}</button><button id="shop-back" class="secondary">${KA.shop.back}</button></div></div>` + (me.req ? `<p class="muted">${KA.shop.pending}: ${KA.shop.items[me.req] || me.req}</p>` : '');
   } else if (me.req) h = `<p class="vip">${KA.shop.pending}: ${COIN_PACKS[me.req] ? COIN_PACKS[me.req].coins + ' ' + KA.coin.name : KA.shop.items[me.req] || me.req}</p>` + h;
   $('shop-body').innerHTML = h;
-  $('shop-body').querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: b.dataset.eq, item: b.dataset.item || null }); });
-  $('shop-body').querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const id = b.dataset.buy; if ((me.coins || 0) < SHOP[id].coins) { toast(KA.coin.need.replace('{n}', SHOP[id].coins - (me.coins || 0)), 'warn'); renderShop('packs'); return; } if (confirm(KA.coin.sure.replace('{i}', KA.shop.items[id]).replace('{n}', SHOP[id].coins))) { send({ t: 'buy', item: id }); sfx('coins'); } });
-  $('shop-body').querySelectorAll('[data-pack]').forEach(b => b.onclick = () => { sfx('click'); renderShop(b.dataset.pack); });
+  const B = $('shop-body');
+  B.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => { S.shopSec = b.dataset.sec; sfx('click'); renderShop(); });
+  B.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: b.dataset.eq, item: b.dataset.item || null }); });
+  B.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: 'namecol', item: b.dataset.col === '' ? null : b.dataset.col }); });
+  B.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => {
+    const id = b.dataset.buy, it = cat[id], sh = !!b.dataset.sh;
+    if (!sh && (me.coins || 0) < it.coins) { toast(KA.coin.need.replace('{n}', it.coins - (me.coins || 0)), 'warn'); renderShop('packs'); return; }
+    let arg = '';
+    if (it.k === 'rename') { arg = prompt(KA.shop.askName, S.name) || ''; if (!arg.trim()) return; }
+    else if (it.k === 'townname') { arg = prompt(KA.shop.askTown, me.townName || '') || ''; if (!arg.trim()) return; }
+    else if (it.k === 'annmsg') { arg = prompt(KA.shop.askAnn, '') || ''; if (!arg.trim()) return; }
+    else if (!confirm(KA.coin.sure.replace('{i}', itemName(id, it)).replace('{n}', sh ? '💎' + it.shards : it.coins))) return;
+    send({ t: 'buy', item: id, arg, shards: sh }); sfx('coins');
+    if (it.k === 'annmsg') toast(KA.shop.annSent);
+  });
+  if ($('fw-use')) $('fw-use').onclick = () => { send({ t: 'fireworks' }); };
+  B.querySelectorAll('[data-pack]').forEach(b => b.onclick = () => { sfx('click'); renderShop(b.dataset.pack); });
   if ($('coin-buy')) $('coin-buy').onclick = () => renderShop('packs');
   if ($('coin-donate')) $('coin-donate').onclick = () => $('btn-donate').click();
   if ($('coin-ad')) $('coin-ad').onclick = () => send({ t: 'ad' });
@@ -1073,7 +1127,10 @@ function coinArt(n = 1) { // a gold coin with a cross (or a little stack)
 const shopArtCache = new Map();
 function shopArt(id) { // small previews drawn with the game's own renderer
   if (shopArtCache.has(id)) return shopArtCache.get(id);
-  const c = document.createElement('canvas'); c.width = c.height = 72; const g = c.getContext('2d'), d = SHOP[id] || {}, k = d.k || (id.startsWith('ban') ? 'banner' : 'frame');
+  const c = document.createElement('canvas'); c.width = c.height = 72; const g = c.getContext('2d'), d = (S.shop && S.shop.cat && S.shop.cat[id]) || SHOP[id] || {}, k = d.k || (id.startsWith('ban') ? 'banner' : 'frame');
+  const EMO = { fx_glow: '✨', fx_smoke: '💨', fx_petals: '🌸', fx_snow: '❄️', fx_dance: '💃', fx_gold: '🌟', fireworks: '🎆', ev_festival: '🎉', ev_fair: '⚖️', ev_raid1: '🗡️', ev_raid2: '⚔️', ev_raid3: '🏴', ev_feast: '🍷', ev_show: '🐉', rename: '✏️', townname: '🏰', namecol: '🎨', mmflag: '🚩', stickers: '😀', annmsg: '📣', decoslots: '➕' };
+  if ((k === 'deco' && d.d && BUILDINGS[d.d]) || (id.startsWith('d_') && BUILDINGS[id])) { const dt = d.d || id; g.translate(36, 58); g.scale(0.95, 0.95); g.translate(-iso(0.5, 0.5)[0], -iso(0.5, 0.5)[1]); const sv = VIEW.r; VIEW.r = 0; R._anch = null; R.drawBuilding(g, { type: dt, x: 0, y: 0, size: 1, progress: 100, id: 1 }, S.players.get(S.me)?.color || '#d33c3c', false); VIEW.r = sv; const u0 = c.toDataURL(); shopArtCache.set(id, u0); return u0; }
+  if (!['skin', 'banner', 'color', 'frame', 'pass'].includes(k)) { g.font = '40px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(EMO[id] || ({ fx: '✨', fireworks: '🎆', ev_own: '🎉', ev_server: '🍷' }[k]) || '🎁', 36, 38); const u0 = c.toDataURL(); shopArtCache.set(id, u0); return u0; }
   const col = S.players.get(S.me)?.color || '#d33c3c';
   if (k === 'skin') { g.translate(36, 66); g.scale(0.5, 0.5); g.translate(-iso(2, 2)[0], -iso(2, 2)[1]); g.filter = SKIN_FILTER[id]; const sv = VIEW.r; VIEW.r = 0; R.drawBuilding(g, { type: 'house', x: 0, y: 0, size: 2, progress: 100 }, col, false); VIEW.r = sv; }
   else if (k === 'banner') { g.scale(3, 3); g.strokeStyle = '#3a2a1a'; g.lineWidth = 1; g.beginPath(); g.moveTo(5, 22); g.lineTo(5, 3); g.stroke(); R.cloth(g, 5, 4, col, 0.6, id); }
@@ -1101,6 +1158,17 @@ function onEventNews(m) {
     S.evt = null; S.bs = null; S.invSpots = null; updateEventHud(); logEvent(KA.ev.end[m.k]);
   }
 }
+function onShopNews(m) {
+  if (m.e === 'feast') { sfx('bell'); showAnn(t('loot.feast', { by: m.by, pct: m.pct, min: m.min })); logEvent(t('loot.feast', { by: m.by, pct: m.pct, min: m.min })); }
+  else if (m.e === 'show') { sfx('victory'); showAnn(t('loot.show', { by: m.by })); const [ax, ay] = screenToWorld(-120, innerHeight * 0.3), [bx2, by2] = screenToWorld(innerWidth + 120, innerHeight * 0.18); S.fx.push({ k: 'dragon', t: performance.now(), d: 9000, ax, ay, bx: bx2, by: by2 }); setTimeout(() => sfx('horn'), 800); }
+  else if (m.e === 'ann') { sfx('chat'); showAnn(t('loot.ann', { by: m.by, text: m.text })); addChat('📣', '#e8c43a', `${m.by}: ${m.text}`, 0); }
+}
+function updatePuBar() { // active power-ups and own events, top-left under the resources
+  const box = $('pu-bar'); if (!box) return;
+  const el = Math.floor((performance.now() - (S.puAt || 0)) / 1000);
+  box.innerHTML = (S.pu || []).map(([k, sec, pct]) => { const left = Math.max(0, sec - el); return `<span class="pu" title="${esc(t('loot.pu.' + k, { pct }))}">${{ gather: '⛏', build: '🔨', train: '🛡', combat: '⚔', fest: '🎉', fair: '⚖', feast: '🍷', shieldWait: '🛡', raid: '🗡' }[k] || '⚡'} ${k === 'raid' ? pct : k === 'shieldWait' ? '…' : Math.ceil(left / 60) + "'"}</span>`; }).join('');
+}
+setInterval(() => { if (S.joined) updatePuBar(); }, 5000);
 function onBossNews(m) {
   if (m.e === 'wave') { if (m.n > 1) { showAnn(KA.ev.wave.replace('{n}', m.n)); sfx('horn'); } }
   else if (m.e === 'retarget') { toast(KA.ev.retarget.replace('{n}', m.name), 'warn'); logEvent(KA.ev.retarget.replace('{n}', m.name)); }
@@ -1132,7 +1200,8 @@ document.querySelectorAll('.adm-tabs [data-tab]').forEach(b => b.onclick = () =>
   document.querySelectorAll('.adm-tabs [data-tab]').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('#admin section[data-pane]').forEach(x => x.classList.toggle('hidden', x.dataset.pane !== S.adm.tab));
   if (S.adm.tab === 'players' || S.adm.tab === 'server') send({ t: 'adm', a: 'players' });
-  if (S.adm.tab === 'shop') send({ t: 'adm', a: 'reqs' });
+  if (S.adm.tab === 'shop') { send({ t: 'adm', a: 'reqs' }); send({ t: 'adm', a: 'shopList' }); }
+  if (S.adm.tab === 'loot') send({ t: 'adm', a: 'lootList' });
   if (S.adm.tab === 'ideas') send({ t: 'adm', a: 'suggAll' });
   if (S.adm.tab === 'tr') send({ t: 'adm', a: 'trList' });
   if (S.adm.tab === 'snd') sndLoad();
@@ -1257,6 +1326,129 @@ $('snd-file').onchange = async () => {
   } catch { toast(KA.err.sndFail, 'warn'); }
   sndLoad();
 };
+
+// ---------- Admin → მაღაზია: every coin item (built-in and own), paid announcements ----------
+const SA_CAT = { skin: 'look', banner: 'look', color: 'look', frame: 'look', pass: 'pass', deco: 'deco', fx: 'fx', fireworks: 'fx', ev_own: 'events', ev_server: 'events', rename: 'profile', townname: 'profile', namecol: 'profile', mmflag: 'profile', stickers: 'profile', annmsg: 'profile', decoslots: 'profile' };
+const SA_PARAMS = { deco: ['d'], fx: ['fx'], color: ['c'], fireworks: ['n'], ev_own: ['ev', 'str', 'min', 'pct'], ev_server: ['ev', 'min', 'pct'], pass: ['days'], decoslots: ['n'] };
+function onShopAdm(m) {
+  S.adm.shopItems = m.items;
+  $('sa-evmin').value = m.serverEvMin;
+  $('sa-ann').innerHTML = m.ann.length ? m.ann.map(a => `<div class="adm-row"><span style="flex:1"><b>${esc(a.name)}</b>: ${esc(a.text)}</span><button data-ann="${a.id}" data-ok="1">${KA.adm.sa.approve}</button><button data-ann="${a.id}" class="secondary">${KA.adm.sa.reject}</button></div>`).join('') : `<p class="muted">${KA.adm.sa.noAnn}</p>`;
+  $('adm-item').innerHTML = Object.keys(COIN_PACKS).map(id => `<option value="${id}">${COIN_PACKS[id].coins} ${KA.coin.name} (${COIN_PACKS[id].gel} ₾)</option>`).join('') +
+    Object.entries(m.items).filter(([, it]) => !['ev_own', 'ev_server', 'rename', 'townname', 'annmsg'].includes(it.k)).map(([id, it]) => `<option value="${id}">${esc(itemName(id, it))}</option>`).join('');
+  renderShopAdm();
+}
+function renderShopAdm() {
+  const items = S.adm.shopItems || {}, q = $('sa-search').value.trim().toLowerCase(), cat = $('sa-cat').value;
+  $('sa-body').innerHTML = Object.entries(items).filter(([id, it]) => (!cat || SA_CAT[it.k] === cat) && (!q || id.includes(q) || itemName(id, it).toLowerCase().includes(q))).map(([id, it]) => {
+    const until = it.sale && it.sale.until ? new Date(it.sale.until - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 16) : '';
+    return `<tr data-id="${id}" class="${it.on ? '' : 'off'}"><td><label class="chk"><input type="checkbox" class="sa-on" ${it.on ? 'checked' : ''}></label> <b>${esc(itemName(id, it))}</b><div class="muted">${id} · ${KA.adm.sa.kinds[it.k] || it.k}${it.builtin ? '' : ' · ' + KA.adm.sa.own}</div></td>` +
+      `<td><input type="number" class="sa-coins" min="0" value="${it.coins}" style="width:70px"></td>` +
+      `<td><input type="number" class="sa-pct" min="0" max="90" value="${it.sale ? it.sale.pct : ''}" placeholder="%" style="width:55px"><input type="datetime-local" class="sa-until" value="${until}"></td>` +
+      `<td><input type="number" class="sa-stock" min="0" value="${it.stock ?? ''}" placeholder="∞" style="width:60px"><input type="number" class="sa-limit" min="1" value="${it.limit ?? ''}" placeholder="∞" style="width:55px"><input type="number" class="sa-shards" min="0" value="${it.shards ?? ''}" placeholder="💎" style="width:55px"></td>` +
+      `<td><button class="sa-save">${KA.adm.sa.save}</button><button class="secondary sa-del">${KA.adm.sa.del}</button></td></tr>`;
+  }).join('');
+}
+$('sa-cat').innerHTML = Object.entries(KA.adm.sa.cats).map(([k, n]) => `<option value="${k === 'all' ? '' : k}">${n}</option>`).join('');
+$('sa-search').oninput = renderShopAdm; $('sa-cat').onchange = renderShopAdm;
+$('sa-body').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-id]'); if (!tr) return; const id = tr.dataset.id, v = (c) => tr.querySelector(c).value;
+  if (e.target.closest('.sa-save')) send({ t: 'adm', a: 'shopSet', id, f: { coins: v('.sa-coins'), on: tr.querySelector('.sa-on').checked, stock: v('.sa-stock'), limit: v('.sa-limit'), shards: v('.sa-shards'), sale: { pct: v('.sa-pct'), until: v('.sa-until') ? new Date(v('.sa-until')).getTime() : 0 } } });
+  else if (e.target.closest('.sa-del')) { if (confirm(KA.adm.sa.delSure)) send({ t: 'adm', a: 'shopDel', id }); }
+});
+$('sa-ann').addEventListener('click', e => { const b = e.target.closest('[data-ann]'); if (b) send({ t: 'adm', a: 'annOk', id: +b.dataset.ann, ok: !!b.dataset.ok }); });
+$('sa-evmin-save').onclick = () => send({ t: 'adm', a: 'serverEvMin', min: +$('sa-evmin').value });
+$('sa-kind').innerHTML = Object.entries(KA.adm.sa.kinds).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+function saParams() {
+  const k = $('sa-kind').value, P = SA_PARAMS[k] || [];
+  $('sa-params').innerHTML = P.map(p => p === 'd' ? `<select data-p="d">${DECOS.map(d => `<option value="${d}">${KA.blds[d] || d}</option>`).join('')}</select>`
+    : p === 'fx' ? `<select data-p="fx">${['glow', 'smoke', 'petals', 'snow', 'dance', 'gold'].map(f => `<option value="${f}">${KA.shop.items['fx_' + f]}</option>`).join('')}</select>`
+    : p === 'ev' ? `<select data-p="ev">${(k === 'ev_own' ? ['festival', 'fair', 'raid'] : ['feast', 'show']).map(f => `<option value="${f}">${f}</option>`).join('')}</select>`
+    : `<input data-p="${p}" placeholder="${KA.adm.sa.p[p]}" ${p === 'c' ? 'type="color"' : 'type="number" style="width:70px"'}>`).join('');
+}
+$('sa-kind').onchange = saParams; saParams();
+$('sa-add').onclick = () => {
+  const f = { k: $('sa-kind').value, name: $('sa-name').value.trim(), desc: $('sa-desc').value.trim(), coins: $('sa-price').value, on: true };
+  $('sa-params').querySelectorAll('[data-p]').forEach(el => { if (el.value !== '') f[el.dataset.p] = el.value; });
+  send({ t: 'adm', a: 'shopSet', id: $('sa-id').value.trim(), f });
+};
+
+// ---------- Admin → ყუთები: box types, odds, power-ups, sources, gifts, history ----------
+const LA_KINDS = ['res', 'coins', 'shards', 'cosmetic', 'deco', 'card', 'box', 'pu', 'villagers', 'soldiers'];
+const LA_PU = ['gather', 'build', 'train', 'combat', 'instant', 'units', 'shield', 'scout'];
+function onLootAdm(m) {
+  S.adm.loot = m;
+  const tn = (id) => (m.types[id] && m.types[id].name) || KA.loot.types[id] || id;
+  $('la-types').innerHTML = Object.entries(m.types).map(([id, tp]) => `<div class="box-item tier-${tp.tier} ${tp.on ? '' : 'off'}"><img src="${boxArt(tp.look)}"><b>${esc(tn(id))}</b><span class="muted">${id} · ${KA.loot.tiers[tp.tier]} · ${tp.n}×${tp.pick ? ' ☝' : ''}${tp.dates ? ` · ${tp.dates.from}…${tp.dates.to}` : ''}</span><div><button data-le="${id}">${KA.adm.la.edit}</button><button class="secondary" data-lc="${id}">${KA.adm.la.copy}</button><button class="secondary" data-ld="${id}">✕</button></div></div>`).join('');
+  const opts = Object.keys(m.types).map(id => `<option value="${id}">${esc(tn(id))}</option>`).join('');
+  $('la-gift-type').innerHTML = opts;
+  $('la-gift-to').innerHTML = Object.entries(KA.adm.la.to).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+  $('la-pu').innerHTML = LA_PU.map(k => { const c = m.pu[k]; const has = (f) => f in c; return `<tr data-pu="${k}"><td>${t('loot.pu.' + k, { pct: c.pct || '' })}</td><td>${has('pct') ? `<input type="number" data-f="pct" value="${c.pct}" style="width:60px">` : ''}</td><td>${has('min') ? `<input type="number" data-f="min" value="${c.min}" style="width:60px">` : k === 'units' ? `👨‍🌾<input type="number" data-f="villagers" value="${c.villagers}" style="width:45px"> ⚔<input type="number" data-f="soldiers" value="${c.soldiers}" style="width:45px">` : k === 'instant' ? `<input type="number" data-f="n" value="${c.n}" style="width:45px">` : ''}</td><td>${has('cd') ? `<input type="number" data-f="cd" value="${c.cd}" style="width:60px">` : ''}</td><td>${has('stack') ? `<input type="checkbox" data-f="stack" ${c.stack ? 'checked' : ''}>` : ''}</td><td><button class="la-pu-save">✓</button></td></tr>`; }).join('');
+  const st = m.settings, L = KA.adm.la.set;
+  $('la-settings').innerHTML = `<div class="adm-row">${['inventory', 'pityN', 'dupeCoins', 'dupeShards', 'streakDays'].map(k => `<label>${L[k]} <input type="number" data-s="${k}" value="${st[k]}" style="width:60px"></label>`).join('')}</div>` +
+    `<div class="adm-row"><label>${L.pityTier} <select data-s="pityTier">${['c', 'r', 'e', 'l'].map(x => `<option value="${x}" ${st.pityTier === x ? 'selected' : ''}>${KA.loot.tiers[x]}</option>`).join('')}</select></label><label>${L.dupe} <select data-s="dupe"><option value="coins" ${st.dupe === 'coins' ? 'selected' : ''}>${KA.coin.name}</option><option value="shards" ${st.dupe === 'shards' ? 'selected' : ''}>${KA.shop.shards}</option></select></label><label>${L.streakBox} <select data-s="streakBox">${opts}</select></label></div>` +
+    `<p class="muted">${KA.adm.la.srcTitle}</p><div class="adm-row">${Object.keys(st.sources).map(k => `<label>${KA.loot.src[k]} <select data-src="${k}">${opts}</select></label>`).join('')}</div><button id="la-set-save">${KA.adm.la.save}</button>`;
+  $('la-settings').querySelector('[data-s="streakBox"]').value = st.streakBox;
+  $('la-settings').querySelectorAll('[data-src]').forEach(el => el.value = st.sources[el.dataset.src]);
+  $('la-set-save').onclick = () => { const f = { sources: {} }; $('la-settings').querySelectorAll('[data-s]').forEach(el => f[el.dataset.s] = el.value); $('la-settings').querySelectorAll('[data-src]').forEach(el => f.sources[el.dataset.src] = el.value); send({ t: 'adm', a: 'lootSettings', f }); };
+  $('la-log').innerHTML = m.log.slice().reverse().map(([at, who, what, type, extra]) => `<div><span class="muted">${new Date(at).toLocaleString('ka-GE')}</span> <b>${esc(who)}</b> ${KA.adm.la.logw[what] || what} <i>${esc(tn(type) || type)}</i> ${esc(String(extra || ''))}</div>`).join('');
+  if (S.adm.laEdit && m.types[S.adm.laEdit]) laEditor(S.adm.laEdit, false);
+}
+function laParam(k, r) {
+  const m = S.adm.loot;
+  if (k === 'res') return `<select data-r="r">${['all', 'f', 'w', 'g', 's'].map(x => `<option value="${x}" ${r.r === x ? 'selected' : ''}>${KA.loot.res[x]}</option>`).join('')}</select>`;
+  if (k === 'pu') return `<select data-r="pu">${LA_PU.map(x => `<option value="${x}" ${r.pu === x ? 'selected' : ''}>${t('loot.pu.' + x, { pct: '' })}</option>`).join('')}</select>`;
+  if (k === 'box') return `<select data-r="box">${Object.keys(m.types).map(x => `<option value="${x}" ${r.box === x ? 'selected' : ''}>${esc((m.types[x].name) || KA.loot.types[x] || x)}</option>`).join('')}</select>`;
+  if (k === 'deco') return `<select data-r="d"><option value="">${KA.adm.la.any}</option>${DECOS.map(x => `<option value="${x}" ${r.d === x ? 'selected' : ''}>${KA.blds[x] || x}</option>`).join('')}</select>`;
+  if (k === 'cosmetic') return `<select data-r="item"><option value="">${KA.adm.la.any}</option>${m.shop.filter(x => /^(skin|ban|col|fr|fx)_/.test(x)).map(x => `<option value="${x}" ${r.item === x ? 'selected' : ''}>${esc(itemName(x, (S.adm.shopItems || {})[x]))}</option>`).join('')}</select>`;
+  return '';
+}
+const laAmount = (k) => ['res', 'coins', 'shards', 'villagers', 'soldiers'].includes(k);
+function laEditor(id, fresh = true) {
+  const m = S.adm.loot, tp = m.types[id] || { look: 'wood', tier: 'c', n: 1, pick: false, on: true, rewards: [] }, A = KA.adm.la;
+  S.adm.laEdit = id; if (fresh || !S.adm.laRows) S.adm.laRows = JSON.parse(JSON.stringify(tp.rewards || []));
+  const rows = S.adm.laRows, sum = Math.round(rows.reduce((a, r) => a + (+r.w || 0), 0) * 100) / 100;
+  $('la-edit').innerHTML = `<div class="la-ed"><h3>${esc(tp.name || KA.loot.types[id] || id)} <span class="muted">(${id})</span></h3>
+    <div class="adm-row"><input id="le-name" placeholder="${A.name}" value="${esc(tp.name || '')}"><input id="le-desc" placeholder="${A.desc}" value="${esc(tp.desc || '')}"></div>
+    <div class="adm-row"><label>${A.look} <select id="le-look">${['wood', 'iron', 'silver', 'gold', 'royal'].map(x => `<option value="${x}" ${tp.look === x ? 'selected' : ''}>${KA.loot.looks[x]}</option>`).join('')}</select></label>
+    <label>${A.tier} <select id="le-tier">${['c', 'r', 'e', 'l'].map(x => `<option value="${x}" ${tp.tier === x ? 'selected' : ''}>${KA.loot.tiers[x]}</option>`).join('')}</select></label>
+    <label>${A.n} <input id="le-n" type="number" min="1" max="6" value="${tp.n}" style="width:50px"></label>
+    <label class="chk"><input id="le-pick" type="checkbox" ${tp.pick ? 'checked' : ''}> ${A.pick}</label><label class="chk"><input id="le-on" type="checkbox" ${tp.on ? 'checked' : ''}> ${A.on}</label>
+    <label>${A.dates} <input id="le-from" placeholder="12-25" value="${tp.dates ? tp.dates.from : ''}" style="width:60px">–<input id="le-to" placeholder="01-07" value="${tp.dates ? tp.dates.to : ''}" style="width:60px"></label></div>
+    <table class="adm-table la-rows"><thead><tr><th>${A.kind}</th><th>${A.param}</th><th>${A.min}</th><th>${A.max}</th><th>${A.tier}</th><th>${A.w}</th><th class="la-sim"></th><th></th></tr></thead><tbody>${rows.map((r, i) => `<tr data-i="${i}">
+      <td><select data-r="k">${LA_KINDS.map(k => `<option value="${k}" ${r.k === k ? 'selected' : ''}>${KA.loot.kinds[k]}</option>`).join('')}</select></td><td>${laParam(r.k, r)}</td>
+      <td>${laAmount(r.k) ? `<input type="number" data-r="min" value="${r.min ?? ''}" style="width:60px">` : ''}</td><td>${laAmount(r.k) ? `<input type="number" data-r="max" value="${r.max ?? ''}" style="width:60px">` : ''}</td>
+      <td><select data-r="tier">${['c', 'r', 'e', 'l'].map(x => `<option value="${x}" ${r.tier === x ? 'selected' : ''}>${KA.loot.tiers[x]}</option>`).join('')}</select></td>
+      <td><input type="number" data-r="w" step="0.1" min="0" max="100" value="${r.w}" style="width:65px"></td><td class="la-sim" data-sim="${i}"></td><td><button class="secondary la-rm">✕</button></td></tr>`).join('')}</tbody></table>
+    <div class="adm-row"><button id="le-add" class="secondary">${A.add}</button><b id="le-sum" class="${Math.abs(sum - 100) > 0.5 ? 'bad' : ''}">${t('adm.la.total', { n: sum })}</b><button id="le-norm" class="secondary">${A.norm}</button><button id="le-sim" class="secondary">${A.sim}</button></div>
+    <div class="adm-row"><button id="le-save">${A.save}</button><button id="le-close" class="secondary">${A.close}</button></div></div>`;
+  const tb = $('la-edit').querySelector('tbody');
+  tb.addEventListener('change', e => { const tr = e.target.closest('tr[data-i]'), el = e.target.closest('[data-r]'); if (!tr || !el) return; const r = rows[+tr.dataset.i]; r[el.dataset.r] = el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; if (el.dataset.r === 'k') laEditor(id, false); else { const s2 = Math.round(rows.reduce((a, x) => a + (+x.w || 0), 0) * 100) / 100; $('le-sum').textContent = t('adm.la.total', { n: s2 }); $('le-sum').className = Math.abs(s2 - 100) > 0.5 ? 'bad' : ''; } });
+  tb.addEventListener('click', e => { const tr = e.target.closest('tr[data-i]'); if (tr && e.target.closest('.la-rm')) { rows.splice(+tr.dataset.i, 1); laEditor(id, false); } });
+  $('le-add').onclick = () => { rows.push({ k: 'res', r: 'all', min: 100, max: 200, tier: 'c', w: 0 }); laEditor(id, false); };
+  $('le-norm').onclick = () => { const s2 = rows.reduce((a, r) => a + (+r.w || 0), 0); if (!s2) return; let acc = 0; rows.forEach((r, i) => { r.w = i === rows.length - 1 ? Math.round((100 - acc) * 100) / 100 : Math.round(r.w / s2 * 10000) / 100; acc += r.w; }); laEditor(id, false); };
+  $('le-sim').onclick = () => send({ t: 'adm', a: 'lootSim', id, n: 1000 });
+  $('le-close').onclick = () => { S.adm.laEdit = null; $('la-edit').innerHTML = ''; };
+  $('le-save').onclick = () => {
+    const f = { name: $('le-name').value.trim(), desc: $('le-desc').value.trim(), look: $('le-look').value, tier: $('le-tier').value, n: +$('le-n').value, pick: $('le-pick').checked, on: $('le-on').checked, rewards: rows };
+    f.dates = $('le-from').value && $('le-to').value ? { from: $('le-from').value.trim(), to: $('le-to').value.trim() } : null;
+    send({ t: 'adm', a: 'lootSet', id, f }); S.adm.laRows = null;
+  };
+}
+function onLootSim(m) {
+  if (S.adm.laEdit !== m.id) return;
+  $('la-edit').querySelectorAll('th.la-sim').forEach(th => th.textContent = t('adm.la.simRes', { n: m.n }));
+  $('la-edit').querySelectorAll('[data-sim]').forEach(td => td.textContent = (m.pct[+td.dataset.sim] ?? 0) + '%');
+}
+$('la-types').addEventListener('click', e => {
+  const ed = e.target.closest('[data-le]'), cp = e.target.closest('[data-lc]'), dl = e.target.closest('[data-ld]');
+  if (ed) laEditor(ed.dataset.le);
+  if (cp) { const nid = prompt(KA.adm.la.newId, cp.dataset.lc + '_2'); if (!nid) return; const name = prompt(KA.adm.la.copyName, '') || nid; send({ t: 'adm', a: 'lootCopy', from: cp.dataset.lc, id: nid, name }); }
+  if (dl && confirm(KA.adm.la.delSure)) send({ t: 'adm', a: 'lootDel', id: dl.dataset.ld });
+});
+$('la-new').onclick = () => { const id = prompt(KA.adm.la.newId, ''); if (!id) return; S.adm.laRows = [{ k: 'res', r: 'all', min: 100, max: 200, tier: 'c', w: 100 }]; S.adm.loot.types[id] = S.adm.loot.types[id] || { look: 'wood', tier: 'c', n: 1, pick: false, on: true, rewards: S.adm.laRows }; laEditor(id, false); };
+$('la-pu').addEventListener('click', e => { const tr = e.target.closest('tr[data-pu]'); if (!tr || !e.target.closest('.la-pu-save')) return; const f = {}; tr.querySelectorAll('[data-f]').forEach(el => f[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value); send({ t: 'adm', a: 'lootPu', k: tr.dataset.pu, f }); });
+$('la-gift-go').onclick = () => { const to = $('la-gift-to').value; if ((to === 'player' || to === 'team') && !admPid()) return; send({ t: 'adm', a: 'lootGift', type: $('la-gift-type').value, to, pid: admPid() || 0 }); };
 
 // ---------- Admin → თარგმანი: the admin's own texts (saved on the server, survive every update) ----------
 const PHRE = /\{[A-Za-z0-9_]+\}/g;
@@ -1535,6 +1727,8 @@ function drawMinimap() {
   });
   const now = performance.now();
   S.pings = S.pings.filter(p => now - p.t < 4000);
+  { const seen = new Set(), b = S.mm.b || []; // own flags on the minimap (shop item)
+    for (let i = 0; i < b.length; i += 3) { const o = S.players.get(b[i + 2]); if (!o || !o.look || !o.look.mm || seen.has(o.id)) continue; seen.add(o.id); const [x, y] = mmPt(b[i], b[i + 1]); mmG.strokeStyle = '#000'; mmG.lineWidth = 1; mmG.beginPath(); mmG.moveTo(x, y); mmG.lineTo(x, y - 9); mmG.stroke(); mmG.fillStyle = o.color; mmG.fillRect(x, y - 9, 7, 5); mmG.strokeRect(x, y - 9, 7, 5); } }
   if (S.invSpots) for (const [sx, sy] of S.invSpots) { const [x, y] = mmPt(sx, sy); mmG.fillStyle = '#ff3030'; mmG.strokeStyle = '#000'; mmG.lineWidth = 1; mmG.beginPath(); mmG.moveTo(x, y - 5); mmG.lineTo(x + 4, y + 3); mmG.lineTo(x - 4, y + 3); mmG.closePath(); mmG.fill(); mmG.stroke(); }
   for (const p of S.pings) { const [x, y] = mmPt(p.x, p.y); mmG.strokeStyle = `rgba(255,60,60,${1 - (now - p.t) / 4000})`; mmG.lineWidth = 2; mmG.beginPath(); mmG.arc(x, y, 4 + ((now - p.t) / 120) % 10, 0, 7); mmG.stroke(); }
   const cs = [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]].map(([x, y]) => mmPt(...screenToTile(x, y)));
@@ -1719,11 +1913,20 @@ function draw(now) {
   for (const o of objs) {
     if (o.s) g.drawImage(o.s.cv, o.x - o.s.ax, o.y - o.s.ay);
     else if (o.ghost) { g.globalAlpha = 0.55; R.drawBuilding(g, { type: S.build, x: o.ghost.x, y: o.ghost.y, size: o.ghost.s, progress: 100, links: o.ghost.links }, colorOf(S.me), false); g.globalAlpha = 1; }
-    else if (o.e.k === 'u') R.drawUnitFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id));
+    else if (o.e.k === 'u') { const hop = o.e.danceUntil > now ? Math.abs(Math.sin(now / 110 + o.e.id)) * 7 : 0; if (hop) g.translate(0, -hop); R.drawUnitFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id)); if (hop) g.translate(0, hop); }
     else R.drawBuildingFast(g, o.e, colorOf(o.e.owner), S.sel.has(o.e.id), (S.players.get(o.e.owner) || {}).look);
   }
   // hp bars
   drawFog(g);
+  for (const e of S.ents.values()) { // shop effects over town halls: glow, coloured smoke, petals, snow; the town's name
+    if (e.k !== 'b' || e.type !== 'tc' || e.progress < 100) continue;
+    const o = S.players.get(e.owner); if (!o || !o.look) continue;
+    const L = o.look, [bx, by] = iso(e.x + 1.5, e.y + 1.5), tt = now / 1000;
+    if (L.fx.has('glow')) { const gr = g.createRadialGradient(bx, by - 50, 10, bx, by - 50, 95); gr.addColorStop(0, `rgba(255,220,120,${0.32 + Math.sin(tt * 2) * 0.08})`); gr.addColorStop(1, 'rgba(255,220,120,0)'); g.fillStyle = gr; g.beginPath(); g.ellipse(bx, by - 50, 95, 70, 0, 0, 7); g.fill(); }
+    if (L.fx.has('smoke')) for (let k = 0; k < 5; k++) { const ph = (tt * 0.25 + k / 5) % 1; g.fillStyle = o.color; g.globalAlpha = 0.45 * (1 - ph); g.beginPath(); g.arc(bx + 14 + Math.sin(tt + k) * 6 + ph * 10, by - 100 - ph * 70, 5 + ph * 12, 0, 7); g.fill(); } g.globalAlpha = 1;
+    if (L.fx.has('petals') || L.fx.has('snow')) { const sn = L.fx.has('snow') && !L.fx.has('petals'); for (let k = 0; k < 26; k++) { const ph = (tt * 0.12 + hash(k, e.id) ) % 1, px = bx + (hash(e.id, k) - 0.5) * 220 + Math.sin(tt * 1.5 + k) * 8, py = by - 160 + ph * 190; g.fillStyle = sn ? 'rgba(255,255,255,0.85)' : k % 2 ? 'rgba(240,120,150,0.85)' : 'rgba(255,170,190,0.85)'; g.beginPath(); sn ? g.arc(px, py, 1.8, 0, 7) : g.ellipse(px, py, 2.6, 1.4, tt * 2 + k, 0, 7); g.fill(); } }
+    if (L.town) { g.font = '700 13px "Noto Serif Georgian", serif'; g.textAlign = 'center'; const w = g.measureText(L.town).width + 14; g.fillStyle = 'rgba(30,20,10,0.7)'; g.fillRect(bx - w / 2, by + 8, w, 18); g.fillStyle = L.nc || '#ffe9b0'; g.fillText(L.town, bx, by + 22); }
+  }
   for (const e of S.ents.values()) { // 🕊 white pigeon circles a protected town hall
     if (e.k !== 'b' || e.type !== 'tc' || e.progress < 100) continue;
     const o = S.players.get(e.owner); if (!o || !o.protEnd || o.protEnd < now) continue;
@@ -1767,9 +1970,28 @@ function draw(now) {
     g.fillStyle = '#f4ead0'; g.fillText(c.name, x, y - 48);
   });
   // effects
-  S.fx = S.fx.filter(f => now - f.t < f.d);
+  S.fx = S.fx.filter(f => now - f.t < f.d || f.t > now);
   for (const f of S.fx) {
     const p = (now - f.t) / f.d;
+    if (p < 0) continue;
+    if (f.k === 'firework') { // rocket up, then a burst of sparks
+      const [sx, sy] = iso(f.x, f.y), top = sy - 150 - (f.x * 7 % 40);
+      if (p < 0.3) { const q = p / 0.3; g.fillStyle = '#fff3c0'; g.fillRect(sx - 1, sy - 20 - (sy - 20 - top) * q, 2, 6); }
+      else { const q = (p - 0.3) / 0.7; for (let k = 0; k < 18; k++) { const a = k / 18 * 6.283, r = 10 + q * 48; g.fillStyle = f.c; g.globalAlpha = 1 - q; g.beginPath(); g.arc(sx + Math.cos(a) * r, top + Math.sin(a) * r + q * q * 30, 2.2, 0, 7); g.fill(); } g.globalAlpha = 1; }
+      continue;
+    }
+    if (f.k === 'dragon') { // the show: a dragon flies across the sky, breathing fire
+      const x = f.ax + (f.bx - f.ax) * p, y = f.ay + (f.by - f.ay) * p + Math.sin(p * 12) * 14, fl = Math.sin(now / 120) * 18, sc = 1.6;
+      g.save(); g.translate(x, y); g.scale(sc, sc);
+      g.fillStyle = '#2f7a3a'; g.beginPath(); g.ellipse(0, 0, 30, 10, 0, 0, 7); g.fill();                                   // body
+      g.beginPath(); g.moveTo(-28, 0); g.quadraticCurveTo(-55, 8, -70, -4); g.lineTo(-60, 2); g.quadraticCurveTo(-45, 6, -28, 4); g.fill(); // tail
+      g.beginPath(); g.moveTo(26, -4); g.quadraticCurveTo(40, -14, 50, -10); g.lineTo(54, -4); g.lineTo(42, -2); g.closePath(); g.fill(); // head
+      g.fillStyle = '#4fa858'; g.beginPath(); g.moveTo(-6, -4); g.lineTo(-30, -34 - fl); g.lineTo(4, -12); g.closePath(); g.fill(); g.beginPath(); g.moveTo(6, -4); g.lineTo(-8, -40 - fl); g.lineTo(18, -10); g.closePath(); g.fill(); // wings
+      g.fillStyle = '#ffd040'; g.beginPath(); g.arc(46, -10, 1.6, 0, 7); g.fill();
+      if (Math.sin(now / 400) > 0.3) { for (let k = 0; k < 8; k++) { g.fillStyle = k % 2 ? 'rgba(255,200,60,0.8)' : 'rgba(255,90,30,0.75)'; g.beginPath(); g.arc(58 + k * 6, -4 + Math.sin(k + now / 60) * 3, 3 + k * 0.8, 0, 7); g.fill(); } }
+      g.restore(); continue;
+    }
+    if (f.k === 'gold') { const [sx, sy] = iso(f.x, f.y); for (let k = 0; k < 14; k++) { const a = k * 2.4, r = 8 + p * 40; g.fillStyle = `rgba(255,${200 + (k % 3) * 20},80,${1 - p})`; g.fillRect(sx + Math.cos(a) * r, sy - 20 - p * 40 + Math.sin(a) * r * 0.5, 3, 3); } continue; }
     if (f.k === 'bolt') {
       const [sx, sy] = iso(f.x, f.y); g.strokeStyle = `rgba(255,255,220,${1 - p})`; g.lineWidth = 4; g.beginPath(); g.moveTo(sx + 30, sy - 420);
       for (let k = 1; k <= 8; k++) g.lineTo(sx + (k === 8 ? 0 : Math.sin(k * 7.3 + f.t) * 22), sy - 420 + k * 52.5); g.stroke();
@@ -1867,23 +2089,67 @@ function openTeam() {
   $('tm-invite').onclick = () => { send({ t: 'invite', name: $('tm-name').value }); $('tm-name').value = ''; };
   if ($('tm-leave')) $('tm-leave').onclick = () => { send({ t: 'teamLeave' }); setTimeout(openTeam, 600); };
 }
-function openBoxes() {
-  openDlg('boxdlg'); $('btn-gift').classList.remove('hot');
-  $('box-body').innerHTML = `<p>${KA.boxAdSoon}</p><button id="box-watch" class="primary">${KA.boxWatch}</button>`;
-  $('box-watch').onclick = () => {
-    // Rewarded-ad hook: when an ad network is approved, show the ad here and send boxOpen when it completes.
-    $('box-watch').disabled = true; send({ t: 'boxOpen' });
-  };
+// chat stickers (shop item): a button next to the chat input
+$('sticker-btn').onclick = () => { const p2 = $('sticker-pop'); p2.innerHTML = STICKERS.map((x, i) => `<button data-s="${i}">${x}</button>`).join(''); p2.classList.toggle('hidden'); };
+$('sticker-pop').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; const text = `:s${b.dataset.s}:`; if (S.chatCh === 'pm') { if (S.pmWith) send({ t: 'chat', ch: 'pm', to: S.pmWith, text }); } else send({ t: 'chat', ch: S.chatCh, text }); $('sticker-pop').classList.add('hidden'); });
+// ---------- gift boxes: today's free box + the box inventory (boxes are earned, never sold) ----------
+const BOX_COL = { wood: ['#8a5a30', '#5a3a1e'], iron: ['#6a6f78', '#3e4248'], silver: ['#c8d0d8', '#8a929a'], gold: ['#f0c848', '#a8801a'], royal: ['#9a4ad8', '#5a2a88'] };
+function boxArt(look = 'wood') {
+  const key = 'box_' + look; if (shopArtCache.has(key)) return shopArtCache.get(key);
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), [a, b] = BOX_COL[look] || BOX_COL.wood;
+  g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(32, 56, 24, 5, 0, 0, 7); g.fill();
+  g.fillStyle = b; g.fillRect(10, 28, 44, 26); g.fillStyle = a; g.fillRect(10, 28, 44, 6);
+  g.fillStyle = a; g.beginPath(); g.moveTo(8, 30); g.quadraticCurveTo(32, 6, 56, 30); g.closePath(); g.fill();
+  g.fillStyle = '#e8c043'; g.fillRect(29, 24, 6, 30); g.fillRect(8, 29, 48, 3); g.fillStyle = '#3a2a10'; g.fillRect(30, 34, 4, 5);
+  if (look === 'gold' || look === 'royal') { g.fillStyle = '#fff6c0'; for (const [x, y] of [[18, 20], [46, 16], [40, 44]]) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); } }
+  const u = c.toDataURL(); shopArtCache.set(key, u); return u;
 }
-function renderBoxes() {
-  $('box-body').innerHTML = `<p>${KA.boxPick} · ${KA.boxLeft} ${S.boxLeft}</p><div class="boxes">${[0, 1, 2].map(i => `<button data-i="${i}"><img src="${art('gift')}">?</button>`).join('')}</div>`;
+const boxName = (t) => (S.shop && S.shop.loot && S.shop.loot[t] && S.shop.loot[t].name) || KA.loot.types[t] || t;
+const REWARD_EMO = { res: '📦', coins: '🪙', shards: '💎', cosmetic: '🎨', deco: '🏛️', card: '🃏', box: '🎁', pu: '⚡', villagers: '👨‍🌾', soldiers: '⚔️' };
+function rewardText(r) {
+  if (r.k === 'res') return `${r.n} ${KA.loot.res[r.r] || ''}`;
+  if (r.k === 'coins') return KA.boxRewards.coins.replace('{n}', r.n) + (r.dupe ? '' : '');
+  if (r.k === 'shards') return `${r.n} 💎 ${KA.shop.shards}`;
+  if (r.k === 'villagers' || r.k === 'soldiers') return KA.boxRewards[r.k].replace('{n}', r.n);
+  if (r.k === 'deco') return KA.boxRewards.deco.replace('{d}', KA.blds[r.d] || r.d || '');
+  if (r.k === 'card') return KA.loot.kinds.card;
+  if (r.k === 'box') return `${KA.loot.kinds.box}: ${boxName(r.box)}` + (r.lost ? ` (${KA.loot.lost})` : '');
+  if (r.k === 'pu') return t('loot.pu.' + r.pu, { pct: r.pct || '' }).replace(/\s*\+%/, '') + (r.min ? ` · ${r.min} ${KA.mins}` : '');
+  if (r.k === 'cosmetic') return itemName(r.item, S.shop && S.shop.cat && S.shop.cat[r.item]) + (r.dupe ? ' — ' + t('loot.dupe', { n: r.n, w: r.dupe === 'shards' ? '💎' : KA.coin.name }) : '');
+  return r.k;
+}
+function openBoxes() { openDlg('boxdlg'); $('btn-gift').classList.remove('hot'); S.boxView = 'list'; send({ t: 'me' }); renderBoxInv(); }
+function renderBoxInv() {
+  if ($('boxdlg').classList.contains('hidden') || S.boxView !== 'list') return;
+  const me = S.shop; if (!me || !me.loot) { $('box-body').innerHTML = '<p class="muted">…</p>'; return; }
+  if (me.pending) { S.boxLeft = 0; renderBoxes(me.pending, me.pendingT); return; }
+  let h = `<div class="box-top">${me.daily > 0 ? `<button id="box-daily" class="primary"><img src="${boxArt(me.loot.daily ? me.loot.daily.look : 'wood')}"> ${KA.loot.daily} · ${t('loot.dailyLeft', { n: me.daily })}</button>` : `<span class="muted">${t('loot.dailyLeft', { n: 0 })}</span>`}` +
+    `<span class="muted">${t('loot.streak', { n: me.streak })} · ${t('loot.pity', { n: Math.max(1, (me.pityN || 10) - me.pity) })}</span></div>`;
+  h += `<h3>${t('loot.inv', { n: me.boxes.length })}</h3>`;
+  h += me.boxes.length ? `<div class="box-inv">${me.boxes.map(([bt, src], i) => { const L = me.loot[bt] || {}; return `<div class="box-item tier-${L.tier || 'c'}"><img src="${boxArt(L.look)}"><b>${esc(boxName(bt))}</b><span class="muted">${KA.loot.tiers[L.tier || 'c']} · ${KA.loot.src[src] || src}</span><div><button data-open="${i}">${KA.loot.open}</button><button data-odds="${bt}" class="secondary" title="${KA.loot.odds}">ⓘ</button></div></div>`; }).join('')}</div>` : `<p class="muted">${KA.loot.empty}</p>`;
+  h += `<p class="muted">${KA.loot.never}</p>`;
+  $('box-body').innerHTML = h;
+  if ($('box-daily')) $('box-daily').onclick = () => { $('box-daily').disabled = true; sfx('click'); S.boxView = 'open'; send({ t: 'boxOpen' }); };
+  $('box-body').querySelectorAll('[data-open]').forEach(b => b.onclick = () => { sfx('click'); S.boxView = 'open'; b.disabled = true; send({ t: 'boxOpen', i: +b.dataset.open }); });
+  $('box-body').querySelectorAll('[data-odds]').forEach(b => b.onclick = () => showOdds(b.dataset.odds));
+}
+function showOdds(bt) {
+  const L = S.shop.loot[bt]; if (!L) return;
+  const rows = L.odds.map(([k, w, tier, par, mn, mx]) => `<tr class="tier-${tier}"><td>${REWARD_EMO[k] || ''} ${KA.loot.kinds[k]}${k === 'pu' ? ': ' + t('loot.pu.' + par, { pct: '' }).replace(/\s*\+%/, '') : k === 'res' ? ': ' + (KA.loot.res[par] || '') : k === 'deco' && par ? ': ' + (KA.blds[par] || par) : k === 'box' ? ': ' + boxName(par) : k === 'cosmetic' && par ? ': ' + itemName(par, S.shop.cat[par]) : ''}${mn != null && mx != null && (mn || mx) ? ` (${mn}${mx !== mn ? '–' + mx : ''})` : ''}</td><td>${KA.loot.tiers[tier]}</td><td><b>${w}%</b></td></tr>`).join('');
+  $('box-body').innerHTML = `<h3>${t('loot.oddsTitle', { b: esc(boxName(bt)) })}</h3><p class="muted">${L.n} × ${L.pick ? KA.loot.pick : ''}</p><table class="odds">${rows}</table><button id="odds-back" class="secondary">${KA.shop.back}</button>`;
+  $('odds-back').onclick = () => { S.boxView = 'list'; renderBoxInv(); };
+}
+function renderBoxes(n = 3, bt = '') { // a box where you pick one of the hidden rewards
+  S.boxView = 'pick';
+  $('box-body').innerHTML = `<p>${esc(boxName(bt))} — ${KA.loot.pick}</p><div class="boxes">${Array.from({ length: n }, (_, i) => `<button data-i="${i}"><img src="${art('gift')}">?</button>`).join('')}</div>`;
   $('box-body').querySelectorAll('.boxes button').forEach(b => b.onclick = () => { sfx('click'); $('box-body').querySelectorAll('.boxes button').forEach(x => x.disabled = true); send({ t: 'boxPick', i: +b.dataset.i }); });
 }
-const rewardText = (r) => r.k === 'res' ? KA.boxRewards.res : r.k === 'deco' ? KA.boxRewards.deco.replace('{d}', KA.blds[r.d] || '') : KA.boxRewards[r.k].replace('{n}', r.n);
 function showBoxResult(m) {
-  sfx('chest');
-  $('box-body').querySelectorAll('.boxes button').forEach((b, i) => { b.classList.add(i === m.picked ? 'picked' : 'other'); const k = m.all[i].k; b.innerHTML = `<img src="${k === 'deco' ? icon(m.all[i].d) : k === 'coins' ? coinArt() : art(k === 'res' ? 'g' : k === 'building' ? 'lhouse' : k === 'soldiers' ? 'atk' : k === 'shield' ? 'shield' : 'pop')}">${rewardText(m.all[i])}`; });
-  toast(rewardText(m.all[m.picked]), 'big');
+  sfx('chest'); S.boxView = 'result';
+  const card = (r, i) => `<button class="${m.picked < 0 || i === m.picked ? 'picked' : 'other'} tier-${r.tier || 'c'}" disabled><span class="emo">${r.k === 'deco' ? `<img src="${decoIcon(r.d)}">` : r.k === 'coins' ? `<img src="${coinArt()}">` : REWARD_EMO[r.k] || '🎁'}</span>${esc(rewardText(r))}</button>`;
+  $('box-body').innerHTML = `<p><b>${esc(boxName(m.bt))}</b></p><div class="boxes">${m.all.map(card).join('')}</div><button id="box-back" class="primary">${KA.shop.back}</button>`;
+  $('box-back').onclick = () => { S.boxView = 'list'; send({ t: 'me' }); renderBoxInv(); };
+  toast(m.picked >= 0 ? rewardText(m.all[m.picked]) : m.all.map(rewardText).join(' · '), 'big');
 }
 function showCards(offer) {
   S.cardShown = true; openDlg('carddlg'); sfx('research');

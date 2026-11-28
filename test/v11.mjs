@@ -41,8 +41,8 @@ ok(p.decoTokens && p.decoTokens.d_roses === 1, 'gift box gave a free decoration'
 ok(g.cmdSuggest(p, 'idea', 'მეტი ნავის სახეობა დაამატეთ').ack === 'sugg', 'suggestion sent');
 const fan = g.addPlayer('fan', 'u'); g.spawnPlayer(fan, 'kakheti');
 ok(g.suggFor(fan).pub.length === 0, 'new ideas are not public yet');
-const boxes0 = p.bonusBoxes || 0; g.suggSet(1, 'planned'); g.cmdLike(fan, 1);
-ok(g.suggFor(fan).pub[0].likes === 1 && (p.bonusBoxes || 0) === boxes0 + 1, 'approved idea is public, liked, author got a gift box');
+const boxes0 = (p.bonusBoxes || 0) + (p.boxes || []).length; g.suggSet(1, 'planned'); g.cmdLike(fan, 1);
+ok(g.suggFor(fan).pub[0].likes === 1 && (p.bonusBoxes || 0) + (p.boxes || []).length === boxes0 + 1, 'approved idea is public, liked, author got a gift box');
 // attack-move
 const sw = g.createUnit(p, 'swordsman', tc.x + 4, tc.y + 4);
 g.cmdAttackMove(p, [sw.id], tc.x + 12, tc.y + 4);

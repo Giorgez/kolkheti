@@ -10,6 +10,8 @@ import { TECH_LIST, UNITS } from './defs.js';
 import { W, H, CITIES, REGIONS } from './map.js';
 import { Texts } from './texts.js';
 import { Sounds, MAX_BYTES } from './sounds.js';
+import { Shop } from './shop.js';
+import { Loot } from './loot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 8080;
@@ -17,7 +19,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '1.2';
+const VERSION = '1.3';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -42,7 +44,7 @@ import { RULES } from './defs.js';
 if (process.env.DEV_RICH) RULES.startRes = { f: 9999, w: 9999, g: 9999, s: 9999 }; // testing only
 // admin settings (survive updates): server/data/settings.json, previous version kept as settings.bak.json
 const SETTINGS_FILE = path.join(DATA, 'settings.json');
-const SETTINGS_DEFAULT = { autoWeather: false, donateUrl: 'https://www.kisa.ge/donate/ezpz' };
+const SETTINGS_DEFAULT = { autoWeather: false, donateUrl: 'https://www.kisa.ge/donate/ezpz', serverEvMin: 60 };
 let SETTINGS = { ...SETTINGS_DEFAULT };
 try { SETTINGS = { ...SETTINGS_DEFAULT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch { }
 function saveSettings() {
@@ -52,6 +54,8 @@ const game = new Game();
 game.settings = SETTINGS;
 const TEXTS = await new Texts(DATA).load(); // the admin's own texts (Admin → თარგმანი)
 const SOUNDS = new Sounds(DATA, CLIENT); // the admin's own recordings (Admin → ხმები)
+const SHOP = new Shop(DATA); game.shop = SHOP;   // coin shop (Admin → მაღაზია)
+const LOOT = new Loot(DATA); game.loot = LOOT;   // loot boxes (Admin → ყუთები)
 if (fs.existsSync(WORLD_FILE)) {
   try { game.load(JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8'))); console.log('world loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
   catch (e) { console.error('could not load world, starting fresh', e); }
@@ -72,6 +76,7 @@ ensureAdmin();
 const reserved = (n) => /ადმინ|admin/i.test(n); // text-ok: blocks look-alike admin names
 
 function save() {
+  if (LOOT._dirty) { LOOT._dirty = false; LOOT.saveLog(); }
   const tmp = WORLD_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(game.serialize()));
   fs.renameSync(tmp, WORLD_FILE);
@@ -250,7 +255,7 @@ async function handle(c, m) {
     }
     if (p.banned) return send(c.ws, { t: 'err', e: 'banned' });
     for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
-    c.p = p; p.online = true;
+    c.p = p; p.online = true; game.dailyLogin(p);
     if (p.defeated && !game.spawnPlayer(p, String(m.region || ''))) return send(c.ws, { t: 'err', e: 'full' });
     send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
@@ -280,7 +285,7 @@ async function handle(c, m) {
     case 'truce': reply(c, game.cmdTruce(p, m.id | 0)); break;
     case 'equip': reply(c, game.cmdEquip(p, String(m.kind || ''), m.item ? String(m.item) : null)); sendMe(c, p); break;
     case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); sendMe(c, p); break;
-    case 'buy': reply(c, game.cmdBuy(p, String(m.item || ''))); sendMe(c, p); break;
+    case 'buy': reply(c, game.cmdBuy(p, String(m.item || ''), String(m.arg || '').slice(0, 200), !!m.shards)); sendMe(c, p); break;
     case 'ad': reply(c, game.cmdAd(p)); break;
     case 'sugg': reply(c, game.cmdSuggest(p, String(m.kind || ''), m.text)); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'suggList': send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
@@ -308,8 +313,10 @@ async function handle(c, m) {
     case 'acceptOffer': { const r = game.cmdAcceptOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
     case 'cancelOffer': { const r = game.cmdCancelOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
     case 'mkt': send(c.ws, { t: 'mkt', ...game.marketView() }); break;
-    case 'boxOpen': { const r = game.cmdBoxOpen(p); if (r.err) reply(c, r); else send(c.ws, { t: 'box', ...r }); break; }
-    case 'boxPick': { const r = game.cmdBoxPick(p, m.i | 0); if (r) send(c.ws, { t: 'boxResult', ...r.boxResult }); break; }
+    case 'boxOpen': { const r = game.cmdBoxOpen(p, m.i == null ? -1 : m.i | 0); if (r.err) reply(c, r); else if (r.boxResult) send(c.ws, { t: 'boxResult', ...r.boxResult }); else send(c.ws, { t: 'box', ...r }); sendMe(c, p); break; }
+    case 'boxPick': { const r = game.cmdBoxPick(p, m.i | 0); if (r) send(c.ws, { t: 'boxResult', ...r.boxResult }); sendMe(c, p); break; }
+    case 'fireworks': reply(c, game.cmdFireworks(p)); sendMe(c, p); break;
+    case 'instant': reply(c, game.cmdInstant(p, m.id | 0)); break;
     case 'cancel': game.cmdCancel(p, m.id | 0); break;
     case 'rally': game.cmdSetRally(p, m.id | 0, +m.x, +m.y); break;
     case 'sign': game.cmdSign(p, m.id | 0, m.text); break;
@@ -321,7 +328,8 @@ async function handle(c, m) {
       if (!text || Date.now() - (c.lastChat || 0) < 1000) break;
       c.lastChat = Date.now();
       const ch = m.ch === 'team' || m.ch === 'pm' ? m.ch : 'all';
-      const msg = { t: 'chat', from: p.name, color: p.color, text, pid: p.id, ch };
+      const msg = { t: 'chat', from: p.name, color: p.color, text, pid: p.id, ch, nc: p.nameCol || undefined };
+      { const sm = /^:s(\d{1,2}):$/.exec(text); if (sm) { if (!(p.owned || []).includes('stickers')) { send(c.ws, { t: 'r', err: 'notOwned' }); break; } msg.sticker = +sm[1]; } }
       if (ch === 'team') { // only your team (allied players)
         if (!p.team) { send(c.ws, { t: 'r', err: 'noTeam' }); break; }
         for (const o of clients) if (o.p && o.p.team === p.team) send(o.ws, msg);
@@ -341,7 +349,23 @@ async function handle(c, m) {
 }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
-function sendMe(c, p) { send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, donateUrl: SETTINGS.donateUrl }); }
+// active power-ups and own events for the top bar: [kind, seconds left, percent]
+function puView(p) {
+  const now = Date.now(), out = [];
+  for (const [k, a] of Object.entries(p.pu || {})) if (a.until > now) out.push([k, Math.round((a.until - now) / 1000), a.pct]);
+  if ((p.festUntil || 0) > now) out.push(['fest', Math.round((p.festUntil - now) / 1000), p.festPct]);
+  if ((p.fairUntil || 0) > now) out.push(['fair', Math.round((p.fairUntil - now) / 1000), p.fairPct]);
+  if (game.feast && game.feast.until > now) out.push(['feast', Math.round((game.feast.until - now) / 1000), game.feast.pct]);
+  if (p.shieldWait) out.push(['shieldWait', 0, p.shieldWait]);
+  if (p.raid) out.push(['raid', Math.round((p.raid.until - now) / 1000), p.raid.ids.filter(id => game.ents.has(id)).length]);
+  return out;
+}
+function sendMe(c, p) {
+  send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, donateUrl: SETTINGS.donateUrl,
+    cat: SHOP.pub(), shards: p.shards || 0, bought: p.bought || {}, nameCol: p.nameCol || null, fw: p.fireworks || 0, decoExtra: p.decoExtra || 0, townName: p.townName || '',
+    boxes: (p.boxes || []).map(b => [b.t, b.src, b.at]), daily: game.dailyLeft(p), pending: p.boxPending ? p.boxPending.list.length : 0, pendingT: p.boxPending ? p.boxPending.t : '', loot: LOOT.pub(), streak: p.streak || 0, pity: (p.pity || {}).n || 0, pityN: LOOT.settings.pityN,
+    serverEvLeft: Math.max(0, (game.serverEvAt || 0) + SETTINGS.serverEvMin * 60e3 - Date.now()) });
+}
 // Admin → ხმები upload: POST /admin/sound?kind=sfx&slot=chop&name=file.mp3, body = the file, header x-token = the admin's session
 function soundUpload(url, req, res) {
   const done = (code, o) => { if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); } };
@@ -384,6 +408,34 @@ function adminCmd(c, p, m) {
     case 'reqs': send(c.ws, { t: 'reqs', list: [...game.players.values()].filter(q => q.shopReq).map(q => [q.id, q.name, q.shopReq.item, q.shopReq.at]) }); break;
     case 'weather': if (game.setWeather(String(m.k), Math.max(0, Math.min(1440, +m.min || 0)), true)) ok('weather'); break;
     case 'autoWeather': SETTINGS.autoWeather = !!m.on; saveSettings(); if (!SETTINGS.autoWeather && game.wx.until && !game.wx.forced) game.setWeather('clear', 0); ok('weather'); break;
+    // ---- Admin → მაღაზია (items) and ყუთები (loot boxes)
+    case 'shopList': send(c.ws, { t: 'shopAdm', items: SHOP.all, ann: game.annQueue || [], serverEvMin: SETTINGS.serverEvMin }); break;
+    case 'shopSet': case 'shopDel': {
+      const r = m.a === 'shopSet' ? SHOP.upsert(m.id, m.f || {}) : SHOP.remove(String(m.id || ''));
+      if (r.err) send(c.ws, { t: 'r', err: r.err }); else ok('saved');
+      send(c.ws, { t: 'shopAdm', items: SHOP.all, ann: game.annQueue || [], serverEvMin: SETTINGS.serverEvMin }); break;
+    }
+    case 'serverEvMin': SETTINGS.serverEvMin = Math.max(0, Math.min(1440, m.min | 0)); saveSettings(); ok('saved'); break;
+    case 'annOk': if (game.annDecide(m.id | 0, !!m.ok)) ok('saved'); send(c.ws, { t: 'shopAdm', items: SHOP.all, ann: game.annQueue || [], serverEvMin: SETTINGS.serverEvMin }); break;
+    case 'lootList': send(c.ws, { t: 'lootAdm', types: LOOT.types, pu: LOOT.pu, settings: LOOT.settings, log: LOOT.log.slice(-200), shop: Object.keys(SHOP.all) }); break;
+    case 'lootSet': case 'lootDel': case 'lootPu': case 'lootSettings': case 'lootCopy': {
+      let r;
+      if (m.a === 'lootSet') r = LOOT.setType(m.id, m.f || {});
+      else if (m.a === 'lootDel') r = LOOT.removeType(String(m.id || ''));
+      else if (m.a === 'lootPu') r = LOOT.setPu(String(m.k || ''), m.f || {});
+      else if (m.a === 'lootSettings') r = LOOT.setSettings(m.f || {});
+      else { const src = LOOT.types[String(m.from || '')]; r = src ? LOOT.setType(m.id, { ...JSON.parse(JSON.stringify(src)), name: String(m.name || m.id), on: true }) : { err: 'lootBad' }; }
+      if (r.err) send(c.ws, { t: 'r', err: r.err, sum: r.sum }); else ok('saved');
+      send(c.ws, { t: 'lootAdm', types: LOOT.types, pu: LOOT.pu, settings: LOOT.settings, log: LOOT.log.slice(-200), shop: Object.keys(SHOP.all) }); break;
+    }
+    case 'lootSim': { const r = LOOT.simulate(String(m.id || ''), Math.max(100, Math.min(100000, m.n | 0 || 1000))); if (r) send(c.ws, { t: 'lootSim', id: m.id, ...r }); break; }
+    case 'lootGift': { // a box to the selected player, their team, everyone online, or everyone
+      const type = String(m.type || ''); if (!LOOT.type(type)) { send(c.ws, { t: 'r', err: 'lootBad' }); break; }
+      const all = [...game.players.values()].filter(q => !q.sys);
+      const to = m.to === 'all' ? all : m.to === 'online' ? all.filter(q => q.online) : m.to === 'team' ? (who && who.team ? all.filter(q => q.team === who.team) : []) : who ? [who] : [];
+      let n = 0; for (const q of to) if (game.giveBox(q, type, 'admin')) n++;
+      send(c.ws, { t: 'r', ack: 'adm', msg2: 'gift', n }); break;
+    }
     case 'sndList': send(c.ws, { t: 'sndList', list: SOUNDS.list() }); break;
     case 'sndDel': case 'sndOrder': case 'sndVol': case 'sndReset': case 'sndImport': {
       const k = String(m.kind || ''), sl = String(m.slot || '');
@@ -452,6 +504,8 @@ function broadcast() {
   const wxNews = game.weatherNews;
   if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'event', ...n }); }
   if (game.suggAnn) { const a = game.suggAnn; game.suggAnn = null; for (const o of clients) if (o.p) send(o.ws, { t: 'suggAnn', ...a }); }
+  if (game.shopNews) { const n = game.shopNews; game.shopNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'shopNews', ...n }); }
+  if (game.annNews) { game.annNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'annNew', n: (game.annQueue || []).length }); }
   if (game.suggNews) { game.suggNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'suggNew', n: (game.sugg || []).filter(x => x.st === 'new').length }); }
   if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p) send(o.ws, { t: 'boss', ...n }); }
   const ev = game.events; game.events = [];
@@ -469,6 +523,7 @@ function broadcast() {
       r: [Math.floor(p.res.f), Math.floor(p.res.w), Math.floor(p.res.g), Math.floor(p.res.s)],
       pop: [p.pop, p.popCap], prot: Math.max(0, p.protUntil - Date.now()), dead: p.defeated ? 1 : 0, gl: Math.floor(p.res.g),
       dc: p.decayAt ? Math.max(0, p.decayAt - Date.now()) : 0, fb: p.freeBuilds || 0, tm: p.team || 0, cards: p.cards || [],
+      pu: puView(p), inst: p.instant || 0, fw: p.fireworks || 0, bx: (p.boxes || []).length,
       tk: [...p.tech, ...(p.researching || []).map(t => '~' + t)].map(t => t[0] === '~' ? -1 - TECH_LIST.indexOf(t.slice(1)) : TECH_LIST.indexOf(t)),
     };
     const allEv = c.evBuf ? c.evBuf.concat(ev) : ev; c.evBuf = null;

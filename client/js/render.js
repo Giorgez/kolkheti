@@ -658,6 +658,117 @@ export class Renderer {
         g.fillStyle = '#3f7236'; g.beginPath(); g.arc(cx, cy - 28, 14, 0, 7); g.fill(); g.fillStyle = '#4f8a3f'; g.beginPath(); g.arc(cx - 4, cy - 31, 8, 0, 7); g.fill();
         for (const [ox, oy, c] of [[-10, -22, '#e03a3a'], [8, -20, '#f0f0f0'], [-2, -16, '#3a7fe0'], [11, -28, '#e8c43a'], [-12, -30, '#f0f0f0']]) { g.strokeStyle = c; g.lineWidth = 1.6; g.beginPath(); g.moveTo(cx + ox, cy + oy); g.lineTo(cx + ox + 1, cy + oy + 7); g.stroke(); }
         break; }
+      // ---- coin-shop decorations (1.3)
+      case 'd_rustaveli': case 'd_fleece': case 'd_wolf': { // statues on stone plinths
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 16, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#cfc4ac'; g.fillRect(cx - 12, cy - 14, 24, 14); g.fillStyle = '#b3a88e'; g.fillRect(cx, cy - 14, 12, 14); g.fillStyle = '#ddd3bc'; g.fillRect(cx - 13, cy - 16, 26, 3);
+        const top = cy - 16;
+        if (b.type === 'd_rustaveli') { // poet in a long robe, holding a book
+          const br = '#5f6e5a', br2 = '#7d8c74';
+          g.fillStyle = br; g.beginPath(); g.moveTo(cx - 7, top); g.lineTo(cx - 4, top - 28); g.lineTo(cx + 4, top - 28); g.lineTo(cx + 7, top); g.closePath(); g.fill();
+          g.fillStyle = br2; g.fillRect(cx - 4, top - 28, 3, 28);
+          g.fillStyle = br; g.beginPath(); g.arc(cx, top - 32, 3.8, 0, 7); g.fill(); g.fillStyle = br2; g.beginPath(); g.arc(cx, top - 34, 3.6, Math.PI, 0); g.fill(); // cap
+          g.fillStyle = '#8a7a50'; g.fillRect(cx + 2, top - 22, 8, 6); g.strokeStyle = '#4a4030'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(cx + 6, top - 22); g.lineTo(cx + 6, top - 16); g.stroke(); // open book
+        } else if (b.type === 'd_fleece') { // golden ram
+          const gd = '#e8c043', gd2 = '#c09020';
+          g.fillStyle = gd; g.beginPath(); g.ellipse(cx, top - 10, 12, 7, 0, 0, 7); g.fill();
+          for (let k = 0; k < 7; k++) { g.fillStyle = k % 2 ? gd2 : '#f8dc70'; g.beginPath(); g.arc(cx - 9 + k * 3, top - 13 + (k % 2) * 3, 2.6, 0, 7); g.fill(); } // curls
+          g.fillStyle = gd; g.beginPath(); g.ellipse(cx + 12, top - 15, 4.5, 3.5, -0.4, 0, 7); g.fill();
+          g.strokeStyle = gd2; g.lineWidth = 2; g.beginPath(); g.arc(cx + 11, top - 17, 3.4, Math.PI * 0.8, Math.PI * 2.4); g.stroke(); // horn
+          g.strokeStyle = gd2; g.lineWidth = 2; for (const ox of [-7, -3, 4, 8]) { g.beginPath(); g.moveTo(cx + ox, top - 5); g.lineTo(cx + ox, top); g.stroke(); }
+          if (this._anch) this._anch.push({ k: 'sparkle', x: cx, y: top - 14 });
+        } else { // Colchian wolf, howling
+          const w = '#6a6a72', w2 = '#8a8a92';
+          g.fillStyle = w; g.beginPath(); g.ellipse(cx - 2, top - 8, 10, 5, 0, 0, 7); g.fill();
+          g.beginPath(); g.moveTo(cx + 5, top - 10); g.lineTo(cx + 9, top - 24); g.lineTo(cx + 14, top - 26); g.lineTo(cx + 12, top - 20); g.lineTo(cx + 10, top - 9); g.closePath(); g.fill(); // neck + raised head
+          g.fillStyle = w2; g.beginPath(); g.moveTo(cx + 9, top - 25); g.lineTo(cx + 10, top - 30); g.lineTo(cx + 12, top - 26); g.closePath(); g.fill(); // ear
+          g.strokeStyle = w; g.lineWidth = 2.4; for (const ox of [-9, -4, 3, 7]) { g.beginPath(); g.moveTo(cx + ox, top - 5); g.lineTo(cx + ox, top); g.stroke(); }
+          g.beginPath(); g.moveTo(cx - 11, top - 9); g.quadraticCurveTo(cx - 18, top - 6, cx - 16, top - 1); g.stroke(); // tail
+        }
+        break;
+      }
+      case 'd_fountain': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = '#a89c84'; g.beginPath(); g.ellipse(cx, cy - 2, 20, 9, 0, 0, 7); g.fill(); g.fillStyle = '#4a8ac0'; g.beginPath(); g.ellipse(cx, cy - 4, 16, 6.5, 0, 0, 7); g.fill();
+        g.fillStyle = '#c8bca4'; g.fillRect(cx - 2.5, cy - 22, 5, 18); g.beginPath(); g.ellipse(cx, cy - 22, 8, 3, 0, 0, 7); g.fill();
+        if (this._anch) this._anch.push({ k: 'water', x: cx, y: cy - 24 });
+        break; }
+      case 'd_church': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 17, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#d8cdb0'; g.fillRect(cx - 13, cy - 20, 26, 20); g.fillStyle = '#c2b694'; g.fillRect(cx, cy - 20, 13, 20);
+        g.fillStyle = '#a0522d'; g.beginPath(); g.moveTo(cx - 15, cy - 20); g.lineTo(cx, cy - 30); g.lineTo(cx + 15, cy - 20); g.closePath(); g.fill();
+        g.fillStyle = '#d8cdb0'; g.fillRect(cx - 5, cy - 40, 10, 12); g.fillStyle = '#8a4a2a'; g.beginPath(); g.moveTo(cx - 6, cy - 40); g.lineTo(cx, cy - 50); g.lineTo(cx + 6, cy - 40); g.closePath(); g.fill(); // drum + cone
+        g.strokeStyle = '#e8c043'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(cx, cy - 50); g.lineTo(cx, cy - 57); g.moveTo(cx - 2.5, cy - 54.5); g.lineTo(cx + 2.5, cy - 54.5); g.stroke();
+        g.fillStyle = '#4a3020'; g.beginPath(); g.moveTo(cx - 3, cy); g.lineTo(cx - 3, cy - 8); g.arc(cx, cy - 8, 3, Math.PI, 0); g.lineTo(cx + 3, cy); g.fill();
+        g.fillStyle = '#2a2a3a'; g.fillRect(cx - 1, cy - 37, 2, 5); break; }
+      case 'd_vineyard': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = '#6a4a2a'; g.beginPath(); g.ellipse(cx, cy, 22, 9, 0, 0, 7); g.fill();
+        for (let r = -1; r <= 1; r++) { const oy = r * 6, ox = r * -10;
+          g.strokeStyle = '#5a3a1e'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(cx + ox - 14, cy + oy - 14); g.lineTo(cx + ox + 14, cy + oy - 6); g.stroke();
+          for (let k = 0; k < 5; k++) { const px = cx + ox - 12 + k * 6, py = cy + oy - 13 + k * 1.6; g.fillStyle = k % 2 ? '#4f7a35' : '#3f6a2a'; g.beginPath(); g.arc(px, py, 3.4, 0, 7); g.fill(); g.fillStyle = '#5b2a6e'; g.beginPath(); g.arc(px + 1, py + 3, 1.5, 0, 7); g.arc(px + 2.4, py + 4.4, 1.3, 0, 7); g.fill(); } }
+        break; }
+      case 'd_supra': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 2, cy + 1, 20, 7, 0, 0, 7); g.fill();
+        g.fillStyle = '#6a4424'; for (const ox of [-14, 14]) g.fillRect(cx + ox - 1.5, cy - 12, 3, 12);
+        g.fillStyle = '#f2ecd8'; g.beginPath(); g.moveTo(cx - 20, cy - 14); g.lineTo(cx + 6, cy - 22); g.lineTo(cx + 20, cy - 14); g.lineTo(cx - 6, cy - 6); g.closePath(); g.fill(); // white tablecloth
+        g.fillStyle = '#c8a050'; g.beginPath(); g.ellipse(cx - 8, cy - 13, 4, 2, 0, 0, 7); g.fill(); // bread
+        g.fillStyle = '#6a1a2a'; g.fillRect(cx - 1, cy - 22, 3, 8); g.fillRect(cx + 7, cy - 19, 3, 7); // wine jugs
+        g.fillStyle = '#b8683a'; g.beginPath(); g.ellipse(cx + 12, cy - 15, 3, 3.6, 0, 0, 7); g.fill(); // qvevri jug
+        g.fillStyle = '#e04a3a'; g.beginPath(); g.arc(cx - 2, cy - 11, 1.6, 0, 7); g.arc(cx + 4, cy - 12, 1.6, 0, 7); g.fill(); // pomegranates
+        g.fillStyle = '#6a4424'; g.fillRect(cx - 24, cy - 8, 12, 3); g.fillRect(cx + 12, cy - 18, 12, 3); break; }
+      case 'd_svan': { const [cx, cy] = P(x + 0.5, y + 0.5); // Svan tower: tall, square, small windows, timber top
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx + 4, cy + 1, 14, 5, 0, 0, 7); g.fill();
+        g.fillStyle = '#b8ad96'; g.beginPath(); g.moveTo(cx - 9, cy); g.lineTo(cx - 7, cy - 62); g.lineTo(cx + 7, cy - 62); g.lineTo(cx + 9, cy); g.closePath(); g.fill();
+        g.fillStyle = '#9a8f78'; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy - 62); g.lineTo(cx + 7, cy - 62); g.lineTo(cx + 9, cy); g.closePath(); g.fill();
+        g.strokeStyle = 'rgba(80,70,55,0.35)'; g.lineWidth = 0.7; for (let k = 1; k < 10; k++) { g.beginPath(); g.moveTo(cx - 9 + k * 0.2, cy - k * 6); g.lineTo(cx + 9 - k * 0.2, cy - k * 6); g.stroke(); }
+        g.fillStyle = '#5a4a3a'; g.fillRect(cx - 10, cy - 66, 20, 5); g.beginPath(); g.moveTo(cx - 10, cy - 66); g.lineTo(cx, cy - 74); g.lineTo(cx + 10, cy - 66); g.closePath(); g.fill();
+        g.fillStyle = '#2a2018'; for (const yy of [20, 36, 52]) g.fillRect(cx - 2, cy - yy, 2.4, 4); g.fillRect(cx + 3, cy - 58, 2, 3); break; }
+      case 'd_garland': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 16, cy + 2); g.lineTo(cx - 16, cy - 30); g.moveTo(cx + 16, cy - 6); g.lineTo(cx + 16, cy - 38); g.stroke();
+        g.strokeStyle = '#3a3a3a'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(cx - 16, cy - 30); g.quadraticCurveTo(cx, cy - 22, cx + 16, cy - 38); g.stroke();
+        for (let k = 1; k <= 5; k++) { const u = k / 6, px = cx - 16 + 32 * u, py = (1 - u) * (1 - u) * (cy - 30) + 2 * u * (1 - u) * (cy - 22) + u * u * (cy - 38) + 4;
+          g.fillStyle = ['#ff5050', '#ffd040', '#50c0ff', '#60e080', '#ff80d0'][k - 1]; g.fillRect(px - 2.5, py - 3, 5, 6); if (this._anch) this._anch.push({ k: 'bulb', x: px, y: py, c: k }); }
+        break; }
+      case 'd_garden': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = '#8a7a5a'; g.beginPath(); g.ellipse(cx, cy, 22, 10, 0, 0, 7); g.fill(); g.fillStyle = '#3e6a2a'; g.beginPath(); g.ellipse(cx, cy - 1, 19, 8, 0, 0, 7); g.fill();
+        const pal = ['#c8203a', '#f0c020', '#ffffff', '#a050d0', '#f08a20', '#3a7fe0'];
+        for (let k = 0; k < 26; k++) { const a = hash(k, 7) * 6.28, r = Math.sqrt(hash(7, k)) * 16, fx = cx + Math.cos(a) * r, fy = cy - 1 + Math.sin(a) * r * 0.45; g.strokeStyle = '#2e5a1e'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(fx, fy); g.lineTo(fx, fy - 4); g.stroke(); g.fillStyle = pal[k % pal.length]; g.beginPath(); g.arc(fx, fy - 5, 1.8, 0, 7); g.fill(); }
+        g.fillStyle = '#d8cdb0'; g.fillRect(cx - 2, cy - 14, 4, 10); g.beginPath(); g.arc(cx, cy - 15, 3, 0, 7); g.fill(); // small urn
+        break; }
+      case 'd_ship': { const [cx, cy] = P(x + 0.5, y + 0.5); // Argo-like ship model on a stand
+        g.fillStyle = '#6a4424'; g.fillRect(cx - 10, cy - 6, 3, 6); g.fillRect(cx + 7, cy - 6, 3, 6); g.fillRect(cx - 12, cy - 8, 24, 3);
+        g.fillStyle = '#8a5a30'; g.beginPath(); g.moveTo(cx - 20, cy - 14); g.quadraticCurveTo(cx, cy - 4, cx + 20, cy - 14); g.lineTo(cx + 24, cy - 20); g.lineTo(cx + 16, cy - 16); g.lineTo(cx - 16, cy - 16); g.lineTo(cx - 22, cy - 22); g.closePath(); g.fill();
+        g.fillStyle = '#e8c043'; for (let k = 0; k < 6; k++) g.fillRect(cx - 13 + k * 5, cy - 15, 2, 2);
+        g.strokeStyle = '#4a2c14'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(cx, cy - 16); g.lineTo(cx, cy - 42); g.stroke();
+        g.fillStyle = '#f0e0c0'; g.beginPath(); g.moveTo(cx - 11, cy - 40); g.lineTo(cx + 11, cy - 40); g.lineTo(cx + 9, cy - 22); g.lineTo(cx - 9, cy - 22); g.closePath(); g.fill();
+        g.fillStyle = '#c8203a'; g.fillRect(cx - 10, cy - 33, 20, 3); break; }
+      case 'd_stable': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 19, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#8a5a30'; g.fillRect(cx - 16, cy - 18, 32, 18); g.fillStyle = '#7a4e28'; g.fillRect(cx, cy - 18, 16, 18);
+        g.fillStyle = '#5a3a1e'; g.beginPath(); g.moveTo(cx - 19, cy - 18); g.lineTo(cx, cy - 30); g.lineTo(cx + 19, cy - 18); g.closePath(); g.fill();
+        g.fillStyle = '#2a1a10'; g.fillRect(cx - 10, cy - 13, 9, 13);
+        g.fillStyle = '#6a3a1a'; g.beginPath(); g.ellipse(cx - 5, cy - 11, 3, 4, 0, 0, 7); g.fill(); g.fillStyle = '#4a2a10'; g.fillRect(cx - 6, cy - 16, 2, 4); // horse head in the door
+        g.fillStyle = '#d8b450'; g.fillRect(cx + 4, cy - 8, 9, 8); break; }
+      case 'd_belltower': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 12, 5, 0, 0, 7); g.fill();
+        g.fillStyle = '#d0c4a8'; g.fillRect(cx - 7, cy - 30, 14, 30); g.fillStyle = '#b8ac90'; g.fillRect(cx, cy - 30, 7, 30);
+        g.fillStyle = '#2a2018'; g.fillRect(cx - 5, cy - 44, 10, 14); g.fillStyle = '#d0c4a8'; g.fillRect(cx - 7, cy - 46, 14, 3); g.fillRect(cx - 7, cy - 31, 14, 2); g.fillRect(cx - 1, cy - 44, 2, 14);
+        g.fillStyle = '#c8a040'; g.beginPath(); g.moveTo(cx - 3, cy - 34); g.quadraticCurveTo(cx, cy - 44, cx + 3, cy - 34); g.closePath(); g.fill(); // bell
+        g.fillStyle = '#8a4a2a'; g.beginPath(); g.moveTo(cx - 8, cy - 46); g.lineTo(cx, cy - 56); g.lineTo(cx + 8, cy - 46); g.closePath(); g.fill();
+        g.strokeStyle = '#e8c043'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(cx, cy - 56); g.lineTo(cx, cy - 62); g.moveTo(cx - 2, cy - 60); g.lineTo(cx + 2, cy - 60); g.stroke(); break; }
+      case 'd_pomegranate': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 13, 5, 0, 0, 7); g.fill();
+        g.strokeStyle = '#5a3a1e'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx - 1, cy - 14); g.stroke();
+        g.fillStyle = '#3a6a2a'; g.beginPath(); g.arc(cx, cy - 24, 13, 0, 7); g.fill(); g.fillStyle = '#4f8a3a'; g.beginPath(); g.arc(cx - 4, cy - 27, 7, 0, 7); g.arc(cx + 6, cy - 21, 6, 0, 7); g.fill();
+        g.fillStyle = '#c8202a'; for (const [ox, oy] of [[-7, -20], [5, -28], [8, -18], [-2, -31], [-9, -27], [1, -17]]) { g.beginPath(); g.arc(cx + ox, cy + oy, 2.6, 0, 7); g.fill(); g.fillStyle = '#8a1018'; g.fillRect(cx + ox - 0.6, cy + oy - 3.2, 1.2, 1.2); g.fillStyle = '#c8202a'; }
+        break; }
+      case 'd_arch': { const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 18, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#c8bca4'; g.fillRect(cx - 16, cy - 30, 7, 30); g.fillRect(cx + 9, cy - 30, 7, 30);
+        g.beginPath(); g.moveTo(cx - 16, cy - 30); g.arc(cx, cy - 30, 16, Math.PI, 0); g.lineTo(cx + 9, cy - 30); g.arc(cx, cy - 30, 9, 0, Math.PI, true); g.closePath(); g.fill();
+        g.fillStyle = '#a89c84'; g.fillRect(cx + 9, cy - 30, 7, 30); g.fillStyle = '#d8ccb4'; g.fillRect(cx - 18, cy - 48, 36, 4);
+        g.strokeStyle = 'rgba(90,70,50,0.5)'; g.lineWidth = 0.8; for (let k = 0; k < 7; k++) { const a = Math.PI + k * Math.PI / 6; g.beginPath(); g.moveTo(cx + Math.cos(a) * 9, cy - 30 + Math.sin(a) * 9); g.lineTo(cx + Math.cos(a) * 16, cy - 30 + Math.sin(a) * 16); g.stroke(); }
+        g.fillStyle = '#c8203a'; g.fillRect(cx - 2, cy - 46, 4, 2); break; }
       case 'd_horse': case 'd_david': case 'd_tamar': { // bronze statues on stone plinths
         const [cx, cy] = P(x + 0.5, y + 0.5);
         g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx + 3, cy + 1, 16, 6, 0, 0, 7); g.fill();
@@ -1457,6 +1568,9 @@ export class Renderer {
       const x = bx + a.x, y = by + a.y;
       if (a.k === 'flag') this.cloth(g, x, y, a.color, t, banner);
       else if (a.k === 'geoflag') this.geoFlag(g, x, y, t);
+      else if (a.k === 'water') { for (let k = 0; k < 6; k++) { const ph = (t * 1.2 + k / 6) % 1, ang = k / 6 * 6.283; g.fillStyle = `rgba(170,215,255,${0.85 - ph * 0.6})`; g.beginPath(); g.arc(x + Math.cos(ang) * ph * 11, y - Math.sin(ph * Math.PI) * 9 + ph * 16 + Math.sin(ang) * ph * 3, 1.5, 0, 7); g.fill(); } }
+      else if (a.k === 'sparkle') { if (Math.sin(t * 3 + a.x) > 0.6) { g.fillStyle = '#fff6c0'; const sx = x + Math.sin(t * 7) * 9, sy = y + Math.cos(t * 5) * 4; g.fillRect(sx - 2, sy - 0.5, 4, 1); g.fillRect(sx - 0.5, sy - 2, 1, 4); } }
+      else if (a.k === 'bulb') { const f = 0.35 + 0.25 * Math.sin(t * 3 + a.c); g.fillStyle = ['', '#ff5050', '#ffd040', '#50c0ff', '#60e080', '#ff80d0'][a.c]; g.globalAlpha = f; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); g.globalAlpha = 1; }
       else if (a.k === 'mine') this.mineFx(g, x, y, b.mw || 0, this.time + (b.id % 5) * 1.3, hi);
       else if (a.k === 'flame') { g.fillStyle = 'rgba(255,170,60,0.18)'; g.beginPath(); g.ellipse(x, y - 4, 22 * a.sz, 11 * a.sz, 0, 0, 7); g.fill(); this.fire(g, x, y, a.sz, t); }
       else if (a.k === 'smoke' && hi) {

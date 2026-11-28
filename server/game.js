@@ -1,12 +1,18 @@
 // Authoritative world simulation for კოლხეთი.
 import { W, H, T, PASSABLE, NAV, SPEED, RES_OF, CITIES, REGIONS, MAP_VERSION, generateMap, placeCluster, mulberry32, RES_AMOUNT } from './map.js';
 import { findPath, stats as pathStats } from './pathfind.js';
+import { KINDS, NAME_COLORS, Shop } from './shop.js';
+import { Loot } from './loot.js';
+import { FLOWERS } from './defs.js';
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP, WEATHER, BOSSES, COIN_PACKS, WIPE_COINS } from './defs.js';
 
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
 const MILITARY = new Set(MILITARY_TYPES);
 export const NATURE = -1, BANDITS = -2, BOSS = -3; // system players
+const WALLSET = new Set(['wall', 'gate', 'fence', 'palisade']);
+const cleanText = (s, n) => String(s || '').replace(/[<>&"'`\\|]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+const rewardStr = (r) => r.k + (r.n ? ':' + r.n : '') + (r.item ? ':' + r.item : '') + (r.d ? ':' + r.d : '') + (r.pu ? ':' + r.pu : '') + (r.box ? ':' + r.box : '') + (r.dupe ? '(dupe)' : '');
 const WILD_TARGET = { deer: 140, boar: 50, wolf: 40, bear: 14, bandit: 30 };
 let errLogT = 0;
 const logErr = (e) => { if (Date.now() - errLogT > 60000) { errLogT = Date.now(); console.error('sim error', e && e.stack || e); } };
@@ -16,6 +22,7 @@ export class Game {
   constructor() {
     this.players = new Map();          // id -> player
     this.tokens = new Map();           // token -> id
+    this.shop = new Shop(null); this.loot = new Loot(null); // the server replaces these with the saved ones
     this.ents = new Map();
     this.nextId = 1;
     this.nextPid = 1;
@@ -188,6 +195,7 @@ export class Game {
   hostile(a, b) {
     if (this.allies(a, b)) return false;
     if (a === BOSS && this.boss && b === this.boss.target) return true;
+    if (a === BANDITS && b > 0 && (this.players.get(b) || {}).raid) return true; // a practice raid the player bought
     if (a === BOSS && this.boss && !this.boss.target && b > 0 && !(this.players.get(b) || {}).sys) return true; // an untargeted invasion is the admin's event: it ignores newcomer protection
     if (b < 0) return true; // hunting animals / fighting bandits is always allowed
     return !this.isProt(a) && !this.isProt(b);
@@ -247,7 +255,7 @@ export class Game {
     const winners = [];
     for (const [id] of top) {
       const p = this.players.get(+id); if (!p) continue;
-      p.bonusBoxes = (p.bonusBoxes || 0) + 1;
+      if (!this.giveBox(p, this.loot ? this.loot.sourceType(ev.boss || EVENTS[ev.k].boss ? 'boss' : 'event') : '', ev.k)) p.bonusBoxes = (p.bonusBoxes || 0) + 1;
       (p.cardOffers = p.cardOffers || []).push(this.rollCards());
       if (gold) p.res.g += gold;
       this.giveTitle(p, 'ev_' + ev.k);
@@ -428,29 +436,93 @@ export class Game {
     const x = (this.sugg || []).find(s => s.id === id); if (!x || !['planned', 'done', 'rejected', 'new'].includes(st)) return { err: 'bad' };
     const was = x.st; x.st = st;
     const a = this.players.get(x.by);
-    if (a && st === 'planned' && was === 'new' && x.kind === 'idea' && !x.rewarded) { x.rewarded = true; a.bonusBoxes = (a.bonusBoxes || 0) + 1; a.notify = { e: 'suggOk', text: x.text.slice(0, 60) }; this.suggAnn = { name: x.name, text: x.text.slice(0, 80) }; }
-    if (a && st === 'planned' && x.kind === 'bug' && !x.rewarded) { x.rewarded = true; a.bonusBoxes = (a.bonusBoxes || 0) + 1; a.notify = { e: 'bugOk' }; }
+    if (a && st === 'planned' && was === 'new' && x.kind === 'idea' && !x.rewarded) { x.rewarded = true; if (!this.giveBox(a, this.loot ? this.loot.sourceType('sugg') : '', 'sugg')) a.bonusBoxes = (a.bonusBoxes || 0) + 1; a.notify = { e: 'suggOk', text: x.text.slice(0, 60) }; this.suggAnn = { name: x.name, text: x.text.slice(0, 80) }; }
+    if (a && st === 'planned' && x.kind === 'bug' && !x.rewarded) { x.rewarded = true; if (!this.giveBox(a, this.loot ? this.loot.sourceType('sugg') : '', 'sugg')) a.bonusBoxes = (a.bonusBoxes || 0) + 1; a.notify = { e: 'bugOk' }; }
     return { ack: 'sugg' };
   }
   // ---------- cosmetics shop ----------
   passOn(p) { return (p.vipUntil || 0) > Date.now(); }
+  // ---------- coin shop (items come from server/shop.js, managed in Admin → მაღაზია) ----------
+  shopItem(id) { return this.shop ? this.shop.get(id) : null; }
   cmdEquip(p, kind, item) {
+    p.look = p.look || {};
+    if (kind === 'fx') { // effects: switch one on or off
+      const it = this.shopItem(item); if (!it || it.k !== 'fx' || !(p.owned || []).includes(item)) return { err: 'notOwned' };
+      const l = new Set(p.look.fx || []); if (l.has(it.fx)) l.delete(it.fx); else l.add(it.fx); p.look.fx = [...l]; return { ack: 'equip' };
+    }
+    if (kind === 'namecol') { if (!(p.owned || []).includes('namecol')) return { err: 'notOwned' }; const c = NAME_COLORS[item | 0]; p.nameCol = item === null || item === '' ? null : c || null; return { ack: 'equip' }; }
+    if (kind === 'mmflag') { if (!(p.owned || []).includes('mmflag')) return { err: 'notOwned' }; p.look.mm = !p.look.mm; return { ack: 'equip' }; }
     if (!['skin', 'banner', 'color', 'frame'].includes(kind)) return { err: 'bad' };
     if (item) {
-      const passItem = item === 'ban_pass' || item === 'fr_pass';
-      if (passItem ? !this.passOn(p) : !(p.owned || []).includes(item) || !SHOP[item] || SHOP[item].k !== kind) return { err: 'notOwned' };
+      const passItem = item === 'ban_pass' || item === 'fr_pass', it = this.shopItem(item);
+      if (passItem ? !this.passOn(p) : !(p.owned || []).includes(item) || !it || it.k !== kind) return { err: 'notOwned' };
     }
-    p.look = p.look || {}; p.look[kind] = item || null;
-    if (kind === 'color') { p.baseColor = p.baseColor || p.color; p.color = item ? SHOP[item].c : p.baseColor; }
+    p.look[kind] = item || null;
+    if (kind === 'color') { p.baseColor = p.baseColor || p.color; p.color = item ? this.shopItem(item).c : p.baseColor; }
     return { ack: 'equip' };
   }
-  cmdShopReq(p, item) { if (!COIN_PACKS[item]) return { err: 'bad' }; p.shopReq = { item, at: Date.now() }; return { ack: 'shopReq' }; } // a coin pack paid by bank transfer
-  cmdBuy(p, item) { // spend coins on a cosmetic
-    const it = SHOP[item]; if (!it) return { err: 'bad' };
-    if (item !== 'pass' && (p.owned || []).includes(item)) return { err: 'owned' };
-    if ((p.coins || 0) < it.coins) return { err: 'noCoins' };
-    p.coins -= it.coins; this.grantItem(p, item);
-    return { ack: 'bought' };
+  cmdShopReq(p, item) { if (!COIN_PACKS[item]) return { err: 'bad' }; p.shopReq = { item, at: Date.now() }; return { ack: 'shopReq' }; } // a coin pack paid on kisa.ge
+  // buy an item with coins (or shards, when the item has a shard price); arg = a name, text or colour for some items
+  cmdBuy(p, id, arg = '', withShards = false) {
+    const it = this.shopItem(id); if (!it || !it.on) return { err: 'bad' };
+    const perm = KINDS[it.k].perm;
+    if (perm && (p.owned || []).includes(id)) return { err: 'owned' };
+    if (it.stock != null && it.stock <= 0) return { err: 'soldOut' };
+    p.bought = p.bought || {};
+    if (it.limit && (p.bought[id] || 0) >= it.limit) return { err: 'limit' };
+    const price = this.shop.price(it);
+    if (withShards) { if (!it.shards) return { err: 'bad' }; if ((p.shards || 0) < it.shards) return { err: 'noShards' }; }
+    else if ((p.coins || 0) < price) return { err: 'noCoins' };
+    const r = this.applyShopItem(p, id, it, String(arg || '')); if (r && r.err) return r; // checked before paying
+    if (withShards) p.shards -= it.shards; else p.coins -= price;
+    p.bought[id] = (p.bought[id] || 0) + 1; this.shop.sold(id);
+    if (this.loot) this.loot.addLog([p.name, 'buy', id, withShards ? 's' + it.shards : price]);
+    return r || { ack: 'bought' };
+  }
+  applyShopItem(p, id, it, arg) {
+    const now = Date.now();
+    switch (it.k) {
+      case 'pass': p.vipUntil = Math.max(now, p.vipUntil || 0) + (it.days || 7) * 864e5; break;
+      case 'deco': p.decoTokens = p.decoTokens || {}; p.decoTokens[it.d] = (p.decoTokens[it.d] || 0) + 1; break;
+      case 'fireworks': p.fireworks = (p.fireworks || 0) + (it.n || 1); break;
+      case 'ev_own': {
+        const tc = this.townHall(p); if (!tc) return { err: 'noTown' };
+        if (it.ev === 'festival') { if ((p.festUntil || 0) > now) return { err: 'evActive' }; p.festUntil = now + (it.min || 15) * 60e3; p.festPct = it.pct || 10; this.events.push({ e: 'fireworks', x: tc.x + 1.5, y: tc.y + 1.5, n: 6 }); p.notify = { e: 'ownEv', k: 'festival' }; }
+        else if (it.ev === 'fair') { if ((p.fairUntil || 0) > now) return { err: 'evActive' }; p.fairUntil = now + (it.min || 15) * 60e3; p.fairPct = it.pct || 20; p.notify = { e: 'ownEv', k: 'fair' }; }
+        else if (it.ev === 'raid') { if (p.raid) return { err: 'evActive' }; const r = this.startRaid(p, tc, it.str || 1); if (r.err) return r; }
+        break;
+      }
+      case 'ev_server': {
+        const cdMin = (this.settings && this.settings.serverEvMin) || 60;
+        if (now - (this.serverEvAt || 0) < cdMin * 60e3) return { err: 'serverEvWait', min: Math.ceil((cdMin * 60e3 - (now - this.serverEvAt)) / 60e3) };
+        this.serverEvAt = now;
+        if (it.ev === 'feast') { this.feast = { until: now + (it.min || 10) * 60e3, pct: it.pct || 5, by: p.name }; this.shopNews = { e: 'feast', by: p.name, min: it.min || 10, pct: it.pct || 5 }; }
+        else { this.shopNews = { e: 'show', by: p.name }; for (const tc of [...this.ents.values()].filter(e => e.k === 'b' && e.type === 'tc' && e.owner > 0)) this.events.push({ e: 'fireworks', x: tc.x + 1.5, y: tc.y + 1.5, n: 4 }); }
+        break;
+      }
+      case 'rename': {
+        const name = cleanText(arg, 16); if (name.length < 2) return { err: 'badName' };
+        if (/ადმინ|admin/i.test(name) || this.findByName(name)) return { err: 'nameTaken' }; // text-ok: look-alike admin names
+        p.prevNames = (p.prevNames || []).concat(p.name).slice(-5); p.name = name; break;
+      }
+      case 'townname': { const n = cleanText(arg, 20); if (n.length < 2) return { err: 'badName' }; p.townName = n; break; }
+      case 'annmsg': {
+        const text = cleanText(arg, 120); if (text.length < 3) return { err: 'badText' };
+        this.annQueue = this.annQueue || []; if (this.annQueue.filter(a => a.pid === p.id).length >= 2) return { err: 'limit' };
+        this.annQueue.push({ id: (this.annId = (this.annId || 0) + 1), pid: p.id, name: p.name, text, at: now, paid: this.shop.price(it) }); this.annNews = true; break;
+      }
+      case 'decoslots': p.decoExtra = (p.decoExtra || 0) + (it.n || 5); break;
+      default: p.owned = p.owned || []; if (!p.owned.includes(id)) p.owned.push(id);
+    }
+    return null;
+  }
+  // admin: a player's paid announcement — approve (shown to all) or reject (coins back)
+  annDecide(id, ok) {
+    const q = this.annQueue || [], i = q.findIndex(a => a.id === id); if (i < 0) return false;
+    const a = q.splice(i, 1)[0], p = this.players.get(a.pid);
+    if (ok) this.shopNews = { e: 'ann', by: a.name, text: a.text };
+    else if (p) { this.addCoins(p, a.paid, 'refund'); }
+    return true;
   }
   addCoins(p, n, why = '') { p.coins = Math.max(0, (p.coins || 0) + n); if (n > 0) p.notify = { e: 'coins', n, why }; }
   cmdAd(p) { // "watch an ad" reward (switched off until an ad network is set up)
@@ -458,16 +530,165 @@ export class Game {
     if (Date.now() - (p.adAt || 0) < RULES.adEveryMin * 60e3) return { err: 'adWait' };
     p.adAt = Date.now(); this.addCoins(p, RULES.adCoins, 'ad'); return { ack: 'ad' };
   }
+  // admin gift of an item or coin pack (also used when the admin approves a paid coin pack)
   grantItem(p, item) {
     if (COIN_PACKS[item]) { this.addCoins(p, COIN_PACKS[item].coins, 'pack'); if (p.shopReq && p.shopReq.item === item) p.shopReq = null; return true; }
-    if (!SHOP[item]) return false;
-    if (item === 'pass') p.vipUntil = Math.max(Date.now(), p.vipUntil || 0) + SHOP.pass.days * 864e5;
-    else { p.owned = p.owned || []; if (!p.owned.includes(item)) p.owned.push(item); }
+    const it = this.shopItem(item); if (!it) return false;
+    if (['ev_own', 'ev_server', 'rename', 'townname', 'annmsg'].includes(it.k)) return false;
+    this.applyShopItem(p, item, it, '');
     if (p.shopReq && p.shopReq.item === item) p.shopReq = null;
     p.notify = { e: 'granted', item };
     return true;
   }
-  lookOf(p) { const l = p.look || {}; const pass = this.passOn(p); return [l.skin || '', l.banner === 'ban_pass' && !pass ? '' : (l.banner || ''), l.frame === 'fr_pass' && !pass ? '' : (l.frame || '')].join('|'); }
+  cmdFireworks(p) { const tc = this.townHall(p); if (!tc || !(p.fireworks > 0)) return { err: 'bad' }; p.fireworks--; this.events.push({ e: 'fireworks', x: tc.x + 1.5, y: tc.y + 1.5, n: 5, c: p.color }); return { ack: 'fireworks' }; }
+  townHall(p) { return [...this.bset(p)].map(id => this.ents.get(id)).find(e => e && e.type === 'tc' && e.progress >= 1) || null; }
+  // look string for the player list: skin|banner|frame|effects|name colour|minimap flag|town name
+  lookOf(p) {
+    const l = p.look || {}; const pass = this.passOn(p);
+    const fx = (l.fx || []).filter(f => (p.owned || []).includes('fx_' + f) || Object.entries(this.shop ? this.shop.all : {}).some(([id, it]) => it.fx === f && (p.owned || []).includes(id)));
+    return [l.skin || '', l.banner === 'ban_pass' && !pass ? '' : (l.banner || ''), l.frame === 'fr_pass' && !pass ? '' : (l.frame || ''), fx.join(','), p.nameCol || '', l.mm && (p.owned || []).includes('mmflag') ? 1 : '', (p.townName || '').replace(/\|/g, '')].join('|');
+  }
+  // practice raid on the own town: bandits come from 20 tiles away; beat them all within 10 minutes for a small reward
+  startRaid(p, tc, str) {
+    const bp = this.players.get(BANDITS);
+    let spot = null;
+    for (let k = 0; k < 40 && !spot; k++) { const a = Math.random() * 6.283, x = Math.floor(tc.x + 1.5 + Math.cos(a) * 18), y = Math.floor(tc.y + 1.5 + Math.sin(a) * 18); if (x > 2 && y > 2 && x < W - 2 && y < H - 2 && this.walk(y * W + x) && this.canReach({ x: tc.x + 1.5, y: tc.y + 1.5 }, x, y, 1)) spot = [x, y]; }
+    if (!spot) return { err: 'noSpot' };
+    const ids = [];
+    for (let i = 0; i < 4 + str * 4; i++) { const u = this.createUnit(bp, i % 3 ? 'bandit' : (str > 1 ? 'archer' : 'bandit'), spot[0] + 0.5 + (i % 4) * 0.6, spot[1] + 0.5 + Math.floor(i / 4) * 0.6); u.raidOf = p.id; ids.push(u.id); this.setMove(u, tc.x + 1.5, tc.y + 1.5); }
+    p.raid = { ids, str, until: Date.now() + 10 * 60e3 };
+    p.notify = { e: 'ownEv', k: 'raid' };
+    return { ack: 'raid' };
+  }
+  raidTick(p) { // every second, per player with a raid
+    const r = p.raid; if (!r) return;
+    const alive = r.ids.filter(id => this.ents.has(id));
+    if (!alive.length) { p.raid = null; p.res.g += 100 * r.str; this.giveBox(p, r.str >= 3 ? 'rare' : 'common', 'raid'); p.notify = { e: 'raidWon', g: 100 * r.str }; return; }
+    if (Date.now() > r.until) { for (const id of alive) { const u = this.ents.get(id); if (u) this.removeEnt(u, 0, true); } p.raid = null; p.notify = { e: 'raidLost' }; return; }
+    for (const id of alive) { const u = this.ents.get(id); if (u && u.st === ST.idle) { const tc = this.townHall(p); if (tc) this.setMove(u, tc.x + 1.5 + (Math.random() - 0.5) * 6, tc.y + 1.5 + (Math.random() - 0.5) * 6); } }
+  }
+  // ---------- power-ups (from boxes) ----------
+  puMul(p, k) { const a = p.pu && p.pu[k]; return a && a.until > Date.now() ? 1 + a.pct / 100 : 1; }
+  gatherMul(p) {
+    const now = Date.now();
+    return this.puMul(p, 'gather') * ((p.festUntil || 0) > now ? 1 + (p.festPct || 10) / 100 : 1) * (this.feast && this.feast.until > now ? 1 + this.feast.pct / 100 : 1);
+  }
+  givePu(p, k) {
+    const c = this.loot ? this.loot.pu[k] : {}; const now = Date.now();
+    p.pu = p.pu || {}; p.puCd = p.puCd || {};
+    if (k === 'instant') { p.instant = (p.instant || 0) + (c.n || 1); return; }
+    if (k === 'units') { const tc = this.townHall(p); if (!tc) { p.res.f += 300; p.res.g += 100; return; } for (let i = 0; i < (c.villagers || 0); i++) this.spawnUnitNear(tc, 'villager'); for (let i = 0; i < (c.soldiers || 0); i++) this.spawnUnitNear(tc, ['swordsman', 'spearman', 'archer'][i % 3]); return; }
+    if (k === 'scout') { this.grantReveal(p); return; }
+    if (k === 'shield') { p.shieldWait = (p.shieldWait || 0) + (c.min || 15); this.shieldTick(p); return; }
+    const cur = p.pu[k];
+    if ((p.puCd[k] || 0) > now && !(cur && cur.until > now)) { p.puStore = p.puStore || {}; p.puStore[k] = (p.puStore[k] || 0) + 1; return; } // in cooldown: kept for later
+    const ms = (c.min || 10) * 60e3;
+    if (cur && cur.until > now) cur.until = c.stack ? cur.until + ms : Math.max(cur.until, now + ms);
+    else p.pu[k] = { until: now + ms, pct: c.pct || 10 };
+    if (c.cd) p.puCd[k] = p.pu[k].until + c.cd * 60e3;
+  }
+  // the shield never starts during a fight: it waits until 5 minutes without one (and honours its cooldown)
+  shieldTick(p) {
+    if (!p.shieldWait) return;
+    const now = Date.now(), c = this.loot ? this.loot.pu.shield : { cd: 120 };
+    if (now - (p.lastFight || 0) < 5 * 60e3 || (p.puCd && (p.puCd.shield || 0) > now)) return;
+    this.protect(p, p.shieldWait); p.puCd = p.puCd || {}; p.puCd.shield = now + (p.shieldWait + (c.cd || 0)) * 60e3; p.shieldWait = 0;
+    p.notify = { e: 'shieldOn' };
+  }
+  puTick(p) { // stored power-ups start when their cooldown ends
+    const now = Date.now();
+    if (p.puStore) for (const k of Object.keys(p.puStore)) if (!((p.puCd || {})[k] > now) && p.puStore[k] > 0) { p.puStore[k]--; if (!p.puStore[k]) delete p.puStore[k]; this.givePu(p, k); }
+    this.shieldTick(p); if (p.raid) this.raidTick(p);
+  }
+  cmdInstant(p, bid) { // finish one own unfinished building at once
+    const b = this.ents.get(bid);
+    if (!b || b.k !== 'b' || b.owner !== p.id || b.progress >= 1 || !(p.instant > 0)) return { err: 'bad' };
+    p.instant--; b.progress = 1; b.hp = BUILDINGS[b.type].hp; this.onBuilt(b); return { ack: 'instant' };
+  }
+  // ---------- loot boxes ----------
+  // put a box in the player's inventory (up to the limit; the rest is logged as lost)
+  giveBox(p, type, src = 'admin') {
+    if (!this.loot || !this.loot.type(type)) return false;
+    p.boxes = p.boxes || [];
+    if (p.boxes.length >= this.loot.settings.inventory) { this.loot.addLog([p.name, 'full', type, src]); return false; }
+    p.boxes.push({ t: type, src, at: Date.now() });
+    this.loot.addLog([p.name, 'got', type, src]);
+    p.notify = { e: 'boxGot', t: type, src };
+    return true;
+  }
+  // first visit of a day: login streak, dated boxes (New Year, Giorgoba), old bonus boxes move into the inventory
+  dailyLogin(p) {
+    if (!this.loot) return;
+    const d = new Date(), day = d.toISOString().slice(0, 10);
+    if (p.loginDay === day) return;
+    const y = new Date(d - 864e5).toISOString().slice(0, 10);
+    p.streak = p.loginDay === y ? (p.streak || 0) + 1 : 1; p.loginDay = day;
+    const st = this.loot.settings;
+    if (st.streakDays > 0 && p.streak % st.streakDays === 0) this.giveBox(p, st.streakBox, 'streak');
+    for (const t of this.loot.datedNow(d)) { const key = t + d.getFullYear() + (t === 'newyear' && d.getMonth() === 0 ? -1 : 0); p.dated = p.dated || []; if (!p.dated.includes(key)) { p.dated.push(key); p.dated = p.dated.slice(-20); this.giveBox(p, t, 'dated'); } }
+    while ((p.bonusBoxes || 0) > 0) { p.bonusBoxes--; this.giveBox(p, this.loot.sourceType('event'), 'old'); }
+  }
+  dailyLeft(p) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (p.boxDay !== day) { p.boxDay = day; p.boxCount = 0; }
+    return Math.max(0, RULES.boxesPerDay + (this.passOn(p) ? 1 : 0) - p.boxCount);
+  }
+  // open a box: i = index in the inventory, or -1 for today's free daily box
+  cmdBoxOpen(p, i = -1) {
+    if (!this.loot) return { err: 'noBoxes' };
+    this.fixPending(p);
+    if (p.boxPending) return { pick: p.boxPending.list.length, bt: p.boxPending.t };
+    let type;
+    if (i < 0) { if (this.dailyLeft(p) <= 0) return { err: 'noBoxes' }; type = this.loot.sourceType('daily'); if (!type) return { err: 'noBoxes' }; p.boxCount++; }
+    else { const b = (p.boxes || [])[i]; if (!b) return { err: 'noBoxes' }; type = b.t; if (!this.loot.type(type)) return { err: 'noBoxes' }; p.boxes.splice(i, 1); }
+    const t = this.loot.type(type);
+    p.pity = p.pity || { n: 0 };
+    const list = this.loot.pickEntries(t, p.pity).map(e => this.loot.resolve(e, this.shop ? this.shop.all : {}, DECOS.filter(d => !FLOWERS.includes(d))));
+    if (t.pick) { p.boxPending = { t: type, list }; return { pick: list.length, bt: type }; } // choose one of the hidden rewards
+    const got = list.map(r => this.applyReward(p, r));
+    this.loot.addLog([p.name, 'open', type, got.map(rewardStr).join(', ')]);
+    return { boxResult: { bt: type, all: got, picked: -1 } };
+  }
+  // boxes saved by older versions: [{k, n, res, d}, ...] → { t, list } in the new reward format
+  fixPending(p) {
+    if (!Array.isArray(p.boxPending)) return;
+    const conv = (b) => b.k === 'res' ? { k: 'res', r: 'all', n: b.res ? Math.round(Object.values(b.res).reduce((a, v) => a + v, 0) / 4) : 150 } : b.k === 'building' ? { k: 'pu', pu: 'instant' } : b.k === 'shield' ? { k: 'pu', pu: 'shield' } : b.k === 'reveal' ? { k: 'pu', pu: 'scout' } : { ...b };
+    p.boxPending = { t: 'daily', list: p.boxPending.map(conv) };
+  }
+  cmdBoxPick(p, i) {
+    this.fixPending(p);
+    const box = p.boxPending; if (!box || !(i >= 0 && i < box.list.length)) return;
+    p.boxPending = null;
+    const r = this.applyReward(p, box.list[i]);
+    this.loot.addLog([p.name, 'open', box.t, rewardStr(r)]);
+    return { boxResult: { bt: box.t, picked: i, all: box.list.map((x, k) => k === i ? r : x) } };
+  }
+  // give one reward; duplicates of owned cosmetics become coins or shards
+  applyReward(p, r) {
+    const out = { ...r };
+    if (r.k === 'res') { const ks = r.r === 'all' ? ['f', 'w', 'g', 's'] : [r.r]; for (const k of ks) if (k in p.res) p.res[k] += r.n; }
+    else if (r.k === 'coins') this.addCoins(p, r.n, 'box');
+    else if (r.k === 'shards') p.shards = (p.shards || 0) + r.n;
+    else if (r.k === 'villagers' || r.k === 'soldiers') {
+      const tc = this.townHall(p);
+      if (!tc) { p.res.f += 300; p.res.g += 100; out.k = 'res'; out.r = 'all'; out.n = 100; }
+      else for (let k = 0; k < r.n; k++) this.spawnUnitNear(tc, r.k === 'villagers' ? 'villager' : ['swordsman', 'spearman', 'archer'][k % 3]);
+    }
+    else if (r.k === 'deco') { p.decoTokens = p.decoTokens || {}; p.decoTokens[r.d] = (p.decoTokens[r.d] || 0) + 1; }
+    else if (r.k === 'card') (p.cardOffers = p.cardOffers || []).push(this.rollCards());
+    else if (r.k === 'box') { if (!this.giveBox(p, r.box, 'box')) out.lost = 1; }
+    else if (r.k === 'pu') { this.givePu(p, r.pu); const c = this.loot.pu[r.pu] || {}; out.pct = c.pct; out.min = c.min; }
+    else if (r.k === 'cosmetic') {
+      const it = this.shopItem(r.item);
+      if (!it) { this.addCoins(p, this.loot.settings.dupeCoins, 'box'); out.k = 'coins'; out.n = this.loot.settings.dupeCoins; }
+      else if ((p.owned || []).includes(r.item)) { // duplicate
+        const st = this.loot.settings;
+        if (st.dupe === 'shards') { p.shards = (p.shards || 0) + st.dupeShards; out.dupe = 'shards'; out.n = st.dupeShards; }
+        else { this.addCoins(p, st.dupeCoins, 'box'); out.dupe = 'coins'; out.n = st.dupeCoins; }
+      } else { p.owned = p.owned || []; p.owned.push(r.item); }
+    }
+    return out;
+  }
 
   // ---------- fog of war ----------
   // vision is shared by a team; recomputed for online players only, every 0.5 s
@@ -644,6 +865,7 @@ export class Game {
   }
 
   onBuilt(b) {
+    if (!BUILDINGS[b.type].tile && !WALLSET.has(b.type)) this.events.push({ e: 'built', x: b.x + b.size / 2, y: b.y + b.size / 2, o: b.owner });
     const p = this.players.get(b.owner);
     const d = BUILDINGS[b.type];
     if (d.tile) { // the foundation becomes a road / bridge tile that everyone can use
@@ -678,10 +900,10 @@ export class Game {
       for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) if (this.occ[y * W + x] === e.id) { this.occ[y * W + x] = 0; this.gateOwner[y * W + x] = 0; }
       for (const it of e.q) if (it.tech) p.researching = (p.researching || []).filter(t => t !== it.tech);
       p.nb--; if (BUILDINGS[e.type].deco) p.nd = Math.max(0, (p.nd || 0) - 1); this.bset(p).delete(e.id); this.recalcPop(p);
-      if (!quiet) this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2 });
+      if (!quiet) this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2, ko: killerOwner > 0 ? killerOwner : undefined });
     } else {
       p.pop--;
-      this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type });
+      this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type, ko: killerOwner > 0 ? killerOwner : undefined });
       if (this.boss && e.owner === BOSS) { this.boss.ids.delete(e.id); if (e.id === this.boss.lord) this.boss.lordDown = killerOwner > 0 ? killerOwner : -1; }
     }
     const k = killerOwner && killerOwner !== e.owner ? this.players.get(killerOwner) : null;
@@ -996,8 +1218,9 @@ export class Game {
     if (d.deco) {
       x = Math.floor(x); y = Math.floor(y);
       const token = p.decoTokens && p.decoTokens[type] > 0;
+      if (d.premium && !token) return { err: 'needToken' };
       if (!token && !this.hasDone(p, 'market')) return { err: 'needMarket' };
-      if ((p.nd || 0) >= RULES.maxDecos) return { err: 'decoLimit' };
+      if ((p.nd || 0) >= RULES.maxDecos + (p.decoExtra || 0)) return { err: 'decoLimit' };
       if (!this.canPlace(x, y, 1)) return { err: 'badPlace' };
       let near = false;
       for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && Math.hypot(b.x - x, b.y - y) < RULES.buildRadius) { near = true; break; } }
@@ -1192,13 +1415,15 @@ export class Game {
     if (!this.hasMarket(p)) return { err: 'needMarket' };
     const r = String(m.r || ''); if (!['f', 'w', 's'].includes(r)) return;
     if (m.op === 'buy') {
-      const price = Math.round(this.market[r] * (this.evOn('fair') ? 0.5 : 1));
+      const own = (p.fairUntil || 0) > Date.now() ? 1 - (p.fairPct || 20) / 100 : 1; // own trade fair (shop)
+      const price = Math.round(this.market[r] * (this.evOn('fair') ? 0.5 : 1) * own);
       if (p.res.g < price) return { err: 'noRes' };
       p.res.g -= price; p.res[r] += 100; if (this.evOn('fair')) this.evScore(p, price);
       this.market[r] = Math.min(MARKET.max, this.market[r] * (1 + MARKET.step));
     } else if (m.op === 'sell') {
       if (p.res[r] < 100) return { err: 'noRes' };
-      p.res[r] -= 100; p.res.g += Math.round(this.market[r] * MARKET.sellCut); if (this.evOn('fair')) this.evScore(p, Math.round(this.market[r] * MARKET.sellCut));
+      const ownS = (p.fairUntil || 0) > Date.now() ? 1 + (p.fairPct || 20) / 100 : 1;
+      p.res[r] -= 100; p.res.g += Math.round(this.market[r] * MARKET.sellCut * ownS); if (this.evOn('fair')) this.evScore(p, Math.round(this.market[r] * MARKET.sellCut));
       this.market[r] = Math.max(MARKET.min, this.market[r] * (1 - MARKET.step));
     } else return;
     return { ack: 'trade' };
@@ -1237,35 +1462,6 @@ export class Game {
     const fk = this.evOn('fair') ? 0.5 : 1;
     return { prices: { f: Math.round(this.market.f * fk), w: Math.round(this.market.w * fk), s: Math.round(this.market.s * fk) }, cut: MARKET.sellCut / fk,
       offers: this.offers.map(o => ({ id: o.id, from: (this.players.get(o.from) || {}).name || '?', mine: o.from, gr: o.gr, gn: o.gn, wr: o.wr, wn: o.wn })) };
-  }
-
-  // ---------- reward boxes ----------
-  cmdBoxOpen(p) {
-    const day = new Date().toISOString().slice(0, 10);
-    if (p.boxDay !== day) { p.boxDay = day; p.boxCount = 0; }
-    const perDay = RULES.boxesPerDay + (this.passOn(p) ? 1 : 0);
-    if (p.boxPending) return { box: p.boxPending.length, left: perDay - p.boxCount + (p.bonusBoxes || 0) };
-    if (p.boxCount >= perDay) { if ((p.bonusBoxes || 0) > 0) { p.bonusBoxes--; p.boxCount--; } else return { err: 'noBoxes' }; }
-    const roll = () => { let r = Math.random() * BOX_REWARDS.reduce((a, b) => a + b.w, 0); for (const b of BOX_REWARDS) { if (r < b.w) return b; r -= b.w; } return BOX_REWARDS[0]; };
-    p.boxPending = [roll(), roll(), roll()].map(b => ({ ...b, ...(b.k === 'deco' ? { d: DECOS[Math.floor(Math.random() * DECOS.length)] } : {}) }));
-    p.boxCount++;
-    return { box: 3, left: perDay - p.boxCount + (p.bonusBoxes || 0) };
-  }
-  cmdBoxPick(p, i) {
-    const box = p.boxPending; if (!box || !(i >= 0 && i < 3)) return;
-    p.boxPending = null;
-    const r = box[i];
-    const tc = [...this.bset(p)].map(id => this.ents.get(id)).find(e => e && e.type === 'tc' && e.progress >= 1);
-    if ((r.k === 'villagers' || r.k === 'soldiers') && !tc) { p.res.f += 300; p.res.g += 100; }
-    else if (r.k === 'villagers') for (let k = 0; k < r.n; k++) this.spawnUnitNear(tc, 'villager');
-    else if (r.k === 'soldiers') for (let k = 0; k < r.n; k++) this.spawnUnitNear(tc, ['swordsman', 'spearman', 'archer'][k % 3]);
-    else if (r.k === 'building') p.freeBuilds = (p.freeBuilds || 0) + r.n;
-    else if (r.k === 'res') for (const [k, v] of Object.entries(r.res)) p.res[k] += v;
-    else if (r.k === 'shield') this.protect(p, r.n);
-    else if (r.k === 'reveal') this.grantReveal(p);
-    else if (r.k === 'deco') { p.decoTokens = p.decoTokens || {}; p.decoTokens[r.d] = (p.decoTokens[r.d] || 0) + 1; }
-    else if (r.k === 'coins') this.addCoins(p, r.n, 'box');
-    return { boxResult: { picked: i, all: box.map(b => ({ k: b.k, n: b.n, res: b.res, d: b.d })) } };
   }
 
   cmdTrain(p, bid, type, n = 1) {
@@ -1455,6 +1651,7 @@ export class Game {
       const td = UNITS[target.type];
       if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
       amount = Math.max(1, amount - (td.armor || 0) - (MILITARY.has(target.type) ? tp.mods.armor : 0));
+      if (MILITARY.has(target.type) && tp.pu) amount /= this.puMul(tp, 'combat');
     } else if (target.k === 'b') {
       amount *= tp.mods.bdmg;
       if (tp.mods.spikes && (target.type === 'wall' || target.type === 'gate') && att && att.k === 'u' && UNITS[att.type].range <= 1.2) { att.hp -= 3; if (att.hp <= 0) this.removeEnt(att, target.owner); }
@@ -1504,7 +1701,7 @@ export class Game {
       this.rocks = this.rocks.filter(r => r.t > 0);
     }
     this.secT = (this.secT || 0) + dt;
-    if (this.secT >= 1) { this.secT = 0; try { this.everySecond(); this.eventTick(); } catch (err) { logErr(err); } }
+    if (this.secT >= 1) { this.secT = 0; try { this.everySecond(); this.eventTick(); for (const p of this.players.values()) if (p.raid || p.shieldWait || p.puStore) this.puTick(p); } catch (err) { logErr(err); } }
   }
 
   eventTick() {
@@ -1645,7 +1842,7 @@ export class Game {
       if (!b.q[0].tech && p.pop >= p.popCap) { b.housed = true; }
       else {
         b.housed = false;
-        b.q[0].t -= dt;
+        b.q[0].t -= dt * (b.q[0].tech ? 1 : this.puMul(p, 'train'));
         if (b.q[0].t <= 0 && b.q[0].tech) {
           const it = b.q.shift();
           p.researching = (p.researching || []).filter(t => t !== it.tech);
@@ -1744,7 +1941,7 @@ export class Game {
           const md = Math.hypot(Math.max(mb.x - u.x, 0, u.x - (mb.x + mb.size)), Math.max(mb.y - u.y, 0, u.y - (mb.y + mb.size)));
           if (md > 0.75) { if (!u.path) { if (!u.inQ) this.reqPathRect(u, mb.x, mb.y, mb.x + mb.size - 1, mb.y + mb.size - 1, 1); break; } this.follow(u, dt); break; }
           const fest = this.evOn('festival') ? 2 : 1;
-          u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine) * fest;
+          u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine) * fest * this.gatherMul(p);
           if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; if (fest > 1) this.evScore(p, 3); this.events.push({ e: 'mined', x: mb.x + 1, y: mb.y + 1, o: u.owner }); }
           u.face = mb.x + 1 > u.x ? 1 : -1;
           break;
@@ -1787,7 +1984,7 @@ export class Game {
         }
         u.failN = 0;
         u.gt += dt;
-        let gt = (u.wellT > this.time ? 1 / (1 + RULES.wellBonus) : 1) * (task.farm ? RULES.farmGatherTime * p.mods.farm : RULES.gatherTime[task.r] * (task.r === 'w' ? p.mods.wood : (task.r === 'g' || task.r === 's') ? p.mods.mine : 1));
+        let gt = (u.wellT > this.time ? 1 / (1 + RULES.wellBonus) : 1) / this.gatherMul(p) * (task.farm ? RULES.farmGatherTime * p.mods.farm : RULES.gatherTime[task.r] * (task.r === 'w' ? p.mods.wood : (task.r === 'g' || task.r === 's') ? p.mods.mine : 1));
         if (task.farm && this.wx.k === 'rain') gt /= 1 + RULES.rainFarm;
         if (task.farm) { if (u.blessT === undefined || this.time - u.blessT > 2) { u.blessT = this.time; u.blessed = this.priestNear(u); } if (u.blessed) gt /= p.mods.auraBoost; if (this.evOn('festival')) gt /= 2; }
         u.working = true;
@@ -1850,7 +2047,7 @@ export class Game {
         }
         u.working = true;
         if (b.progress < 1) {
-          b.progress = Math.min(1, b.progress + dt * p.mods.build / bd.time);
+          b.progress = Math.min(1, b.progress + dt * p.mods.build * this.puMul(p, 'build') / bd.time);
           b.hp = Math.min(bd.hp, b.hp + bd.hp * dt / bd.time);
           if (b.progress >= 1) { this.onBuilt(b); p.notifyBuilt = b.type; }
         } else { // repair
@@ -1873,7 +2070,7 @@ export class Game {
           u.path = null; u.working = true;
           if (u.cd <= 0) {
             u.cd = def.cd;
-            const a = def.atk + (MILITARY.has(u.type) && u.type !== 'ram' ? p.mods.atk : 0);
+            const a = (def.atk + (MILITARY.has(u.type) && u.type !== 'ram' ? p.mods.atk : 0)) * (MILITARY.has(u.type) ? this.puMul(p, 'combat') : 1);
             const dmg = t.k === 'b' ? a * def.bvs : a;
             if (def.range > 2) {
               const miss = this.wx.k === 'wind' && t.k === 'u' && Math.random() < RULES.windMiss; // the wind carries some arrows past
@@ -2115,7 +2312,7 @@ export class Game {
       this.addEnt(e);
       if (e.k === 'b') { this.bset(this.players.get(e.owner)).add(e.id); const d = BUILDINGS[e.type]; if ((d.heal || d.well) && e.progress >= 1) this.auraB.add(e.id); }
     }
-    for (const p of this.players.values()) if (!p.sys) this.countTC(p);
+    for (const p of this.players.values()) if (!p.sys) { this.countTC(p); this.fixPending(p); }
     this.addSystemPlayers(); // older saves stored the system players' Georgian names: reset to neutral ids
   }
 
@@ -2123,14 +2320,14 @@ export class Game {
   wipe() {
     this.event = null;
     const top = [...this.players.values()].filter(p => !p.sys && !p.admin && p.res && p.res.g > 0).sort((a, b) => b.res.g - a.res.g).slice(0, 10);
-    top.forEach((p, i) => this.addCoins(p, WIPE_COINS[i] || 0, 'wipe')); // weekly top 10 get coins
+    top.forEach((p, i) => { this.addCoins(p, WIPE_COINS[i] || 0, 'wipe'); if (this.loot) this.giveBox(p, this.loot.sourceType('top10'), 'top10'); }); // weekly top 10 get coins and a box
     const ranking = top.map((p, i) => ({ place: i + 1, name: p.name, glory: Math.floor(p.res.g), kills: p.tcKills || 0, color: p.color, coins: WIPE_COINS[i] || 0 }));
     this.newWorld(Math.floor(Math.random() * 1e9));
     this.pathQueue = [];
     this.offers = []; this.market = { ...MARKET.base };
     for (const p of this.players.values()) {
       if (p.sys) { p.pop = 0; this.bset(p).clear(); continue; }
-      Object.assign(p, { res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null, explored: null, nd: 0, truceUntil: 0, reveals: [], lastFight: 0 }); this.bset(p).clear();
+      Object.assign(p, { res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null, pu: {}, puStore: null, raid: null, festUntil: 0, fairUntil: 0, instant: 0, explored: null, nd: 0, truceUntil: 0, reveals: [], lastFight: 0 }); this.bset(p).clear();
     }
     return ranking;
   }

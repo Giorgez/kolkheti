@@ -490,3 +490,34 @@ body.touch.drawer-open #event-hud { display: none; }
 .sndf { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 12px; flex-wrap: wrap; }
 .sndf .sndn { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sndf .snd-vol { width: 110px; } .sndf button { padding: 2px 8px; }
+/* 1.3: power-up bar, shop tabs, box inventory */
+#pu-bar { display: flex; gap: 4px; overflow: hidden; }
+#pu-bar .pu { background: rgba(40,28,14,.85); color: #ffe070; border: 1px solid #e8c070; border-radius: 10px; padding: 1px 7px; font-size: 12px; white-space: nowrap; font-weight: 700; }
+.shop-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.shop-tabs button { padding: 5px 10px; font-size: 13px; background: rgba(255,255,255,.4); border: 1px solid #b08a50; border-radius: 14px; }
+.shop-tabs button.on { background: #8a5a2a; color: #fff3d0; }
+.shop-item .sdesc { font-size: 11px; color: #6a5030; line-height: 1.25; }
+.shop-item s { color: #a05040; font-size: 11px; } .shop-item .sale { font-size: 10px; color: #b02a20; font-weight: 700; }
+.swatches { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; } .swatches i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #5a3a1e; cursor: pointer; font-style: normal; font-size: 11px; line-height: 14px; text-align: center; } .swatches i.on { outline: 2px solid #fff; } .swatches i.off { background: #ddd; }
+.box-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .box-top img { width: 28px; vertical-align: middle; }
+.box-inv { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.box-item { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px; border: 2px solid #b08a50; border-radius: 8px; background: rgba(255,255,255,.35); text-align: center; font-size: 12px; }
+.box-item img { width: 52px; } .box-item button { padding: 3px 8px; margin: 1px; }
+.tier-r { border-color: #3a7fe0 !important; } .tier-e { border-color: #9a4ad8 !important; } .tier-l { border-color: #e8a020 !important; box-shadow: 0 0 8px rgba(232,160,32,.6); }
+table.odds { width: 100%; border-collapse: collapse; font-size: 13px; } table.odds td { padding: 4px 6px; border-bottom: 1px solid #d8c090; }
+table.odds tr.tier-r td:first-child { color: #2a5fb0; } table.odds tr.tier-e td:first-child { color: #7a3ab8; } table.odds tr.tier-l td:first-child { color: #b87810; font-weight: 700; }
+.boxes .emo { font-size: 26px; display: block; } .boxes .emo img { width: 40px; }
+.chat-sticker { font-size: 30px; line-height: 1.1; }
+#sticker-btn { padding: 0 6px; }
+#sticker-btn { position: fixed; z-index: 6; left: 360px; top: 80px; font-size: 18px; background: rgba(40,28,14,.8); border: 1px solid #e8c070; border-radius: 6px; padding: 2px 6px; }
+#sticker-pop { position: fixed; z-index: 7; left: 360px; top: 112px; display: grid; grid-template-columns: repeat(6, 36px); gap: 2px; background: rgba(40,28,14,.95); border: 1px solid #e8c070; border-radius: 8px; padding: 4px; }
+#sticker-pop button { font-size: 22px; background: none; border: 0; padding: 2px; }
+/* Admin → მაღაზია / ყუთები */
+.sa-wrap { max-height: 46vh; } .sa-table td { font-size: 12px; vertical-align: top; } .sa-table input { padding: 3px; } .sa-table tr.off { opacity: .55; }
+.la-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; } .la-types .off { opacity: .5; }
+.la-ed { border: 2px solid #b08a50; border-radius: 8px; padding: 8px; margin: 8px 0; background: rgba(255,255,255,.3); }
+.la-rows td { font-size: 12px; } .la-rows select, .la-rows input { padding: 3px; }
+#le-sum.bad { color: #b02a20; } .la-sim { color: #2a6a3a; font-weight: 700; font-size: 12px; }
+.la-log { max-height: 220px; overflow-y: auto; font-size: 12px; } .la-log div { border-bottom: 1px dotted #c8a870; padding: 2px 0; }
+#la-settings label { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.la-rows { display: block; overflow-x: auto; max-width: 100%; } .la-rows th { padding: 3px 4px; height: auto; font-size: 12px; } .la-rows td { padding: 2px 3px; } .la-rows select { max-width: 150px; }
