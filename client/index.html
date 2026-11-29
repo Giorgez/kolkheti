@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="" data-tc="title">
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/favicon.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <title data-t="title"></title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -24,7 +24,7 @@
   <canvas id="login-map"></canvas>
   <div class="login-wrap">
     <div class="card login-card">
-      <img class="login-logo" src="icons/icon-192.png" alt="">
+      <img class="login-logo" src="icons/logo.svg" alt="">
       <h1 id="title"></h1>
       <p id="subtitle"></p>
       <div id="continue-box" class="hidden">
@@ -32,14 +32,18 @@
         <button id="other" class="link"></button>
       </div>
       <div id="form-box">
-        <input id="name" maxlength="16" autocomplete="username">
-        <input id="pass" type="password" maxlength="64" autocomplete="current-password">
-        <button id="play" class="primary wide"></button>
-        <p id="account-note" class="muted small"></p>
+        <p id="g-note" class="muted small"></p>
+        <div id="gbtn"></div>
+        <div id="name-box" class="hidden">
+          <p id="name-l" class="small"></p>
+          <input id="name" maxlength="16" autocomplete="nickname">
+          <button id="play" class="primary wide"></button>
+        </div>
       </div>
       <label class="region-row"><span id="region-label"></span><select id="region"></select></label>
       <div id="login-status"></div>
       <div id="server-info" class="muted small"></div>
+      <a id="privacy-link" class="muted small" href="/privacy" target="_blank" rel="noopener"></a>
     </div>
     <div class="card side-card">
       <div id="hof"></div>
@@ -237,6 +241,10 @@
         <div class="adm-row"><span id="adm-auto-st" style="align-self:center"></span><button id="adm-auto" class="secondary"></button></div>
       </section>
       <section data-pane="shop" class="hidden">
+        <h3 data-t="ad.set"></h3>
+        <div class="adm-row"><input id="adm-adc" placeholder="ca-pub-…" style="flex:1;min-width:200px"><label><input type="checkbox" id="adm-adt"> <span data-t="ad.test"></span></label>
+          <label><span data-t="ad.boxDay"></span> <input id="adm-adb" type="number" min="0" max="10" style="width:56px"></label><label><span data-t="ad.respDay"></span> <input id="adm-adr" type="number" min="0" max="10" style="width:56px"></label><button id="adm-ad-save" class="secondary" data-t="ad.save"></button></div>
+        <p class="muted small" data-t="ad.note"></p>
         <div class="adm-row"><span id="adm-durl-l" style="align-self:center"></span><input id="adm-durl" type="url" style="flex:1;min-width:200px"><button id="adm-durl-save" class="secondary"></button></div>
         <h3 data-t="ui.h313"></h3>
         <div id="adm-reqs"></div>
@@ -332,6 +340,7 @@
       <h2 id="defeat-title"></h2>
       <p id="defeat-sub"></p>
       <button id="respawn" class="primary"></button>
+      <button id="defeat-ad" class="secondary hidden"></button>
     </div>
   </div>
 </div>

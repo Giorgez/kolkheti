@@ -9,7 +9,7 @@ import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, T
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
 const MILITARY = new Set(MILITARY_TYPES);
-export const NATURE = -1, BANDITS = -2, BOSS = -3; // system players
+export const NATURE = -1, BANDITS = -2, BOSS = -3, CAPITAL = -4; // system players (CAPITAL: Tbilisi's garrison)
 const WALLSET = new Set(['wall', 'gate', 'fence', 'palisade']);
 const cleanText = (s, n) => String(s || '').replace(/[<>&"'`\\|]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 const rewardStr = (r) => r.k + (r.n ? ':' + r.n : '') + (r.item ? ':' + r.item : '') + (r.d ? ':' + r.d : '') + (r.pu ? ':' + r.pu : '') + (r.box ? ':' + r.box : '') + (r.dupe ? '(dupe)' : '');
@@ -38,10 +38,69 @@ export class Game {
   }
 
   addSystemPlayers() {
-    for (const [id, name, color] of [[NATURE, 'nature', '#8a7a5a'], [BANDITS, 'bandits', '#3a3a3a'], [BOSS, 'enemy', '#9c2a24']]) { // shown as KA.sys[name]
+    for (const [id, name, color] of [[NATURE, 'nature', '#8a7a5a'], [BANDITS, 'bandits', '#3a3a3a'], [BOSS, 'enemy', '#9c2a24'], [CAPITAL, 'capital', '#c9a227']]) { // shown as KA.sys[name]
       if (this.players.has(id)) { this.players.get(id).name = name; continue; }
       this.players.set(id, { id, name, color, sys: true, res: { f: 0, w: 0, g: 0, s: 0 }, pop: 0, popCap: 1e9, nb: 0, kills: 0, glory: 0, protUntil: 0, defeated: false, tech: [], cards: [], mods: techMods([]) });
     }
+  }
+
+
+  // ---------- Tbilisi: the NPC capital (public world only; set up by the server) ----------
+  // Walls with four openings, four towers, a palace and a garrison that belongs to the system player CAPITAL.
+  // Breaking the palace captures the city: the palace, towers and garrison then serve the new holder (allies()).
+  setupCapital() {
+    const rg = REGIONS.find(r => r.id === 'tbilisi'); if (!rg) return null;
+    const R = 7, ok = (x, y) => { const t = this.tiles[y * W + x]; return (t === T.GRASS || t === T.HILL || t === T.SAND) && !this.occ[y * W + x]; };
+    let best = null, bestN = -1;
+    for (let dy = -14; dy <= 14; dy += 2) for (let dx = -18; dx <= 18; dx += 2) {
+      const cx = rg.x + dx, cy = rg.y + dy; if (cx < R + 3 || cy < R + 3 || cx >= W - R - 3 || cy >= H - R - 3) continue;
+      let core = true; for (let y = cy - 3; y <= cy + 2 && core; y++) for (let x = cx - 3; x <= cx + 2 && core; x++) if (!ok(x, y)) core = false;
+      if (!core) continue;
+      let n = 0; for (let y = cy - R; y <= cy + R; y++) for (let x = cx - R; x <= cx + R; x++) if (ok(x, y)) n++;
+      n -= (Math.abs(dx) + Math.abs(dy)) * 2; // prefer the middle of the region
+      if (n > bestN) { bestN = n; best = [cx, cy]; }
+    }
+    if (!best) return null;
+    const [cx, cy] = best, sp = this.players.get(CAPITAL);
+    const palace = this.createBuilding(sp, 'palace', cx - 2, cy - 2, true); palace.cap = 1;
+    for (let k = -R; k <= R; k++) for (const [x, y] of [[cx + k, cy - R], [cx + k, cy + R], [cx - R, cy + k], [cx + R, cy + k]]) {
+      if (Math.abs(k) <= 1) continue; // an opening in the middle of each side
+      if (ok(x, y)) { const w = this.createBuilding(sp, Math.abs(k) === R ? 'tower' : 'wall', x, y, true); w.cap = 1; }
+    }
+    this.capital = { x: cx, y: cy, holder: 0, since: Date.now(), palace: palace.id, nextUnit: 0, nextPay: Date.now() + RULES.capital.payEvery * 1e3 };
+    for (let k = 0; k < RULES.capital.garrison; k++) this.capitalUnit();
+    return this.capital;
+  }
+  capitalUnit() {
+    const c = this.capital, pal = c && this.ents.get(c.palace); if (!pal) return;
+    const types = RULES.capital.units, n = [...this.ents.values()].filter(e => e.k === 'u' && e.owner === CAPITAL).length;
+    const u = this.spawnUnitNear(pal, types[n % types.length]); if (u) { u.cap = 1; u.stance = 0; }
+  }
+  capitalTick(now) {
+    const c = this.capital; if (!c) return;
+    const pal = this.ents.get(c.palace); if (!pal) { this.capital = null; return; }
+    let n = 0;
+    for (const e of this.ents.values()) {
+      if (e.k !== 'u' || e.owner !== CAPITAL) continue; n++;
+      if (e.st === ST.idle && Math.hypot(e.x - c.x, e.y - c.y) > RULES.capital.leash) this.setMove(e, c.x + (Math.random() * 6 - 3), c.y + (Math.random() * 6 - 3)); // back home
+    }
+    if (n < RULES.capital.garrison && now >= c.nextUnit) { c.nextUnit = now + RULES.capital.respawnSec * 1e3; this.capitalUnit(); }
+    if (now >= c.nextPay) {
+      c.nextPay = now + RULES.capital.payEvery * 1e3;
+      const h = this.players.get(c.holder);
+      if (h && !h.defeated) { for (const [k, v] of Object.entries(RULES.capital.pay)) h.res[k] += v; }
+      else if (c.holder) { c.holder = 0; this.capNews = { holder: 0 }; } // the holder fell: the city stands alone again
+    }
+  }
+  captureCapital(pal, by) {
+    const c = this.capital, p = this.players.get(by);
+    if (!c || !p || p.sys || by === c.holder) { pal.hp = 1; return; }
+    c.holder = by; c.since = Date.now();
+    pal.hp = BUILDINGS.palace.hp * RULES.capital.keepHp;
+    for (const e of this.ents.values()) if (e.cap && e.k === 'b' && e.hp < BUILDINGS[e.type].hp * 0.3) e.hp = BUILDINGS[e.type].hp * 0.3;
+    for (const e of this.ents.values()) if (e.k === 'u' && e.owner === CAPITAL && e.target) { e.target = 0; e.st = ST.idle; } // the garrison changes sides
+    this.capNews = { holder: by, name: p.name, color: p.color };
+    this.events.push({ e: 'capital', o: by });
   }
 
   // ---------- world setup ----------
@@ -56,7 +115,7 @@ export class Game {
     this.land = null;
     if (!this.wx) this.wx = { k: 'clear', until: 0, ang: 0, forced: false }; // clear sky after start
     this.buckets = Array.from({ length: BW * BH }, () => new Set());
-    this.ents.clear();
+    this.ents.clear(); this.capital = null;
     this.cityOwner = CITIES.map(() => 0);
     this.rnd = mulberry32(seed ^ 0x5eed);
   }
@@ -121,7 +180,8 @@ export class Game {
     const spot = this.findSpawn(region);
     if (!spot) return false;
     const [sx, sy] = spot;
-    p.res = { ...RULES.startRes }; p.tech = []; p.researching = []; p.cards = []; p.cardOffers = []; p.mods = techMods([]); p.decayAt = 0; p.freeBuilds = 0;
+    p.res = { ...RULES.startRes }; if (p.adBonus) { for (const k in p.res) p.res[k] = Math.round(p.res[k] * 1.5); p.adBonus = 0; } // watched an ad after defeat
+    p.tech = []; p.researching = []; p.cards = []; p.cardOffers = []; p.mods = techMods([]); p.decayAt = 0; p.freeBuilds = 0;
     p.protUntil = Date.now() + RULES.protectionMin * 60e3;
     p.defeated = false;
     // guarantee fair starting resources
@@ -149,7 +209,7 @@ export class Game {
 
   findSpawn(region) {
     const tcs = [...this.ents.values()].filter(e => e.k === 'b' || (e.k === 'u' && e.owner === BANDITS));
-    const rg = REGIONS.find(r => r.id === region);
+    const rg = REGIONS.find(r => r.id === region && !(this.capital && r.id === 'tbilisi'));
     // a chosen region is searched first (within ~45 tiles of its centre); otherwise / then the whole map
     for (const area of rg ? [rg, null] : [null]) for (const spacing of [30, 24, 18, 13, 10]) {
       for (let tries = 0; tries < (area ? 500 : 1500); tries++) {
@@ -165,6 +225,7 @@ export class Game {
         }
         if (!ok) continue;
         for (const b of tcs) if (Math.hypot(b.x - x, b.y - y) < spacing) { ok = false; break; }
+        if (this.capital && Math.hypot(this.capital.x - x, this.capital.y - y) < 26) continue; // nobody starts inside Tbilisi
         if (!ok) continue;
         if (spacing >= 18 && this.countNear(x, y, 14, T.FOREST) < 15) continue;
         return [x, y];
@@ -189,6 +250,7 @@ export class Game {
   allies(a, b) {
     if (a === b) return true;
     if (a < 0 && b < 0) return true; // animals and bandits leave each other alone
+    if (a === CAPITAL || b === CAPITAL) { const h = this.capital && this.capital.holder, o = a === CAPITAL ? b : a; if (!h || o <= 0) return false; if (o === h) return true; const ph = this.players.get(h), po = this.players.get(o); return !!(ph && po && ph.team && ph.team === po.team); }
     const pa = this.players.get(a), pb = this.players.get(b);
     return !!(pa && pb && pa.team && pa.team === pb.team);
   }
@@ -1781,6 +1843,7 @@ export class Game {
         p.notify = { e: 'underAttack', x: target.x + (target.size || 1) / 2, y: target.y + (target.size || 1) / 2, hit: target.type, ...who, by: key };
       }
     }
+    if (target.hp <= 0 && target.cap) { this.captureCapital(target, attackerOwner); return; }
     if (target.hp <= 0) { this.removeEnt(target, attackerOwner); return; }
     // idle soldiers retaliate
     if (att && target.k === 'u' && att.k === 'u') {
@@ -1909,6 +1972,7 @@ export class Game {
       }
     }
     this.auraTick();
+    this.capitalTick(now);
     this.weatherTick(now);
     this.idleTick();
     if (this.time - (this.wildT || -99) > 5) { this.wildT = this.time; this.updateWild(); }
@@ -2349,7 +2413,7 @@ export class Game {
           Math.round(e.hp / UNITS[e.type].hp * 100), e.st, (e.moving ? 1 : 0) | (e.working ? 2 : 0) | ((e.carryN > 0 ? 'fwgs'.indexOf(e.carry) + 1 : 0) << 2) | (this.taskCode(e) << 5) | ((e.stance || 0) << 9) | ((e.cargo ? e.cargo.length : 0) << 11)]);
       } else {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
-        if (!this.seesBuilding(p, e)) return;
+        if (!e.cap && !this.seesBuilding(p, e)) return; // Tbilisi's walls and palace are a landmark everyone sees
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
           Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : e.type === 'mine' && e.progress >= 1 ? 110 + (e.mw || 0) : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
@@ -2390,7 +2454,7 @@ export class Game {
   serialize() {
     return {
       v: 2, mapV: MAP_VERSION, wx: this.wx, sugg: this.sugg || [], suggId: this.suggId || 0, seed: this.seed, nextId: this.nextId, nextPid: this.nextPid, wipeAt: this.wipeAt,
-      teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
+      cap: this.capital, teams: [...this.teams.values()], nextTeam: this.nextTeam, market: this.market, offers: this.offers, nextOffer: this.nextOffer,
       tiles: Buffer.from(this.tiles).toString('base64'), moat: this.moatList(),
       res: Buffer.from(new Uint8Array(this.res.buffer)).toString('base64'),
       players: [...this.players.values()].filter(p => !p.sys).map(({ notify, notifyBuilt, notifyTrained, notifyTech, notifyHunt, online, mods, explored, _rv, _idle, ...p }) => ({ ...p, exB: explored ? Game.packBits(explored) : null })),
@@ -2421,7 +2485,7 @@ export class Game {
     this.moatOwner = new Int32Array(W * H); for (const [i, o] of s.moat || []) this.moatOwner[i] = o;
     this.teams = new Map((s.teams || []).map(t => [t.id, t])); this.nextTeam = s.nextTeam || 1;
     this.market = s.market || { ...MARKET.base }; this.offers = s.offers || []; this.nextOffer = s.nextOffer || 1;
-    this.addSystemPlayers();
+    this.addSystemPlayers(); this.capital = s.cap || null;
     for (const p of s.players) {
       p.online = false; p.tech = p.tech || []; p.cards = p.cards || []; p.mods = this.modsOf(p);
       if (p.exB) { p.explored = Game.unpackBits(p.exB, W * H); } delete p.exB;

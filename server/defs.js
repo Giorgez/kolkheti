@@ -155,6 +155,7 @@ export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index
 export const RES_KEYS = ['f', 'w', 'g', 's'];
 
 export const RULES = {
+  capital: { garrison: 10, units: ['spearman', 'archer', 'swordsman', 'archer', 'horseman'], respawnSec: 45, leash: 14, payEvery: 60, pay: { g: 40, f: 60 }, keepHp: 0.5 }, // Tbilisi
   startRes: { f: 200, w: 250, g: 100, s: 150 },
   startVillagers: 4,
   carryMax: 10,

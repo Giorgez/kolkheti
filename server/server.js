@@ -20,7 +20,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '1.5';
+const VERSION = '2.0';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -45,11 +45,32 @@ import { RULES } from './defs.js';
 if (process.env.DEV_RICH) RULES.startRes = { f: 9999, w: 9999, g: 9999, s: 9999 }; // testing only
 // admin settings (survive updates): server/data/settings.json, previous version kept as settings.bak.json
 const SETTINGS_FILE = path.join(DATA, 'settings.json');
-const SETTINGS_DEFAULT = { autoWeather: false, donateUrl: 'https://www.kisa.ge/donate/ezpz', serverEvMin: 60 };
+const SETTINGS_DEFAULT = { autoWeather: false, donateUrl: 'https://www.kisa.ge/donate/ezpz', serverEvMin: 60, adClient: '', adTest: true, adBoxDay: 3, adRespDay: 3 };
 let SETTINGS = { ...SETTINGS_DEFAULT };
 try { SETTINGS = { ...SETTINGS_DEFAULT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch { }
 function saveSettings() {
   try { if (fs.existsSync(SETTINGS_FILE)) fs.copyFileSync(SETTINGS_FILE, path.join(DATA, 'settings.bak.json')); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS, null, 1)); } catch (e) { console.error('settings not saved', e); }
+}
+// Google sign-in (the client id is public; it must list https://12.gez.ge as an allowed origin)
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '120927467478-c9u1oo7nvp8no1ol4hfmogpmn7imemte.apps.googleusercontent.com';
+const GOOGLE_TEST = process.env.GOOGLE_TEST === '1';       // tests only: accepts "test|sub|email" instead of a real Google token
+const ALLOW_PASSWORD = process.env.ALLOW_PASSWORD === '1'; // tests only: the old name + password login
+async function verifyGoogle(cred) {
+  cred = String(cred || '');
+  if (GOOGLE_TEST && cred.startsWith('test|')) { const [, sub, email] = cred.split('|'); return sub ? { sub, email: (email || '').toLowerCase() } : null; }
+  if (cred.length < 20 || cred.length > 4096) return null;
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(cred), { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const t = await r.json();
+    if (t.aud !== GOOGLE_CLIENT_ID || !['accounts.google.com', 'https://accounts.google.com'].includes(t.iss) || +t.exp * 1000 < Date.now() || !t.sub) return null;
+    return { sub: String(t.sub), email: t.email_verified === 'true' || t.email_verified === true ? String(t.email || '').toLowerCase() : '' };
+  } catch (e) { console.error('google check', e.message); return null; }
+}
+// 2.0 „12 სამეფო“: a fresh start once — the old world and accounts are kept aside as *-v1.json, never loaded again
+if (!SETTINGS.v2) {
+  for (const f of [WORLD_FILE, HOF_FILE]) try { if (fs.existsSync(f)) fs.renameSync(f, f.replace(/\.json$/, '-v1.json')); } catch (e) { console.error(e); }
+  SETTINGS.v2 = true; saveSettings();
 }
 const game = new Game();
 game.settings = SETTINGS;
@@ -63,13 +84,15 @@ if (fs.existsSync(WORLD_FILE)) {
   catch (e) { console.error('could not load world, starting fresh', e); }
 }
 if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
+if (!game.capital) game.setupCapital(); // Tbilisi, the NPC capital
 // admin account: name + password hash live in server/admin.json, which is never published
 let ADMIN = null; // looked for next to the server, then in the data folder (which updates never touch)
 for (const f of [path.join(__dirname, 'admin.json'), path.join(DATA, 'admin.json')]) { try { ADMIN = JSON.parse(fs.readFileSync(f, 'utf8')); break; } catch { } }
 if (ADMIN) { try { fs.writeFileSync(path.join(DATA, 'admin.json'), JSON.stringify(ADMIN)); } catch { } } // keep a copy that survives updates
-const isAdminName = (n) => !!ADMIN && String(n || '').trim().toLowerCase() === ADMIN.name.toLowerCase();
-function ensureAdmin() {
-  if (!ADMIN) return;
+const isAdminName = (n) => !!ADMIN && !!ADMIN.name && String(n || '').trim().toLowerCase() === ADMIN.name.toLowerCase();
+const isAdminEmail = (e) => !!ADMIN && !!ADMIN.email && !!e && e === String(ADMIN.email).toLowerCase();
+function ensureAdmin() { // the old password admin (local tests); with Google the admin is whoever signs in with ADMIN.email
+  if (!ADMIN || !ADMIN.name || !ADMIN.pass || !ALLOW_PASSWORD) return;
   let a = game.findByName(ADMIN.name);
   if (!a) { a = game.addPlayer(ADMIN.name, crypto.randomBytes(18).toString('base64url')); a.defeated = true; }
   a.pass = ADMIN.pass; a.admin = true;
@@ -85,6 +108,7 @@ function save() {
 }
 
 function doWipe() {
+  const capHolder = game.capital && game.capital.holder;
   const ranking = game.wipe();
   game.setWeather('clear', 0); game.weatherNews = null; // a new week starts under a clear sky
   ensureAdmin();
@@ -93,6 +117,8 @@ function doWipe() {
   hof.unshift({ endedAt: Date.now(), ranking });
   fs.writeFileSync(HOF_FILE, JSON.stringify(hof.slice(0, 52), null, 1));
   game.wipeAt = nextWipe();
+  game.setupCapital();
+  { const h = game.players.get(capHolder); if (h && !h.sys) game.giveTitle(h, 'tbilisi'); } // held Tbilisi when the week ended
   { // weekly title for the most custom-game wins, then the weekly count starts again
     const all = [...game.players.values()].filter(q => !q.sys && q.cgWeek > 0), best = Math.max(0, ...all.map(q => q.cgWeek));
     for (const q of all) { if (q.cgWeek === best) game.giveTitle(q, 'cg_champ'); q.cgWeek = 0; }
@@ -110,7 +136,7 @@ const server = http.createServer((req, res) => {
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
   if (p === '/texts.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(TEXTS.liveKa())); }
-  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, node: process.version, wss: wssPort, matches: MATCHES.running(), admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
+  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, gid: GOOGLE_CLIENT_ID, ad: SETTINGS.adClient ? { c: SETTINGS.adClient, t: SETTINGS.adTest ? 1 : 0 } : null, node: process.version, wss: wssPort, matches: MATCHES.running(), admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
   if (p === '/map.json') {
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
@@ -130,7 +156,7 @@ const server = http.createServer((req, res) => {
   }
   let file;
   if (p === '/defs.js') file = path.join(__dirname, 'defs.js');
-  else { if (p === '/') p = '/index.html'; file = path.join(CLIENT, path.normalize(p).replace(/^(\.\.[\/\\])+/, '')); }
+  else { if (p === '/') p = '/index.html'; if (p === '/privacy') p = '/privacy.html'; file = path.join(CLIENT, path.normalize(p).replace(/^(\.\.[\/\\])+/, '')); }
   if (!file.startsWith(CLIENT) && !file.endsWith('defs.js')) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
@@ -236,6 +262,27 @@ setInterval(() => { // drop sessions whose browser went away
 async function handle(c, m) {
   if (m.t === 'join') {
     let p = m.token && game.tokens.has(String(m.token)) ? game.players.get(game.tokens.get(String(m.token))) : null;
+    if (!p && m.g) { // Google sign-in; a new Google account picks its in-game name first
+      if (peek(fails, c.ip, 60e3) >= 20) return send(c.ws, { t: 'err', e: 'tooMany' });
+      const gi = await verifyGoogle(m.g);
+      if (!gi) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'gBad' }); }
+      p = [...game.players.values()].find(q => q.gsub === gi.sub) || null;
+      if (!p) {
+        if (m.name === undefined) return send(c.ws, { t: 'needName' });
+        const name = cleanName(m.name);
+        if (name.length < 2) return send(c.ws, { t: 'err', e: 'badName' });
+        if (reserved(name) && !isAdminEmail(gi.email)) return send(c.ws, { t: 'err', e: 'badName' });
+        if (game.findByName(name)) return send(c.ws, { t: 'err', e: 'nameTaken' });
+        if (game.players.size >= MAX_PLAYERS) return send(c.ws, { t: 'err', e: 'full' });
+        if (bump(signups, c.ip, 3600e3) > SIGNUPS_PER_HOUR) return send(c.ws, { t: 'err', e: 'tooMany' });
+        p = game.addPlayer(name, crypto.randomBytes(18).toString('base64url'));
+        p.gsub = gi.sub; p.defeated = true;
+        save();
+      }
+      p.admin = isAdminEmail(gi.email); // the email itself is not stored
+    }
+    if (!p && !ALLOW_PASSWORD) return send(c.ws, { t: 'err', e: 'gNeed' });
+    if (!p) {
     if (p && isAdminName(p.name) && !m.pass) p = null; // the admin always logs in with the password
     if (p && isAdminName(p.name) && m.pass && String(m.name || '').trim() && !isAdminName(m.name)) p = null;
     if (!p && isAdminName(m.name)) {
@@ -243,8 +290,8 @@ async function handle(c, m) {
       if (!(await checkPass(String(m.pass || ''), ADMIN.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); }
       ensureAdmin(); p = game.findByName(ADMIN.name);
     }
-    if (!p) {
-      // name + password login; a new name creates an account
+    {
+      // name + password login (tests only); a new name creates an account
       if (peek(fails, c.ip, 60e3) >= 10) return send(c.ws, { t: 'err', e: 'tooMany' });
       const name = cleanName(m.name), pass = String(m.pass || '');
       if (name.length < 2) return send(c.ws, { t: 'err', e: 'badName' });
@@ -263,6 +310,7 @@ async function handle(c, m) {
         p.pass = ph;
         save();
       }
+    }
     }
     if (p.banned) return send(c.ws, { t: 'err', e: 'banned' });
     for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
@@ -297,6 +345,20 @@ async function handle(c, m) {
     case 'shopReq': reply(c, game.cmdShopReq(p, String(m.item || ''))); sendMe(c, p); break;
     case 'buy': reply(c, game.cmdBuy(p, String(m.item || ''), String(m.arg || '').slice(0, 200), !!m.shards)); sendMe(c, p); break;
     case 'ad': reply(c, game.cmdAd(p)); break;
+    case 'adReward': { // the player watched a rewarded ad (Google's adBreak reported it)
+      if (!SETTINGS.adClient) { reply(c, { err: 'adsOff' }); break; }
+      const day = new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 10); // Tbilisi day
+      if (!p.adDay || p.adDay.d !== day) p.adDay = { d: day, box: 0, resp: 0 };
+      if (m.k === 'box') {
+        if (p.adDay.box >= (SETTINGS.adBoxDay | 0)) { reply(c, { err: 'adLimit' }); break; }
+        p.adDay.box++; game.giveBox(p, 'common', 'ad'); reply(c, { ack: 'adBox' });
+      } else if (m.k === 'resp') {
+        if (!p.defeated || p.adBonus) break;
+        if (p.adDay.resp >= (SETTINGS.adRespDay | 0)) { reply(c, { err: 'adLimit' }); break; }
+        p.adDay.resp++; p.adBonus = 1; reply(c, { ack: 'adResp' });
+      }
+      sendMe(c, p); break;
+    }
     case 'sugg': reply(c, game.cmdSuggest(p, String(m.kind || ''), m.text)); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'suggList': send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'like': game.cmdLike(p, m.id | 0); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
@@ -366,7 +428,7 @@ function sendInit(c, p) { // (re)enter the public world
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
       players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
-      wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
+      cap: capView(), wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
   });
   game.updateVision(new Set([...clients].filter(o => o.p && !o.match).map(o => o.p.id)));
 }
@@ -400,6 +462,7 @@ function matchCmd(c, p, m) {
   if (r.err) return send(c.ws, { t: 'r', err: r.err });
   pushRoom(r.room);
 }
+function adLeft(p) { const day = new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 10), d = p.adDay && p.adDay.d === day ? p.adDay : { box: 0, resp: 0 }; return SETTINGS.adClient ? [Math.max(0, (SETTINGS.adBoxDay | 0) - d.box), Math.max(0, (SETTINGS.adRespDay | 0) - d.resp), p.adBonus ? 1 : 0] : null; }
 function reply(c, r) { if (r) send(c.ws, { t: 'r', ...r }); }
 
 function garView(p, G = game) { const o = {}; for (const id of G.bset(p)) { const e = G.ents.get(id); if (e && e.gar && e.gar.length) o[id] = e.gar.length; } return o; }
@@ -415,7 +478,7 @@ function puView(p, G = game) {
   return out;
 }
 function sendMe(c, p) {
-  send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, donateUrl: SETTINGS.donateUrl,
+  send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, adLeft: adLeft(p), donateUrl: SETTINGS.donateUrl,
     cat: SHOP.pub(), shards: p.shards || 0, bought: p.bought || {}, nameCol: p.nameCol || null, fw: p.fireworks || 0, decoExtra: p.decoExtra || 0, townName: p.townName || '',
     boxes: (p.boxes || []).map(b => [b.t, b.src, b.at]), daily: game.dailyLeft(p), pending: p.boxPending ? p.boxPending.list.length : 0, pendingT: p.boxPending ? p.boxPending.t : '', loot: LOOT.pub(), streak: p.streak || 0, pity: (p.pity || {}).n || 0, pityN: LOOT.settings.pityN,
     serverEvLeft: Math.max(0, (game.serverEvAt || 0) + SETTINGS.serverEvMin * 60e3 - Date.now()) });
@@ -513,6 +576,13 @@ function adminCmd(c, p, m) {
       break;
     }
     case 'trSeen': TEXTS.seen(m.key === '*' ? '*' : String(m.key)); TEXTS.save(); send(c.ws, { t: 'r', ack: 'tr', n: 0, errs: {}, newN: TEXTS.newCount() }); break;
+    case 'adSet': {
+      const ac = String(m.client || '').trim();
+      if (ac && !/^ca-pub-\d{10,20}$/.test(ac)) { send(c.ws, { t: 'r', err: 'badAdId' }); break; }
+      SETTINGS.adClient = ac; SETTINGS.adTest = !!m.test; SETTINGS.adBoxDay = Math.max(0, Math.min(10, m.box | 0)); SETTINGS.adRespDay = Math.max(0, Math.min(10, m.resp | 0));
+      saveSettings(); ok('saved'); send(c.ws, { t: 'adCfg', c: SETTINGS.adClient, test: SETTINGS.adTest, box: SETTINGS.adBoxDay, resp: SETTINGS.adRespDay }); break;
+    }
+    case 'adGet': send(c.ws, { t: 'adCfg', c: SETTINGS.adClient, test: SETTINGS.adTest, box: SETTINGS.adBoxDay, resp: SETTINGS.adRespDay }); break;
     case 'donateUrl': { const u = String(m.url || '').trim(); if (/^https:\/\/[^\s<>"']{4,300}$/.test(u)) { SETTINGS.donateUrl = u; saveSettings(); ok('saved'); } else send(c.ws, { t: 'r', err: 'badUrl' }); break; }
     case 'bolt': { // ⚡ lightning destroys one building
       const b = game.ents.get(m.id | 0);
@@ -557,6 +627,7 @@ setInterval(() => { const m = process.memoryUsage().rss; if (m > MEM_LIMIT) { co
 process.on('uncaughtException', (e) => { console.error('uncaught', e && e.stack || e); });
 process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
 
+function capView() { const c = game.capital; return c ? [c.x, c.y, c.holder] : null; }
 function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of its world (wp = its player there; p = the account)
   const sendPl = tickN - (c.plAt || 0) >= 50, sendMM = tickN - (c.mmAt || 0) >= 30;
   if (sendPl && !cache.pl) cache.pl = playerList(G);
@@ -590,6 +661,7 @@ function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of 
   if (G.boss && tickN % 10 === 0) { const b = G.boss, l = G.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (G.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
   if (G.event && tickN % 10 === 0) { const ev = G.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[wp.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(G.players.get(+id) || {}).name || '?', v])]; }
   if (wxNews && G === game) msg.wxn = wxNews;
+  if (G === game && tickN % 10 === 0) msg.cap = capView();
   if (c.match && tickN % 10 === 0) msg.mt = MATCHES.status(c.match, wp);
   send(c.ws, msg);
 }
@@ -624,6 +696,7 @@ function broadcast() {
   if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'boss', ...n }); }
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
+  if (game.capNews) { const n = game.capNews; game.capNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'capital', ...n }); }
   const cache = {};
   for (const c of clients) {
     const p = c.p;
