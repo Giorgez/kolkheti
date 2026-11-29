@@ -94,7 +94,7 @@ export class Matches {
     if (r.players.some(x => x.acc !== acc && !x.ready)) return { err: 'mNotReady' };
     if (!boss && r.set.teams && new Set(r.players.map(x => x.team)).size < 2) return { err: 'mOneTeam' };
     const g = new Game((Math.random() * 1e9) | 0);
-    if (r.set.region !== 'all') { // #7: only the chosen region is played; everything else becomes mountains
+    if (r.set.region !== 'all' && REGIONS.some(x => x.id === r.set.region)) { // #7: only the chosen region is played; everything else becomes mountains
       const rg = REGIONS.find(x => x.id === r.set.region), x0 = Math.max(1, rg.x - 50), y0 = Math.max(1, rg.y - 32), x1 = Math.min(W - 1, rg.x + 50), y1 = Math.min(H - 1, rg.y + 32);
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (x < x0 || x >= x1 || y < y0 || y >= y1) { const k = y * W + x; g.tiles[k] = T.MOUNTAIN; g.res[k] = 0; }
       for (const e of [...g.ents.values()]) if (e.x < x0 || e.x >= x1 || e.y < y0 || e.y >= y1) g.removeEnt(e, 0, true);

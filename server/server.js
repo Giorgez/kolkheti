@@ -406,11 +406,11 @@ async function handle(c, m) {
     case 'giftDeco': { const r = game.cmdGiftDeco(p, m.to, m.d); reply(c, r); if (r && r.ack) sendMe(c, p); break; }
     case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
     case 'teamLeave': game.leaveTeam(p); reply(c, { ack: 'team' }); break;
-    case 'trade': { const r = game.cmdMarket(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
-    case 'offer': { const r = game.cmdOffer(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
-    case 'acceptOffer': { const r = game.cmdAcceptOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
-    case 'cancelOffer': { const r = game.cmdCancelOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
-    case 'mkt': send(c.ws, { t: 'mkt', ...game.marketView() }); break;
+    case 'trade': { const r = game.cmdMarket(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView(p) }); break; }
+    case 'offer': { const r = game.cmdOffer(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView(p) }); break; }
+    case 'acceptOffer': { const r = game.cmdAcceptOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView(p) }); break; }
+    case 'cancelOffer': { const r = game.cmdCancelOffer(p, m.id | 0); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView(p) }); break; }
+    case 'mkt': send(c.ws, { t: 'mkt', ...game.marketView(p) }); break;
     case 'boxOpen': { const r = game.cmdBoxOpen(p, m.i == null ? -1 : m.i | 0); if (r.err) reply(c, r); else if (r.boxResult) send(c.ws, { t: 'boxResult', ...r.boxResult }); else send(c.ws, { t: 'box', ...r }); sendMe(c, p); break; }
     case 'boxPick': { const r = game.cmdBoxPick(p, m.i | 0); if (r) send(c.ws, { t: 'boxResult', ...r.boxResult }); sendMe(c, p); break; }
     case 'fireworks': reply(c, game.cmdFireworks(p)); sendMe(c, p); break;

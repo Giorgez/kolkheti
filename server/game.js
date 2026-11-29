@@ -1686,10 +1686,10 @@ export class Game {
     p.res[o.gr] += o.gn; this.offers = this.offers.filter(x => x !== o);
     return { ack: 'trade' };
   }
-  marketView() {
+  marketView(p = {}) {
     const fk = this.evOn('fair') ? 0.5 : 1;
     return { prices: { f: Math.round(this.market.f * fk), w: Math.round(this.market.w * fk), s: Math.round(this.market.s * fk) }, cut: MARKET.sellCut / fk,
-      offers: this.offers.map(o => ({ id: o.id, from: (this.players.get(o.from) || {}).name || '?', mine: o.from, gr: o.gr, gn: o.gn, wr: o.wr, wn: o.wn })) };
+      offers: this.offers.filter(o => !o.to || o.to === p.id || o.from === p.id).map(o => ({ id: o.id, from: (this.players.get(o.from) || {}).name || '?', mine: o.from, gr: o.gr, gn: o.gn, wr: o.wr, wn: o.wn, to: o.to ? (this.players.get(o.to) || {}).name || '?' : undefined })) }; // a directed offer is seen only by its two players
   }
 
   cmdTrain(p, bid, type, n = 1) {
@@ -2072,9 +2072,8 @@ export class Game {
     if (!this.worldId) return; // public servers only
     this.camps = this.camps || [];
     this.camps = this.camps.filter(c => c.id ? this.ents.has(c.id) : true);
-    const live = this.camps.filter(c => c.id).length, waiting = this.camps.filter(c => !c.id);
-    for (const c of waiting) if (now >= c.at) { this.camps.splice(this.camps.indexOf(c), 1); this.makeCamp(); }
-    for (let k = live + this.camps.filter(c => !c.id).length; k < RULES.camps.n; k++) this.makeCamp();
+    this.camps = this.camps.filter(c => c.id || now < c.at); // a waiting slot whose 20 minutes are up is freed
+    for (let k = this.camps.length; k < RULES.camps.n; k++) if (!this.makeCamp()) break; // fill free slots (each live camp or waiting slot counts)
   }
   makeCamp() {
     const bp = this.players.get(BANDITS);

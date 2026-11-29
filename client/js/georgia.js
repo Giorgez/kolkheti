@@ -19,7 +19,7 @@ export function drawGeorgia(cv, opts = {}) {
   const P = (lon, lat) => [offX + (lon - lon0) * kx * sc, offY + (lat1 - lat) * sc];
   g.clearRect(0, 0, w, h);
   // sea: the Black Sea in the west, a soft glow behind the country
-  { const sx = P(41.75, 0)[0], sg = g.createLinearGradient(0, 0, sx, 0); sg.addColorStop(0, '#0e3352'); sg.addColorStop(1, opts.sea || '#1f5a80'); g.fillStyle = sg; g.fillRect(0, 0, sx, h);
+  { const sx = P(41.75, 0)[0], sg = g.createLinearGradient(0, 0, sx + 120, 0); sg.addColorStop(0, '#0e3352'); sg.addColorStop(Math.max(0.01, (sx - 60) / (sx + 120)), opts.sea || '#1f5a80'); sg.addColorStop(1, 'rgba(31,90,128,0)'); g.fillStyle = sg; g.fillRect(0, 0, sx + 120, h); // the Black Sea fades into the land instead of a hard edge
     const [cx, cy] = P(43.5, 42.2), rg = g.createRadialGradient(cx, cy, 10, cx, cy, w * 0.45); rg.addColorStop(0, 'rgba(255,230,160,0.10)'); rg.addColorStop(1, 'rgba(255,230,160,0)'); g.fillStyle = rg; g.fillRect(0, 0, w, h); }
   const outline = () => { g.beginPath(); BORDER.forEach(([lo, la], i) => i ? g.lineTo(...P(lo, la)) : g.moveTo(...P(lo, la))); g.closePath(); };
   // locked land

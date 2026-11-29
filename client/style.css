@@ -582,3 +582,10 @@ button.box-item { cursor: pointer; font: 600 12.5px var(--font); color: #3a2a1a;
 #typebar { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; scrollbar-width: none; }
 .tileinfo { display: flex; flex-direction: column; gap: 4px; padding: 10px; font-size: 15px; } .tileinfo b { font-size: 17px; }
 .th-form { display: flex; flex-direction: column; gap: 6px; padding: 6px; font-size: 13.5px; } .th-form input { width: 70px; } .th-gifts { display: flex; flex-wrap: wrap; gap: 6px; } .th-gifts button { display: flex; flex-direction: column; align-items: center; font-size: 11.5px; } .th-gifts img { width: 34px; }
+/* 2.1: box result cards stay fully readable (they are disabled buttons) */
+.boxes.reveal button:disabled { opacity: 1; color: #3a2614; cursor: default; }
+.boxes.reveal button.other:disabled { opacity: .6; }
+.boxes.reveal button .emo img { width: 64px; height: 64px; object-fit: contain; }
+.boxes.reveal button .emo { font-size: 44px; display: block; line-height: 1.1; }
+.th-card { max-width: 380px; position: relative; } .th-card .x { position: absolute; right: 10px; top: 8px; background: none; border: 0; font-size: 20px; color: #7a5530; }
+.th-form label { display: flex; gap: 6px; align-items: center; } .th-form b { font-size: 16px; margin-bottom: 4px; }

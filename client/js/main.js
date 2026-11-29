@@ -521,7 +521,7 @@ function clickSelect(px, py, add) {
   if (!add) S.sel.clear();
   if (e) {
     if (e.k === 'u' && mine(e) && lastClick.id === e.id && now - lastClick.t < 350) { // double click: every unit of that type on screen
-      for (const o of S.ents.values()) if (o.k === 'u' && o.owner === e.owner && o.type === e.type && onScreen(o)) S.sel.add(o.id);
+      for (const o of S.ents.values()) if (o.k === 'u' && o.owner === e.owner && o.type === e.type && isOnScreen(o)) S.sel.add(o.id);
     } else S.sel.add(e.id);
     lastClick = { t: now, id: e.id };
     sfx('click');
@@ -643,7 +643,7 @@ function idleJump(kind) { // kind 0 = villagers, 1 = soldiers (lists come from t
   centerOn(x, y); updatePanel(true); sfx('click');
 }
 function idleVillager() { idleJump(0); }
-function onScreen(e) { const [wx, wy] = iso(e.rx ?? e.x, e.ry ?? e.y), sx = (wx - S.cam.x) * S.cam.z + innerWidth / 2, sy = (wy - 10 - S.cam.y) * S.cam.z + innerHeight / 2; return sx >= 0 && sx <= innerWidth && sy >= 0 && sy <= innerHeight; }
+function isOnScreen(e) { const [wx, wy] = iso(e.rx ?? e.x, e.ry ?? e.y), sx = (wx - S.cam.x) * S.cam.z + innerWidth / 2, sy = (wy - 10 - S.cam.y) * S.cam.z + innerHeight / 2; return sx >= 0 && sx <= innerWidth && sy >= 0 && sy <= innerHeight; }
 // #14: one button per unit type you own; click = jump to the next one, double click = select all of that type on screen
 function renderTypeBar() {
   const bar = $('typebar'); if (!bar) return;
@@ -658,7 +658,7 @@ function typeJump(k) {
   S.sel.clear(); if (S.ents.has(id)) S.sel.add(id); else S.pendSel = { ids: [id], until: performance.now() + 2500 };
   centerOn(x, y); updatePanel(true); sfx('click');
 }
-function typeSelectOnScreen(k) { S.sel.clear(); for (const o of S.ents.values()) if (o.k === 'u' && o.owner === S.me && o.type === k && onScreen(o)) S.sel.add(o.id); updatePanel(true); sfx('click'); if (!S.sel.size) toast(KA.typeNone || ''); }
+function typeSelectOnScreen(k) { S.sel.clear(); for (const o of S.ents.values()) if (o.k === 'u' && o.owner === S.me && o.type === k && isOnScreen(o)) S.sel.add(o.id); updatePanel(true); sfx('click'); if (!S.sel.size) toast(KA.typeNone || ''); }
 $('typebar').addEventListener('click', (e) => { const b = e.target.closest('[data-ut]'); if (!b) return; const k = b.dataset.ut, now = performance.now();
   if (typeJump.last === k && now - (typeJump.at || 0) < 350) { clearTimeout(typeJump.tm); typeSelectOnScreen(k); typeJump.last = ''; return; }
   typeJump.last = k; typeJump.at = now; clearTimeout(typeJump.tm); typeJump.tm = setTimeout(() => typeJump(k), 340); });
@@ -1705,7 +1705,7 @@ function initLogin() {
     }
   };
   let mapData = null;
-  fetch('/map.json').then(r => r.json()).then(d => { mapData = d; S.mapData = d; paintLogin(d); }).catch(() => paintLogin(null));
+  fetch('/map.json').then(r => r.json()).then(d => { nameGeo(d.cities, d.regions); mapData = d; S.mapData = d; paintLogin(d); }).catch(() => paintLogin(null));
   addEventListener('resize', () => { if (!S.joined) paintLogin(mapData); });
   $('region').onchange = () => { localStorage.setItem('kolkheti_region', $('region').value); paintLogin(mapData); };
   $('login-map').addEventListener('click', (ev) => { // tap a region on the map to choose it
@@ -2145,7 +2145,7 @@ function renderMarket() {
   $('market-prices').innerHTML = ['f', 'w', 's'].map(r => `<div class="mk-item"><img src="${art(r)}"><div><b>${KA.res[r]}</b> · ${KA.per100}</div>
     <div class="row"><button class="buy" data-op="buy" data-r="${r}">${KA.buy} ${ico('g')}${prices[r]}</button><button class="sell" data-op="sell" data-r="${r}">${KA.sell} ${ico('g')}${Math.round(prices[r] * cut)}</button></div></div>`).join('');
   $('market-prices').querySelectorAll('button').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'trade', op: b.dataset.op, r: b.dataset.r }); });
-  $('offers').innerHTML = offers.length ? offers.map(o => `<div class="offer"><span class="who">${esc(o.from)}</span>${KA.give}: ${ico(o.gr)}${o.gn} → ${KA.want}: ${ico(o.wr)}${o.wn}
+  $('offers').innerHTML = offers.length ? offers.map(o => `<div class="offer"><span class="who">${esc(o.from)}${o.to ? ` → ${esc(o.to)} 🔒` : ""}</span>${KA.give}: ${ico(o.gr)}${o.gn} → ${KA.want}: ${ico(o.wr)}${o.wn}
     ${o.mine === S.me ? `<button data-cancel="${o.id}">${KA.cancel}</button>` : `<button data-acc="${o.id}">${KA.accept}</button>`}</div>`).join('') : `<p class="muted">${KA.noOffers}</p>`;
   $('offers').querySelectorAll('[data-acc]').forEach(b => b.onclick = () => send({ t: 'acceptOffer', id: +b.dataset.acc }));
   $('offers').querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => send({ t: 'cancelOffer', id: +b.dataset.cancel }));
@@ -2325,7 +2325,7 @@ function regionPicker(root, set, onPick) { // #6: pick the match map by clicking
     if (!cv.classList.contains('on')) return;
     cv.onclick = (ev) => { const r = cv.getBoundingClientRect(), id = mp.nearestRegion((ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height); if (id) { sfx('click'); onPick(id); } };
   };
-  if (S.mapData) go(S.mapData); else fetch('/map.json').then(r => r.json()).then(d => { S.mapData = d; go(d); }).catch(() => go(null));
+  if (S.mapData) go(S.mapData); else fetch('/map.json').then(r => r.json()).then(d => { nameGeo(d.cities, d.regions); S.mapData = d; go(d); }).catch(() => go(null));
   const all = root.querySelector('[data-allmap]'); if (all) all.onclick = () => onPick('all');
 }
 function settingsForm(set, editable) {
@@ -2510,6 +2510,7 @@ function onMenu(m) {
   $('menu-logout').textContent = KA.srv.logout;
   if (m.room) { S.room = m.room; }
 }
+document.body.appendChild($('matches')); // 2.1: the matches window opens from the menu too, where the game HUD is hidden
 $('menu-matches').onclick = () => { initAudio(); sfx('click'); openMatches(); };
 $('menu-logout').onclick = () => { localStorage.removeItem('kolkheti_token'); location.reload(); };
 $('btn-home').onclick = () => { initAudio(); sfx('click'); send({ t: 'toMenu' }); };
@@ -2522,20 +2523,24 @@ document.querySelectorAll('.overlay > .card').forEach(card => {
 });
 
 // ---------------- 2.1 (#15): trade with / gift to one player from their town hall ----------------
+function thBox() { // a small window of its own, so snapshots that redraw the side panel do not wipe the form
+  let o = $('thdlg'); if (!o) { o = document.createElement('div'); o.id = 'thdlg'; o.className = 'overlay hidden'; o.innerHTML = '<div class="card th-card"><button class="x" id="th-x">✕</button><div id="th-body"></div></div>'; document.body.appendChild(o); $('th-x').onclick = () => o.classList.add('hidden'); o.onclick = (e) => { if (e.target === o) o.classList.add('hidden'); }; }
+  o.classList.remove('hidden'); return $('th-body');
+}
 function tradeTo(id, name) {
   const R = ['f', 'w', 'g', 's'], o = (r) => R.map(k => `<option value="${k}"${k === r ? ' selected' : ''}>${KA.resIcon[k]} ${KA.res[k]}</option>`).join('');
-  const box = $('info'); box.innerHTML = `<div class="th-form"><b>🤝 ${t('th.tradeWith', { n: esc(name) })}</b>
+  const box = thBox(); box.innerHTML = `<div class="th-form"><b>🤝 ${t('th.tradeWith', { n: esc(name) })}</b>
     <label>${KA.th.give} <input id="tr-gn" type="number" min="10" max="5000" value="100"><select id="tr-gr">${o('w')}</select></label>
     <label>${KA.th.want} <input id="tr-wn" type="number" min="10" max="5000" value="100"><select id="tr-wr">${o('g')}</select></label>
     <button id="tr-send" class="primary small">${KA.th.send}</button><span class="muted small">${KA.th.tradeRule}</span></div>`;
-  $('tr-send').onclick = () => { send({ t: 'offer', to: id, gr: $('tr-gr').value, gn: +$('tr-gn').value, wr: $('tr-wr').value, wn: +$('tr-wn').value }); sfx('coins'); };
+  $('tr-send').onclick = () => { send({ t: 'offer', to: id, gr: $('tr-gr').value, gn: +$('tr-gn').value, wr: $('tr-wr').value, wn: +$('tr-wn').value }); sfx('coins'); $('thdlg').classList.add('hidden'); };
 }
 function giftTo(id, name) {
   const tk = Object.entries(S.tokens || {}).filter(([, n]) => n > 0);
-  const box = $('info');
+  const box = thBox();
   if (!tk.length) { box.innerHTML = `<div class="th-form"><b>🎁 ${t('th.giftTo', { n: esc(name) })}</b><span class="muted">${KA.th.noTokens}</span></div>`; return; }
   box.innerHTML = `<div class="th-form"><b>🎁 ${t('th.giftTo', { n: esc(name) })}</b><div class="th-gifts">${tk.map(([d, n]) => `<button data-gd="${d}"><img src="${decoIcon(d)}"><span>${esc(KA.blds[d] || d)} ×${n}</span></button>`).join('')}</div></div>`;
-  box.querySelectorAll('[data-gd]').forEach(b => b.onclick = () => { if (confirm(t('th.giftSure', { d: KA.blds[b.dataset.gd] || b.dataset.gd, n: name }))) { send({ t: 'giftDeco', to: id, d: b.dataset.gd }); sfx('chest'); } });
+  box.querySelectorAll('[data-gd]').forEach(b => b.onclick = () => { if (confirm(t('th.giftSure', { d: KA.blds[b.dataset.gd] || b.dataset.gd, n: name }))) { send({ t: 'giftDeco', to: id, d: b.dataset.gd }); sfx('chest'); $('thdlg').classList.add('hidden'); } });
 }
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
@@ -2553,4 +2558,4 @@ initLogin();
 fetch('/texts.json').then(r => r.ok ? r.json() : null).then(tr => { if (!tr || S.joined) return; applyTexts(tr); staticTexts(); loginTexts(); }).catch(() => { });
 connect();
 requestAnimationFrame(frame);
-window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn, setWeather }; // for debugging
+window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn, setWeather, renderTypeBar }; // for debugging
