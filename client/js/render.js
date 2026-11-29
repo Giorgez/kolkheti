@@ -1648,10 +1648,7 @@ export class Renderer {
     if (full || !on) { g.fillStyle = '#e8c43a'; for (const [ox, oy] of [[-3, -8], [0, -9.5], [3, -8]]) { g.beginPath(); g.arc(kx + ox, ky + oy, 2, 0, 7); g.fill(); } g.fillStyle = '#a0a0a0'; g.beginPath(); g.arc(kx + 1.5, ky - 7, 1.6, 0, 7); g.fill(); }
     if (on && hi) for (let j = 0; j < 3; j++) { const ph = (t * 0.6 + j / 3) % 1; g.fillStyle = `rgba(170,150,120,${0.45 * (1 - ph)})`; g.beginPath(); g.arc(ex + Math.sin(j * 2 + t) * 3, ey - 10 - ph * 22, 2 + ph * 5, 0, 7); g.fill(); } // dust from the tunnel
     if (on && hi && Math.sin(t * 6) > 0.9) { g.fillStyle = '#ffe9a0'; g.fillRect(ex - 2 + Math.sin(t * 40) * 5, ey - 6, 1.5, 1.5); } // pick sparks
-    // worker count badge
-    g.font = 'bold 10px sans-serif'; g.textAlign = 'center'; const txt = `⛏ ${n}/5`, w = 30;
-    g.fillStyle = on ? 'rgba(40,30,15,0.85)' : 'rgba(120,30,20,0.85)'; g.beginPath(); g.roundRect ? g.roundRect(ex - w / 2, ey - 44, w, 13, 4) : g.rect(ex - w / 2, ey - 44, w, 13); g.fill();
-    g.fillStyle = on ? '#ffe070' : '#ffd0c0'; g.fillText(txt, ex, ey - 34.5);
+    // 2.1 (#21): no worker badge over the mine — the info panel shows it
   }
   buildingFx(g, b, c, bx, by, banner) {
     const t = this.time + (b.id % 7) * 0.9, hi = this.hi && !this.far;

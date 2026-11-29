@@ -1168,8 +1168,8 @@ export class Game {
   }
   cmdMineFill(p, id) { // send the nearest villagers (idle ones first) to fill the mine's free places
     const b = this.ents.get(id);
-    if (!b || b.owner !== p.id || b.type !== 'mine' || b.progress < 1) return;
-    let free = BUILDINGS.mine.workers - this.minersOf(b);
+    if (!b || b.owner !== p.id || !BUILDINGS[b.type].workers || b.progress < 1) return;
+    let free = BUILDINGS[b.type].workers - this.minersOf(b);
     if (free <= 0) return { err: 'mineFullErr' };
     const cx = b.x + 1, cy = b.y + 1;
     const vs = [...this.ents.values()].filter(e => e.k === 'u' && e.owner === p.id && e.type === 'villager' && !(e.task && e.task.mine) && e.st !== ST.build && Math.hypot(e.x - cx, e.y - cy) < 40)
@@ -1652,14 +1652,25 @@ export class Game {
     if (!'fwgs'.includes(gr) || !'fwgs'.includes(wr) || gr === wr || gr.length !== 1 || wr.length !== 1) return;
     if (!(gn >= 10 && gn <= 5000 && wn >= 10 && wn <= 5000)) return { err: 'badOffer' };
     if (this.offers.filter(o => o.from === p.id).length >= 3) return { err: 'tooManyOffers' };
+    const to = +m.to || 0, tp = to ? this.players.get(to) : null; if (to && (!tp || tp.sys || to === p.id)) return { err: 'notHere' };
     if (p.res[gr] < gn) return { err: 'noRes' };
     p.res[gr] -= gn; // held until accepted or cancelled
-    this.offers.push({ id: this.nextOffer++, from: p.id, gr, gn, wr, wn, at: Date.now() });
+    this.offers.push({ id: this.nextOffer++, from: p.id, gr, gn, wr, wn, at: Date.now(), to: to || undefined });
+    if (tp) tp.notify = { e: 'offerFor', name: p.name };
     return { ack: 'offer' };
+  }
+  cmdGiftDeco(p, to, d) { // #15: give one of your decoration tokens to another player
+    const q = this.players.get(+to); d = String(d || '');
+    if (!q || q.sys || q.id === p.id) return { err: 'notHere' };
+    if (!p.decoTokens || !(p.decoTokens[d] > 0) || !BUILDINGS[d] || !BUILDINGS[d].deco) return { err: 'noToken' };
+    p.decoTokens[d]--; if (!p.decoTokens[d]) delete p.decoTokens[d];
+    q.decoTokens = q.decoTokens || {}; q.decoTokens[d] = (q.decoTokens[d] || 0) + 1;
+    q.notify = { e: 'gotGift', name: p.name, d };
+    return { ack: 'gifted' };
   }
   cmdAcceptOffer(p, id) {
     const o = this.offers.find(o => o.id === id);
-    if (!o || o.from === p.id) return;
+    if (!o || o.from === p.id || (o.to && o.to !== p.id)) return;
     if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
     if (!this.hasMarket(p)) return { err: 'needMarket' };
     if (p.res[o.wr] < o.wn) return { err: 'noRes' };
@@ -1885,6 +1896,7 @@ export class Game {
         const ap = this.players.get(attackerOwner), tm = ap && ap.team ? this.teams.get(ap.team) : null;
         const who = attackerOwner === BOSS ? { boss: this.boss ? this.boss.k : 'boss' } : attackerOwner === BANDITS ? { boss: 'bandits' } : attackerOwner === NATURE ? { boss: 'wild' } : ap ? { name: ap.name, color: ap.color, team: tm ? tm.members.filter(id => id !== ap.id).map(id => (this.players.get(id) || {}).name).filter(Boolean).slice(0, 3) : [] } : {};
         p.notify = { e: 'underAttack', x: target.x + (target.size || 1) / 2, y: target.y + (target.size || 1) / 2, hit: target.type, ...who, by: key };
+        if (attackerOwner !== NATURE) { p.alog = p.alog || []; const l = p.alog[0]; if (l && l.by === key && now - l.at < 180000) { l.n = (l.n || 1) + 1; l.at = now; } else { p.alog.unshift({ at: now, by: key, hit: target.type, x: Math.round(p.notify.x), y: Math.round(p.notify.y), ...who }); p.alog.length = Math.min(p.alog.length, 30); } } // #18: kept, so the log survives a reload
       }
     }
     if (target.hp <= 0 && target.cap) { this.captureCapital(target, attackerOwner); return; }
@@ -1934,17 +1946,18 @@ export class Game {
   }
   // slow updates: decay of bases without a town hall, card income, wild life, market prices
   idleTick() { // idle villagers / soldiers per player, for the finder buttons; workers inside each mine
-    const L = new Map(), mw = new Map();
+    const L = new Map(), mw = new Map(), TY = new Map();
     for (const e of this.ents.values()) {
       if (e.k === 'u' && e.task && e.task.mine && e.working) mw.set(e.task.mine, (mw.get(e.task.mine) || 0) + 1);
+      if (e.k === 'u' && e.owner > 0) { let ty = TY.get(e.owner); if (!ty) TY.set(e.owner, ty = {}); const a = ty[e.type] || (ty[e.type] = [0]); a[0]++; if (a.length < 91) a.push(e.id, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10); } // #14: every unit type, for the side bar
       if (e.k !== 'u' || e.owner <= 0 || e.st !== ST.idle || e.auto) continue;
       const v = e.type === 'villager', m = MILITARY.has(e.type) || e.type === 'scout';
       if (!v && !m) continue;
       let l = L.get(e.owner); if (!l) L.set(e.owner, l = [[], []]);
       const a = l[v ? 0 : 1]; if (a.length < 60) a.push(e.id, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10);
     }
-    for (const p of this.players.values()) if (!p.sys) p._idle = L.get(p.id) || [[], []];
-    for (const b of this.ents.values()) if (b.type === 'mine') b.mw = mw.get(b.id) || 0;
+    for (const p of this.players.values()) if (!p.sys) { p._idle = L.get(p.id) || [[], []]; p._types = TY.get(p.id) || {}; }
+    for (const b of this.ents.values()) if (BUILDINGS[b.type] && BUILDINGS[b.type].workers) b.mw = mw.get(b.id) || 0;
     // B4: idle villagers help finish their own unfinished buildings within 12 tiles
     for (const p of this.players.values()) { const l = p._idle && p._idle[0]; if (!l) continue;
       for (let i = 0; i < l.length; i += 3) { const u = this.ents.get(l[i]); if (!u || u.st !== ST.idle) continue; const n = this.nextUnfinished(u, 12); if (n) this.setBuild(u, n); } }
@@ -2526,7 +2539,7 @@ export class Game {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
         if (!e.cap && !this.seesBuilding(p, e)) return; // Tbilisi's walls and palace are a landmark everyone sees
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
-          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : e.type === 'mine' && e.progress >= 1 ? 110 + (e.mw || 0) : Math.round(e.progress * 100)];
+          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : BUILDINGS[e.type].workers && e.progress >= 1 ? 110 + (e.mw || 0) : e.type === 'ranch' && e.progress >= 1 ? 110 + (e.pen || 0) : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
         if (e.owner === p.id && e.rep) { while (rec.length < 12) rec.push(rec.length === 11 ? '' : 0); rec.push(UNIT_TYPES.indexOf(e.rep)); }

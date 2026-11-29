@@ -402,6 +402,7 @@ async function handle(c, m) {
     case 'stance': reply(c, G.cmdStance(gp, m.ids, m.s)); break;
     case 'insp': { const r = G.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
+    case 'giftDeco': { const r = game.cmdGiftDeco(p, m.to, m.d); reply(c, r); if (r && r.ack) sendMe(c, p); break; }
     case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
     case 'teamLeave': game.leaveTeam(p); reply(c, { ack: 'team' }); break;
     case 'trade': { const r = game.cmdMarket(p, m); reply(c, r); send(c.ws, { t: 'mkt', ...game.marketView() }); break; }
@@ -471,7 +472,7 @@ function sendInit(c, p) { // (re)enter the public world
   send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
-      srv: c.W ? c.W.id : '', srvName: c.W ? c.W.name : '', players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
+      alog: (p.alog || []).slice(0, 30), srv: c.W ? c.W.id : '', srvName: c.W ? c.W.name : '', players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
       cap: capView(), wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
   });
   game.updateVision(new Set([...clients].filter(o => o.p && !o.match && o.W === c.W).map(o => o.p.id)));
@@ -704,6 +705,7 @@ function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of 
   if (wp._rv && (wp._rv.length || c.rvSent)) { msg.rv = wp._rv; c.rvSent = wp._rv.length > 0; }
   if (tickN % 10 === 0 || G.weatherNews) msg.wx = [G.wx.k, Math.round(G.wx.ang * 100) / 100];
   if (tickN % 10 === 0 && wp._idle) msg.idl = wp._idle;
+  if (tickN % 10 === 0 && wp._types) msg.uty = wp._types;
   if (tickN % 10 === 0) msg.cn = [p.coins || 0, p.decoTokens || {}];
   if (G.boss && tickN % 10 === 0) { const b = G.boss, l = G.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (G.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
   if (G.event && tickN % 10 === 0) { const ev = G.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[wp.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(G.players.get(+id) || {}).name || '?', v])]; }

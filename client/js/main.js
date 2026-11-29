@@ -221,6 +221,7 @@ function onInit(m) {
   document.body.classList.toggle('in-match', !!S.match); $('defeat').classList.add('hidden'); $('mres').classList.add('hidden'); updateMatchBar();
   if (S.match) { closeOverlays(); toast(KA.mt.mode[S.match.mode] + ' — ' + KA.mt.modeSub[S.match.mode], 'big'); }
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
+  if (m.alog) { S.log = S.log || []; for (const a of m.alog.slice().reverse()) { if (S.log.some(l => l.kind === 'attack' && l.at === a.at)) continue; const who = a.boss ? (KA.ev.name[a.boss] || KA.log.whoBoss[a.boss] || KA.log.enemy) : a.name ? a.name + (a.team && a.team.length ? ` (${KA.log.team}: ${a.team.join(', ')})` : '') : KA.log.enemy; const text = (a.n > 1 ? KA.log.attackMany.replace('{n}', a.n) : KA.log.attackBy.replace('{what}', KA.blds[a.hit] || KA.units[a.hit] || '')).replace('{who}', who).replace('{where}', ''); S.log.unshift({ text, x: a.x, y: a.y, kind: 'attack', by: a.by, at: a.at, n: a.n }); } }
   S.W = m.W; S.H = m.H; S.bounds = m.match && m.match.bounds || null; S.cities = m.cities; S.regions = m.regions || []; nameGeo(S.cities, S.regions); S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
@@ -329,6 +330,10 @@ function onSnap(m) {
   if (m.n && m.n.e === 'shieldOn') { sfx('bell'); toast(KA.loot.shieldOn, 'big'); }
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
   if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
+  if (m.n && m.n.e === 'offerFor') { sfx('coins'); toast(t('th.offerFor', { n: m.n.name }), 'big'); }
+  if (m.n && m.n.e === 'gotGift') { sfx('chest'); toast(t('th.gotGift', { n: m.n.name, d: KA.blds[m.n.d] || m.n.d }), 'big'); send({ t: 'me' }); }
+  if (m.n && m.n.e === 'campDown') { sfx('victory'); toast(KA.camp.down, 'big'); }
+  if (m.n && m.n.e === 'needRanch') toast(KA.err.needRanch, 'warn');
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
   if (m.n && m.n.e === 'coins') { sfx('coins'); toast(KA.coin.got.replace('{n}', m.n.n) + (KA.coin.why[m.n.why] ? ' — ' + KA.coin.why[m.n.why] : ''), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'suggOk') { sfx('victory'); toast(KA.sugg.ok, 'big'); $('btn-gift').classList.add('hot'); }
@@ -922,6 +927,16 @@ function updatePanel(force) {
     b.onclick = () => { if (confirm(KA.adm.boltSure)) { send({ t: 'adm', a: 'bolt', id: sel[0].id }); sfx('click'); } };
     act.appendChild(b);
   }
+  if (!S.match && sel.length === 1 && sel[0].k === 'b' && sel[0].type === 'tc' && sel[0].owner > 0 && sel[0].owner !== S.me) { // #15: another player's town hall
+    const q = S.players.get(sel[0].owner), name = q ? q.name : '';
+    const mk = (emo, label, fn, help) => { const b = document.createElement('button'); b.innerHTML = `<span class="emo">${emo}</span><span class="lbl">${label}</span>`; if (help) b.title = help; b.onclick = () => { sfx('click'); fn(); }; act.appendChild(b); };
+    if (name) {
+      mk('👥', KA.th.invite, () => send({ t: 'invite', name }), KA.th.inviteHelp);
+      mk('✉', KA.th.pm, () => { S.chatCh = 'pm'; S.pmWith = name; if (typeof openChat === 'function') openChat(); else { $('chat').classList.remove('hidden'); } const ci = $('chat-input') || document.querySelector('#chat input'); if (ci) { ci.placeholder = t('th.pmTo', { n: name }); ci.focus(); } });
+      mk('🤝', KA.th.trade, () => tradeTo(sel[0].owner, name), KA.th.tradeHelp);
+      mk('🎁', KA.th.gift, () => giftTo(sel[0].owner, name), KA.th.giftHelp);
+    }
+  }
   if (!own.length) return;
   const vs = own.filter(e => e.k === 'u' && e.type === 'villager');
   if (vs.length) {
@@ -974,12 +989,19 @@ function updatePanel(force) {
     const n = trs.reduce((a, e) => a + (e.cargo || 0), 0);
     btn(`${KA.unload} (${n}/${UNITS.transport.cap * trs.length})`, icon('transport'), '', () => send({ t: 'unload', ids: trs.map(e => e.id) }), KA.unloadHelp);
   }
-  if (own.length === 1 && own[0].type === 'mine' && own[0].progress >= 100) { // mine: who's working, output, fill it up
-    const mb = own[0], n = mb.mw || 0, W5 = BUILDINGS.mine.workers;
+  if (own.length === 1 && own[0].k === 'b' && BUILDINGS[own[0].type].workers && own[0].progress >= 100) { // mine, farm, wine cellar: who's working, output, fill it up
+    const mb = own[0], n = mb.mw || 0, W5 = BUILDINGS[mb.type].workers, ty = mb.type;
     const info = document.createElement('div'); info.className = 'mineinfo';
-    info.innerHTML = `<b>⛏ ${n}/${W5}</b> ${KA.mineWorkers}<span>${KA.mineRate.replace('{g}', (n * 6).toFixed(0)).replace('{s}', (n * 12).toFixed(0))}</span>`;
+    const rate = ty === 'farm' ? t('work.farmRate', { f: n * 24 }) : ty === 'marani' ? t('work.wineRate', { f: n * 24, g: n * 12 }) : KA.mineRate.replace('{g}', (n * 6).toFixed(0)).replace('{s}', (n * 12).toFixed(0));
+    info.innerHTML = `<b>${ty === 'farm' ? '🌾' : ty === 'marani' ? '🍷' : '⛏'} ${n}/${W5}</b><span>${KA.work.inside}</span><span>${rate}</span>`;
     act.appendChild(info);
     if (n < W5) btn(KA.mineFill, icon('villager'), '', () => send({ t: 'minefill', id: mb.id }), KA.mineFillHelp);
+  }
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'ranch' && own[0].progress >= 100) { // ფერმა: animals inside
+    const rb = own[0], n = rb.mw || 0;
+    const info = document.createElement('div'); info.className = 'mineinfo';
+    info.innerHTML = `<b>🐄 ${n}/${BUILDINGS.ranch.pens}</b><span>${t('work.ranchRate', { f: n * 12 })}</span><span>${S.tech.has('taming') ? KA.work.tameHow : KA.work.needTaming}</span>`;
+    act.appendChild(info);
   }
   if (own.length === 1 && own[0].k === 'b' && own[0].progress < 100 && S.inst > 0) btn(t('loot.instant', { n: S.inst }), null, '', () => send({ t: 'instant', id: own[0].id }));
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'sign' && own[0].progress >= 100) {
@@ -2471,6 +2493,23 @@ document.querySelectorAll('.overlay > .card').forEach(card => {
   b.onclick = () => { closeOverlays(); if (S.joined) openDlg('menu'); };
   card.prepend(b);
 });
+
+// ---------------- 2.1 (#15): trade with / gift to one player from their town hall ----------------
+function tradeTo(id, name) {
+  const R = ['f', 'w', 'g', 's'], o = (r) => R.map(k => `<option value="${k}"${k === r ? ' selected' : ''}>${KA.resIcon[k]} ${KA.res[k]}</option>`).join('');
+  const box = $('info'); box.innerHTML = `<div class="th-form"><b>🤝 ${t('th.tradeWith', { n: esc(name) })}</b>
+    <label>${KA.th.give} <input id="tr-gn" type="number" min="10" max="5000" value="100"><select id="tr-gr">${o('w')}</select></label>
+    <label>${KA.th.want} <input id="tr-wn" type="number" min="10" max="5000" value="100"><select id="tr-wr">${o('g')}</select></label>
+    <button id="tr-send" class="primary small">${KA.th.send}</button><span class="muted small">${KA.th.tradeRule}</span></div>`;
+  $('tr-send').onclick = () => { send({ t: 'offer', to: id, gr: $('tr-gr').value, gn: +$('tr-gn').value, wr: $('tr-wr').value, wn: +$('tr-wn').value }); sfx('coins'); };
+}
+function giftTo(id, name) {
+  const tk = Object.entries(S.tokens || {}).filter(([, n]) => n > 0);
+  const box = $('info');
+  if (!tk.length) { box.innerHTML = `<div class="th-form"><b>🎁 ${t('th.giftTo', { n: esc(name) })}</b><span class="muted">${KA.th.noTokens}</span></div>`; return; }
+  box.innerHTML = `<div class="th-form"><b>🎁 ${t('th.giftTo', { n: esc(name) })}</b><div class="th-gifts">${tk.map(([d, n]) => `<button data-gd="${d}"><img src="${decoIcon(d)}"><span>${esc(KA.blds[d] || d)} ×${n}</span></button>`).join('')}</div></div>`;
+  box.querySelectorAll('[data-gd]').forEach(b => b.onclick = () => { if (confirm(t('th.giftSure', { d: KA.blds[b.dataset.gd] || b.dataset.gd, n: name }))) { send({ t: 'giftDeco', to: id, d: b.dataset.gd }); sfx('chest'); } });
+}
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
 setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);
