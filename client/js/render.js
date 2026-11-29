@@ -420,22 +420,54 @@ export class Renderer {
         this.flag(g, ...this.corners(x, y, s, 0.3)[0], 34, color);
         break;
       }
-      case 'fortress': { // ციხე-სიმაგრე: stone keep with four corner towers
-        this.box(g, x, y, s, 0.35, 30, '#bdb193', '#b0a488', '#8e8268');
-        this.crenels(g, x, y, s, 0.35, 30, '#a69a7e');
-        const cs = this.corners(x, y, s, 0.2);
-        for (const [tx, ty] of [cs[0], cs[3], cs[1], cs[2]]) {
-          g.fillStyle = '#a89c80'; g.fillRect(tx - 9, ty - 52, 18, 52);
-          g.fillStyle = '#8a7e64'; g.fillRect(tx, ty - 52, 9, 52);
-          g.fillStyle = '#6e6458'; g.beginPath(); g.moveTo(tx - 11, ty - 52); g.lineTo(tx, ty - 70); g.lineTo(tx + 11, ty - 52); g.closePath(); g.fill();
-          g.fillStyle = '#2a2420'; g.fillRect(tx - 2, ty - 40, 3, 6);
-        }
+      case 'fortress': { // ციხე-სიმაგრე (2.1 redesign): curtain wall, round corner towers with red cones, a real keep in the middle
+        const cs = this.corners(x, y, s, 0.12);
+        const tower = (tx, ty, h) => { // round tower: shaded drum, crenel ring, red cone, arrow slit
+          const r = 9;
+          const gr = g.createLinearGradient(tx - r, 0, tx + r, 0); gr.addColorStop(0, '#cbbf9f'); gr.addColorStop(0.55, '#b3a585'); gr.addColorStop(1, '#8c7f62');
+          g.fillStyle = gr; g.fillRect(tx - r, ty - h, r * 2, h); g.beginPath(); g.ellipse(tx, ty, r, r * 0.5, 0, 0, Math.PI); g.fill();
+          g.fillStyle = '#d6cbab'; g.beginPath(); g.ellipse(tx, ty - h, r + 1.5, (r + 1.5) * 0.5, 0, 0, 7); g.fill();
+          g.fillStyle = '#9d916f'; for (let k = -2; k <= 2; k++) g.fillRect(tx + k * 4 - 1.5, ty - h - 5 + Math.abs(k) * 0.8, 3, 5);
+          g.fillStyle = '#9a2a20'; g.beginPath(); g.moveTo(tx - r - 2, ty - h - 3); g.lineTo(tx, ty - h - 24); g.lineTo(tx + r + 2, ty - h - 3); g.closePath(); g.fill();
+          g.fillStyle = '#c0392b'; g.beginPath(); g.moveTo(tx - r - 2, ty - h - 3); g.lineTo(tx, ty - h - 24); g.lineTo(tx, ty - h - 3); g.closePath(); g.fill();
+          g.fillStyle = '#2a2420'; g.fillRect(tx - 1.2, ty - h * 0.6, 2.4, 7);
+        };
+        tower(cs[0][0], cs[0][1], 46); // back tower first
+        this.box(g, x, y, s, 0.12, 26, '#c9bd9c', '#b8ab8a', '#968a6c');
+        this.crenels(g, x, y, s, 0.12, 26, '#ab9f7f');
+        // the keep: a square tower with a hipped roof and the owner's banner
+        this.box(g, x + 1.15, y + 1.15, 1.7, 0, 58, '#d2c6a4', '#c0b391', '#9c9072');
+        this.crenels(g, x + 1.15, y + 1.15, 1.7, 0, 58, '#b5a986');
+        this.pyramid(g, x + 1.15, y + 1.15, 1.7, 0, 58, 20, '#8a2e24', '#6e231b');
+        const [kx, ky] = P(x + 2, y + 2);
+        g.fillStyle = '#2a2420'; g.fillRect(kx - 9, ky - 44, 3, 7); g.fillRect(kx + 6, ky - 44, 3, 7);
+        this.flag(g, kx, ky - 86, 20, color);
+        tower(cs[1][0], cs[1][1], 46); tower(cs[3][0], cs[3][1], 46);
+        // gate: arch with a portcullis on the front face
+        const [gx, gy] = this.facePt(x, y, s, 0.12, 'L', 0.5);
+        g.fillStyle = '#2a1e14'; g.beginPath(); g.moveTo(gx - 8, gy); g.lineTo(gx - 8, gy - 13); g.quadraticCurveTo(gx, gy - 22, gx + 8, gy - 13); g.lineTo(gx + 8, gy); g.fill();
+        g.strokeStyle = '#6a6a70'; g.lineWidth = 1; for (let k = -6; k <= 6; k += 3) { g.beginPath(); g.moveTo(gx + k, gy - 1); g.lineTo(gx + k, gy - 15 + Math.abs(k) * 0.5); g.stroke(); }
+        tower(cs[2][0], cs[2][1], 46); // front tower last
+        break;
+      }
+      case 'ranch': { // ფერმა: wooden pen with a barn and (when tamed) animals
+        const cs = this.corners(x, y, s, 0.1);
+        this.box(g, x + 0.15, y + 0.15, 1.5, 0, 22, '#9a6a3a', '#8a5a2e', '#6e4622', 'wood');
+        this.pyramid(g, x + 0.15, y + 0.15, 1.5, 0, 22, 14, '#a3261b', '#7a1e16');
+        g.strokeStyle = '#7a5230'; g.lineWidth = 2;
+        for (let k = 0; k < 4; k++) { const a = cs[k], b2 = cs[(k + 1) % 4]; for (const hh of [5, 10]) { g.beginPath(); g.moveTo(a[0], a[1] - hh); g.lineTo(b2[0], b2[1] - hh); g.stroke(); } g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0], a[1] - 12); g.stroke(); }
+        const n = Math.min(8, b.mw || 0);
+        for (let k = 0; k < n; k++) { const [ax, ay] = P(x + 1.6 + (k % 3) * 0.45, y + 1.4 + Math.floor(k / 3) * 0.45); g.fillStyle = k % 2 ? '#8a6a48' : '#c89a5a'; g.beginPath(); g.ellipse(ax, ay - 4, 5, 3, 0, 0, 7); g.fill(); g.fillStyle = '#3a2a1a'; g.fillRect(ax + 3, ay - 6, 3, 3); }
+        break;
+      }
+      case 'bcamp': { // ყაჩაღების ბანაკი: patched tents, a campfire and a skull banner
         const [cx, cy] = P(x + s / 2, y + s / 2);
-        g.fillStyle = '#b8ac90'; g.fillRect(cx - 14, cy - 76, 28, 46); g.fillStyle = '#9a8e72'; g.fillRect(cx, cy - 76, 14, 46);
-        this.pyramid(g, x + 1.2, y + 1.2, 1.6, 0, 76, 14, '#7a6a5a', '#5e5044');
-        this.flag(g, cx, cy - 100, 22, color);
-        const [gx, gy] = this.facePt(x, y, s, 0.35, 'L', 0.5);
-        g.fillStyle = '#2a1e14'; g.beginPath(); g.moveTo(gx - 7, gy); g.lineTo(gx - 7, gy - 12); g.quadraticCurveTo(gx, gy - 20, gx + 7, gy - 12); g.lineTo(gx + 7, gy); g.fill();
+        const tent = (tx, ty, c1, c2) => { g.fillStyle = c1; g.beginPath(); g.moveTo(tx - 16, ty); g.lineTo(tx, ty - 24); g.lineTo(tx + 4, ty + 3); g.closePath(); g.fill(); g.fillStyle = c2; g.beginPath(); g.moveTo(tx, ty - 24); g.lineTo(tx + 16, ty - 2); g.lineTo(tx + 4, ty + 3); g.closePath(); g.fill(); g.fillStyle = '#2a1e14'; g.beginPath(); g.moveTo(tx - 3, ty + 1); g.lineTo(tx + 1, ty - 10); g.lineTo(tx + 4, ty + 2); g.fill(); };
+        tent(cx - 10, cy - 6, '#6a5a44', '#53463a'); tent(cx + 12, cy + 2, '#7a3a2a', '#5e2c20');
+        g.fillStyle = '#3a2a1a'; g.fillRect(cx - 2, cy + 8, 4, 3); const fl = 0.6 + 0.4 * Math.sin(this.time * 9 + b.id);
+        g.fillStyle = `rgba(255,140,30,${fl})`; g.beginPath(); g.moveTo(cx - 4, cy + 9); g.quadraticCurveTo(cx, cy - 4 - fl * 3, cx + 4, cy + 9); g.fill();
+        g.strokeStyle = '#3a2a1a'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 22, cy + 4); g.lineTo(cx - 22, cy - 34); g.stroke();
+        g.fillStyle = '#1a1a1a'; g.fillRect(cx - 22, cy - 34, 14, 10); g.fillStyle = '#e8e0c8'; g.beginPath(); g.arc(cx - 15, cy - 30, 2.4, 0, 7); g.fill();
         break;
       }
       case 'palace': { // სასახლე: royal palace — walled court, great hall, tall keep with conical roofs and golden domes
@@ -1494,14 +1526,20 @@ export class Renderer {
         g.fillStyle = color; g.fillRect(16, -29 + work * 3, 6, 3);
         return true;
       }
-      case 'catapult': { // კატაპულტა: wheeled frame with a throwing arm (swings when it shoots)
+      case 'catapult': { // კატაპულტა (2.1 redesign): heavy timber base, A-frame, counterweight arm with a sling, iron-rimmed wheels
         const sw = u.working ? Math.max(0, Math.sin(t * 2.2)) : 0;
-        g.fillStyle = '#6b4a2a'; g.fillRect(-14, -9, 28, 5);
-        g.strokeStyle = '#5a3a1e'; g.lineWidth = 2.4; g.beginPath(); g.moveTo(-6, -8); g.lineTo(0, -22); g.lineTo(6, -8); g.stroke();
-        const ang = -0.9 + sw * 1.4; g.strokeStyle = '#7a5230'; g.lineWidth = 2.8; g.beginPath(); g.moveTo(0, -20); g.lineTo(Math.cos(ang) * -16, -20 + Math.sin(ang) * 16); g.stroke();
-        g.fillStyle = '#4a4a4a'; g.fillRect(Math.cos(ang) * 9 - 3, -20 - Math.sin(ang) * 9 - 3, 6, 6);
-        g.fillStyle = '#3a2614'; for (const x of [-10, 10]) { g.beginPath(); g.arc(x, -3, 3.6, 0, 7); g.fill(); g.fillStyle = '#8a6a3a'; g.beginPath(); g.arc(x, -3, 1.2, 0, 7); g.fill(); g.fillStyle = '#3a2614'; }
-        g.fillStyle = color; g.fillRect(-13, -12, 4, 3);
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(0, -1, 17, 4, 0, 0, 7); g.fill();
+        g.fillStyle = '#7a5230'; g.fillRect(-16, -11, 32, 6); g.fillStyle = '#5e3e22'; g.fillRect(-16, -6, 32, 2); // base beams
+        g.fillStyle = '#4a3018'; for (const bx of [-12, -2, 8]) g.fillRect(bx, -11, 2, 6);
+        g.strokeStyle = '#6a4424'; g.lineWidth = 2.6; g.beginPath(); g.moveTo(-8, -10); g.lineTo(-1, -27); g.lineTo(6, -10); g.stroke(); // A-frame
+        g.strokeStyle = '#4a3018'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(-5, -17); g.lineTo(3, -17); g.stroke();
+        const ang = -0.8 + sw * 1.5, ax = Math.cos(ang), ay = Math.sin(ang); // arm: long end with the sling, short end with the counterweight
+        g.strokeStyle = '#8a6036'; g.lineWidth = 3; g.beginPath(); g.moveTo(-1 - ax * 18, -26 - ay * 18); g.lineTo(-1 + ax * 8, -26 + ay * 8); g.stroke();
+        g.fillStyle = '#5a5a5e'; g.fillRect(-1 + ax * 8 - 4, -26 + ay * 8 - 2, 8, 7); g.fillStyle = '#3e3e42'; g.fillRect(-1 + ax * 8 - 4, -26 + ay * 8 + 3, 8, 2);
+        const sx = -1 - ax * 18, sy = -26 - ay * 18; g.strokeStyle = '#3a2a1a'; g.lineWidth = 1; g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx - 2, sy + 6); g.stroke();
+        if (!u.working || sw < 0.6) { g.fillStyle = '#7a7a7a'; g.beginPath(); g.arc(sx - 2, sy + 7, 2.6, 0, 7); g.fill(); }
+        for (const wx of [-11, 11]) { g.fillStyle = '#2a1c10'; g.beginPath(); g.arc(wx, -3, 4.6, 0, 7); g.fill(); g.fillStyle = '#6a4a2a'; g.beginPath(); g.arc(wx, -3, 3.4, 0, 7); g.fill(); g.strokeStyle = '#2a1c10'; g.lineWidth = 0.8; for (let k = 0; k < 3; k++) { const a = k * 1.05 + (u.moving ? t * 6 : 0); g.beginPath(); g.moveTo(wx - Math.cos(a) * 3.4, -3 - Math.sin(a) * 3.4); g.lineTo(wx + Math.cos(a) * 3.4, -3 + Math.sin(a) * 3.4); g.stroke(); } }
+        g.fillStyle = color; g.fillRect(-15, -13, 5, 3);
         return true;
       }
       case 'sapper': { // მესანგრე: leather apron, a big pickaxe, a satchel of tools

@@ -401,6 +401,7 @@ async function handle(c, m) {
     case 'card': reply(c, G.cmdPickCard(gp, m.i | 0)); break;
     case 'stance': reply(c, G.cmdStance(gp, m.ids, m.s)); break;
     case 'insp': { const r = G.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
+    case 'tile': { const x = m.x | 0, y = m.y | 0; if (x >= 0 && y >= 0 && x < W && y < H) send(c.ws, { t: 'tile', x, y, tt: G.tiles[y * W + x], n: G.res[y * W + x] }); break; } // #12: how much is left here
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
     case 'giftDeco': { const r = game.cmdGiftDeco(p, m.to, m.d); reply(c, r); if (r && r.ack) sendMe(c, p); break; }
     case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
@@ -433,11 +434,11 @@ async function handle(c, m) {
         for (const o of clients) if (o.p && sameWorld(o) && (c.match ? o.mp && o.mp.team === gp.team : o.p.team === p.team)) send(o.ws, msg);
       } else if (ch === 'pm') { // private: to one player by name
         const name = String(m.to || '').trim().toLowerCase();
-        const to = [...game.players.values()].find(q => !q.sys && q.name.toLowerCase() === name);
+        const to = accByName(name) || [...game.players.values()].find(q => !q.sys && q.name.toLowerCase() === name); // any server
         if (!to) { send(c.ws, { t: 'r', err: 'noSuchPlayer' }); break; }
-        if (to === p) break;
+        if (to.id === p.id) break;
         let sent = false;
-        for (const o of clients) if (o.p === to) { send(o.ws, { ...msg, to: to.name }); sent = true; }
+        for (const o of clients) if (o.acc && o.acc.id === to.id) { send(o.ws, { ...msg, to: to.name }); sent = true; }
         if (!sent) { send(c.ws, { t: 'r', err: 'notOnline' }); break; }
         send(c.ws, { ...msg, to: to.name });
       } else for (const o of clients) if (sameWorld(o)) send(o.ws, msg);
@@ -550,11 +551,11 @@ function adminCmd(c, p, m) {
   const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
   switch (m.a) {
     case 'ann': { const text = String(m.text || '').slice(0, 200).trim(); if (text) for (const o of clients) send(o.ws, { t: 'ann', text }); break; }
-    case 'kick': if (who && !who.admin) { for (const o of clients) if (o.p === who) o.ws.close(4003, 'kicked'); ok('kick'); } break;
-    case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.p === who) o.ws.close(4003, 'banned'); ok('ban'); } break;
+    case 'kick': if (who && !who.admin) { for (const o of clients) if (o.acc && o.acc.id === who.id) o.ws.close(4003, 'kicked'); ok('kick'); } break;
+    case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.acc && o.acc.id === who.id) o.ws.close(4003, 'banned'); ok('ban'); } break;
     case 'unban': if (who) { who.banned = false; ok('unban'); } break;
     case 'players': send(c.ws, { t: 'admPlayers', list: [...game.players.values()].filter(q => !q.sys).map(q => ({ id: q.id, name: q.name, on: q.online ? 1 : 0, ban: q.banned ? 1 : 0, g: Math.floor(q.res.g), f: Math.floor(q.res.f), w: Math.floor(q.res.w), s: Math.floor(q.res.s), coins: q.coins || 0, towns: q.tcCount || 0, home: q.home, team: q.team || 0, admin: q.admin ? 1 : 0, prot: Math.round(game.protLeft(q) / 60000) })),
-      stat: { online: [...clients].filter(o => o.p).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, wxLeft: game.wx.until ? Math.max(0, Math.round((game.wx.until - Date.now()) / 60000)) : -1, autoWeather: SETTINGS.autoWeather, donateUrl: SETTINGS.donateUrl, trNew: TEXTS.newCount(), event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
+      stat: { worlds: worldList(), here: c.W ? c.W.name : '', online: [...clients].filter(o => o.acc).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, wxLeft: game.wx.until ? Math.max(0, Math.round((game.wx.until - Date.now()) / 60000)) : -1, autoWeather: SETTINGS.autoWeather, donateUrl: SETTINGS.donateUrl, trNew: TEXTS.newCount(), event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
     case 'coins': if (who) { game.addCoins(who, Math.max(-10000, Math.min(10000, m.n | 0)), 'admin'); ok('coins'); } break;
     case 'suggSet': { const r = game.suggSet(m.id | 0, String(m.st || '')); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else { ok('sugg'); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); } break; }
     case 'suggAll': send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); break;

@@ -103,6 +103,7 @@ function onMsg(m) {
       if (m.e === 'nameTaken' || m.e === 'badName') $('name-box').classList.remove('hidden');
       $('login-status').textContent = KA.err[m.e] || m.e; $('play').disabled = false; break;
     case 'menu': onMenu(m); break;
+    case 'tile': S.tileInfo = { ...m, at: performance.now() }; if (!S.sel.size) updatePanel(true); break;
     case 'needName': $('name-box').classList.remove('hidden'); $('gbtn').classList.add('hidden'); $('login-status').textContent = ''; $('name').focus(); break;
     case 'capital': onCapital(m); break;
     case 'adCfg': S.adCfg = m; fillAdAdmin(); break;
@@ -308,6 +309,7 @@ function onSnap(m) {
   if (m.nt) { sfx(m.nt === 'nun' || m.nt === 'priest' ? 'bell' : m.nt === 'horseman' ? 'horse' : 'trained'); logEvent(`${KA.units[m.nt]} — ${KA.log.trained}`); }
   if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : m.nr === 'stone' ? KA.alarm.stoneReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
+  if (m.uty) { S.uty = m.uty; renderTypeBar(); }
   if (m.pu) { const was = S.al; S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; S.al = m.al || 0; S.gr = m.gr || null; R.ringing = S.al > 0 ? S.me : 0; if (S.al) S.pu = S.pu.concat([['alarm', S.al, 0]]); updatePuBar(); if (!!was !== !!S.al) updatePanel(true); }
   if (m.cn) { S.coins = m.cn[0]; S.tokens = m.cn[1] || {}; $('r-coin').textContent = S.coins; if (S.shop) S.shop.coins = S.coins; }
   if (S.pendSel && now < S.pendSel.until) { for (const id of S.pendSel.ids) if (S.ents.has(id)) S.sel.add(id); updatePanel(true); } else S.pendSel = null;
@@ -517,8 +519,8 @@ function clickSelect(px, py, add) {
   const now = performance.now();
   if (!add) S.sel.clear();
   if (e) {
-    if (e.k === 'u' && mine(e) && lastClick.id === e.id && now - lastClick.t < 350) {
-      for (const o of S.ents.values()) if (o.k === 'u' && o.owner === e.owner && o.type === e.type) S.sel.add(o.id);
+    if (e.k === 'u' && mine(e) && lastClick.id === e.id && now - lastClick.t < 350) { // double click: every unit of that type on screen
+      for (const o of S.ents.values()) if (o.k === 'u' && o.owner === e.owner && o.type === e.type && onScreen(o)) S.sel.add(o.id);
     } else S.sel.add(e.id);
     lastClick = { t: now, id: e.id };
     sfx('click');
@@ -527,6 +529,9 @@ function clickSelect(px, py, add) {
       if (e.type === 'horseman') sfx('horse');
     }
     if (e.owner === S.me && e.k === 'b') sfx(e.type === 'church' ? 'bell' : e.type === 'smithy' ? 'anvil' : 'click');
+  } else if (!add) { // #12: a tree, gold, stone, berries or fish — ask how much is left
+    const [tx, ty] = screenToTile(px, py).map(Math.floor), tt = S.tiles && S.tiles[ty * S.W + tx];
+    S.tileInfo = null; if ([T.FOREST, T.GOLD, T.STONE, T.BERRY, T.FISH].includes(tt)) { send({ t: 'tile', x: tx, y: ty }); sfx('click'); }
   }
   updatePanel(true);
 }
@@ -637,6 +642,25 @@ function idleJump(kind) { // kind 0 = villagers, 1 = soldiers (lists come from t
   centerOn(x, y); updatePanel(true); sfx('click');
 }
 function idleVillager() { idleJump(0); }
+function onScreen(e) { const [wx, wy] = iso(e.rx ?? e.x, e.ry ?? e.y), sx = (wx - S.cam.x) * S.cam.z + innerWidth / 2, sy = (wy - 10 - S.cam.y) * S.cam.z + innerHeight / 2; return sx >= 0 && sx <= innerWidth && sy >= 0 && sy <= innerHeight; }
+// #14: one button per unit type you own; click = jump to the next one, double click = select all of that type on screen
+function renderTypeBar() {
+  const bar = $('typebar'); if (!bar) return;
+  const ty = S.uty || {}, order = Object.keys(UNITS).filter(k => ty[k] && ty[k][0] > 0 && k !== 'villager');
+  const key = order.map(k => k + ty[k][0]).join(',');
+  if (bar.dataset.k === key) return; bar.dataset.k = key;
+  bar.innerHTML = order.map(k => `<button class="idle-btn" data-ut="${k}" title="${esc(KA.units[k] || k)}"><img src="${icon(k)}"><b>${ty[k][0]}</b></button>`).join('');
+}
+function typeJump(k) {
+  const l = (S.uty || {})[k]; if (!l || l.length < 4) return;
+  const n = (l.length - 1) / 3, i = (typeJump[k] = ((typeJump[k] || 0) + 1)) % n, id = l[1 + i * 3], x = l[2 + i * 3], y = l[3 + i * 3];
+  S.sel.clear(); if (S.ents.has(id)) S.sel.add(id); else S.pendSel = { ids: [id], until: performance.now() + 2500 };
+  centerOn(x, y); updatePanel(true); sfx('click');
+}
+function typeSelectOnScreen(k) { S.sel.clear(); for (const o of S.ents.values()) if (o.k === 'u' && o.owner === S.me && o.type === k && onScreen(o)) S.sel.add(o.id); updatePanel(true); sfx('click'); if (!S.sel.size) toast(KA.typeNone || ''); }
+$('typebar').addEventListener('click', (e) => { const b = e.target.closest('[data-ut]'); if (!b) return; const k = b.dataset.ut, now = performance.now();
+  if (typeJump.last === k && now - (typeJump.at || 0) < 350) { clearTimeout(typeJump.tm); typeSelectOnScreen(k); typeJump.last = ''; return; }
+  typeJump.last = k; typeJump.at = now; clearTimeout(typeJump.tm); typeJump.tm = setTimeout(() => typeJump(k), 340); });
 function setGroup(n) {
   const ids = selectedOwn().map(e => e.id); if (!ids.length) return;
   S.groups[n] = ids; for (const id of ids) { const e = S.ents.get(id); if (e) S.gpos[id] = [e.x, e.y]; }
@@ -890,6 +914,7 @@ function updatePanel(force) {
   panelKey = key;
   const info = $('info'), act = $('actions');
   info.innerHTML = ''; act.innerHTML = '';
+  if (!sel.length && S.tileInfo && performance.now() - S.tileInfo.at < 15000) { const ti = S.tileInfo, nm = KA.tileRes[ti.tt] || ''; info.innerHTML = `<div class="tileinfo"><b>${nm}</b><span>${t('tileLeft', { n: ti.n, r: KA.tileUnit[ti.tt] || '' })}</span></div>`; return; }
   if (!sel.length) { info.innerHTML = `<div class="hint">${S.match ? `<b>${KA.mt.mode[S.match.mode]}</b> — ${KA.mt.modeSub[S.match.mode]}<br>` : ''}${TOUCH ? KA.touchTips : S.match ? '' : KA.tips}</div>`; return; }
   if (TOUCH) setTimeout(() => { const x = document.createElement('button'); x.className = 'desel'; x.textContent = '✕'; x.onclick = () => { S.sel.clear(); S.build = null; S.touchGhost = null; updatePanel(true); }; info.prepend(x); });
   if (sel.length === 1) {
@@ -932,7 +957,7 @@ function updatePanel(force) {
     const mk = (emo, label, fn, help) => { const b = document.createElement('button'); b.innerHTML = `<span class="emo">${emo}</span><span class="lbl">${label}</span>`; if (help) b.title = help; b.onclick = () => { sfx('click'); fn(); }; act.appendChild(b); };
     if (name) {
       mk('👥', KA.th.invite, () => send({ t: 'invite', name }), KA.th.inviteHelp);
-      mk('✉', KA.th.pm, () => { S.chatCh = 'pm'; S.pmWith = name; if (typeof openChat === 'function') openChat(); else { $('chat').classList.remove('hidden'); } const ci = $('chat-input') || document.querySelector('#chat input'); if (ci) { ci.placeholder = t('th.pmTo', { n: name }); ci.focus(); } });
+      mk('✉', KA.th.pm, () => { S.chatCh = 'pm'; S.pmWith = name; document.body.classList.remove('chat-hidden'); document.querySelectorAll('.chat-tabs [data-ch]').forEach(b => b.classList.toggle('on', b.dataset.ch === 'pm')); const ci = $('chat-input') || document.querySelector('#chat input'); if (ci) { ci.placeholder = t('th.pmTo', { n: name }); ci.focus(); } });
       mk('🤝', KA.th.trade, () => tradeTo(sel[0].owner, name), KA.th.tradeHelp);
       mk('🎁', KA.th.gift, () => giftTo(sel[0].owner, name), KA.th.giftHelp);
     }
@@ -1256,6 +1281,7 @@ function onAdmPlayers(m) {
   S.adm.list = m.list; S.adm.stat = m.stat;
   const st = m.stat;
   $('adm-stat').textContent = `v${st.version} · ${st.online} ${KA.adm.online} · ${st.tickMs} ms`;
+  if (st.worlds) $('adm-stat').textContent += ' · ' + st.worlds.map(w => `${w.name}${w.name === st.here ? '★' : ''}: ${w.n}/${w.max} (${w.on} on)`).join(' · ');
   $('adm-ideas-n').textContent = st.ideasNew ? `(${st.ideasNew})` : '';
   $('adm-status').innerHTML = `<div><b>${st.online}</b> ${KA.adm.online} / ${st.players} ${KA.adm.accounts}</div><div>${KA.adm.ents}: <b>${st.ents}</b></div><div>${KA.adm.tick}: <b>${st.tickMs} ms</b> (${KA.adm.worst} ${st.tickMaxMs} ms)</div><div>${KA.adm.mem}: <b>${st.mem} MB</b></div><div>${KA.adm.wx}: <b>${KA.wx.name[st.wx]}</b>${st.event ? ` · ${KA.ev.name[st.event]}` : ''}</div><div>${KA.adm.wipe}: <b>${new Date(st.wipeAt).toLocaleString('ka-GE')}</b></div>`;
   $('adm-wxnow').textContent = `${KA.adm.wxNow}: ${KA.wx.name[st.wx]} · ${st.wxLeft >= 0 ? KA.adm.wxLeft.replace('{m}', st.wxLeft) : KA.adm.wxForever}`;

@@ -249,7 +249,7 @@ html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 #decay { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); z-index: 7; background: rgba(140,30,20,.92); color: #fff; padding: 8px 18px; border-radius: 6px; font-weight: 700; border: 2px solid #ffb0a0; text-align: center; }
 .chat-x { position: absolute; right: -28px; top: 0; z-index: 2; width: 22px; height: 22px; padding: 3px; border: 1px solid #8a6238; border-radius: 4px; background: rgba(0,0,0,.5); }
 .chat-x img { width: 100%; height: 100%; }
-body.chat-hidden #chat-log, body.chat-hidden #chat-input { display: none; }
+body.chat-hidden #chat-log, body.chat-hidden #chat-input, body.chat-hidden .chat-tabs, body.chat-hidden #sticker-btn, body.chat-hidden #sticker-pop { display: none !important; } /* #13: a closed chat hides its tabs and stickers too */
 body.chat-hidden .chat-x { transform: rotate(45deg); }
 #panel-toggle { position: fixed; right: 10px; bottom: 232px; z-index: 6; width: 36px; height: 24px; border-radius: 6px 6px 0 0; border: 1px solid #8a6238; border-bottom: 0; background: linear-gradient(var(--wood2), var(--wood)); padding: 2px 8px; }
 #panel-toggle img { width: 100%; height: 100%; }
@@ -579,3 +579,6 @@ button.box-item { cursor: pointer; font: 600 12.5px var(--font); color: #3a2a1a;
 @keyframes cardIn { from { transform: scale(.2) rotateY(90deg); opacity: 0 } to { transform: none; opacity: 1 } }
 .boxes.reveal button.tier-e, .boxes.reveal button.tier-l { box-shadow: 0 0 22px rgba(170,90,255,.7); } .boxes.reveal button.tier-l { box-shadow: 0 0 26px rgba(255,190,40,.9); }
 #box-body { position: relative; }
+#typebar { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; scrollbar-width: none; }
+.tileinfo { display: flex; flex-direction: column; gap: 4px; padding: 10px; font-size: 15px; } .tileinfo b { font-size: 17px; }
+.th-form { display: flex; flex-direction: column; gap: 6px; padding: 6px; font-size: 13.5px; } .th-form input { width: 70px; } .th-gifts { display: flex; flex-wrap: wrap; gap: 6px; } .th-gifts button { display: flex; flex-direction: column; align-items: center; font-size: 11.5px; } .th-gifts img { width: 34px; }
