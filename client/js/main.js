@@ -99,6 +99,7 @@ const send = (o) => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringif
 function onMsg(m) {
   switch (m.t) {
     case 'err':
+      if (m.e === 'wFull' && !$('menu-box').classList.contains('hidden')) { toast(KA.err.wFull, 'warn'); sfx('error'); break; }
       if (S.joined) { S.joined = false; $('hud').classList.add('hidden'); $('login').classList.remove('hidden'); showForm(); }
       if (m.e === 'nameTaken' || m.e === 'badName') $('name-box').classList.remove('hidden');
       $('login-status').textContent = KA.err[m.e] || m.e; $('play').disabled = false; break;

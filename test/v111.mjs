@@ -52,7 +52,8 @@ g.settings.autoWeather = true; g.wx.until = Date.now() - 1; g.weatherTick(Date.n
 ok(g.wx.k !== 'clear' && g.wx.until > Date.now(), 'auto weather picks a new sky when switched on');
 g.settings.autoWeather = false;
 
-// T1: invasions
+// T1: invasions (2.1: bosses only go after players who are online)
+for (const q of g.players.values()) if (!q.sys) q.online = true;
 const tcs = [...g.ents.values()].filter(e => e.k === 'b' && e.type === 'tc');
 let r = g.startEvent('shah', 30, { where: 'random', str: 1, groups: 3 });
 ok(!r || !r.err, 'random invasion starts without a target player');

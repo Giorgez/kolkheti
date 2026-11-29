@@ -461,7 +461,7 @@ function leaveWorld(c) {
 function enterWorld(c, W, region) { // play on one server: this account's town there
   const a = c.acc; use(W);
   const has = W.game.players.get(a.id), towns = [...W.game.players.values()].filter(q => !q.sys && !q.defeated).length;
-  if ((!has || has.defeated) && towns >= MAX_PER_WORLD && !a.admin) return send(c.ws, { t: 'err', e: 'wFull' });
+  if ((!has || has.defeated) && towns >= MAX_PER_WORLD && !a.admin) { if (!c.W && !c.match) sendMenu(c); return send(c.ws, { t: 'err', e: 'wFull' }); }
   if (c.W && c.W !== W) leaveWorld(c);
   const p = W.game.playerFor(a);
   if (p.defeated && !W.game.spawnPlayer(p, region)) return send(c.ws, { t: 'err', e: 'full' });

@@ -452,22 +452,24 @@ export class Renderer {
       }
       case 'ranch': { // ფერმა: wooden pen with a barn and (when tamed) animals
         const cs = this.corners(x, y, s, 0.1);
-        this.box(g, x + 0.15, y + 0.15, 1.5, 0, 22, '#9a6a3a', '#8a5a2e', '#6e4622', 'wood');
-        this.pyramid(g, x + 0.15, y + 0.15, 1.5, 0, 22, 14, '#a3261b', '#7a1e16');
+        this.box(g, x + 0.2, y + 0.2, 1.05, 0, 20, '#9a6a3a', '#8a5a2e', '#6e4622', 'wood'); // small barn in the back corner
+        this.pyramid(g, x + 0.2, y + 0.2, 1.05, 0, 20, 12, '#a3261b', '#7a1e16');
+        g.fillStyle = 'rgba(214,190,110,0.55)'; for (let k = 0; k < 5; k++) { const [hx, hy] = P(x + 1.5 + hash(k, b.id) * 1.2, y + 1.5 + hash(b.id, k) * 1.2); g.beginPath(); g.ellipse(hx, hy, 4, 2, 0, 0, 7); g.fill(); } // hay
         g.strokeStyle = '#7a5230'; g.lineWidth = 2;
         for (let k = 0; k < 4; k++) { const a = cs[k], b2 = cs[(k + 1) % 4]; for (const hh of [5, 10]) { g.beginPath(); g.moveTo(a[0], a[1] - hh); g.lineTo(b2[0], b2[1] - hh); g.stroke(); } g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0], a[1] - 12); g.stroke(); }
         const n = Math.min(8, b.mw || 0);
-        for (let k = 0; k < n; k++) { const [ax, ay] = P(x + 1.6 + (k % 3) * 0.45, y + 1.4 + Math.floor(k / 3) * 0.45); g.fillStyle = k % 2 ? '#8a6a48' : '#c89a5a'; g.beginPath(); g.ellipse(ax, ay - 4, 5, 3, 0, 0, 7); g.fill(); g.fillStyle = '#3a2a1a'; g.fillRect(ax + 3, ay - 6, 3, 3); }
+        for (let k = 0; k < n; k++) { const [ax, ay] = P(x + 1.35 + (k % 3) * 0.5, y + 1.3 + Math.floor(k / 3) * 0.55); g.fillStyle = k % 2 ? '#8a6a48' : '#c89a5a'; g.beginPath(); g.ellipse(ax, ay - 4, 5, 3, 0, 0, 7); g.fill(); g.fillStyle = '#3a2a1a'; g.fillRect(ax + 3, ay - 6, 3, 3); }
         break;
       }
       case 'bcamp': { // ყაჩაღების ბანაკი: patched tents, a campfire and a skull banner
         const [cx, cy] = P(x + s / 2, y + s / 2);
-        const tent = (tx, ty, c1, c2) => { g.fillStyle = c1; g.beginPath(); g.moveTo(tx - 16, ty); g.lineTo(tx, ty - 24); g.lineTo(tx + 4, ty + 3); g.closePath(); g.fill(); g.fillStyle = c2; g.beginPath(); g.moveTo(tx, ty - 24); g.lineTo(tx + 16, ty - 2); g.lineTo(tx + 4, ty + 3); g.closePath(); g.fill(); g.fillStyle = '#2a1e14'; g.beginPath(); g.moveTo(tx - 3, ty + 1); g.lineTo(tx + 1, ty - 10); g.lineTo(tx + 4, ty + 2); g.fill(); };
-        tent(cx - 10, cy - 6, '#6a5a44', '#53463a'); tent(cx + 12, cy + 2, '#7a3a2a', '#5e2c20');
+        const tent = (tx, ty, c1, c2) => { g.save(); g.translate(tx, ty); g.scale(1.5, 1.5); g.translate(-tx, -ty); g.fillStyle = c1; g.beginPath(); g.moveTo(tx - 16, ty); g.lineTo(tx, ty - 24); g.lineTo(tx + 4, ty + 3); g.closePath(); g.fill(); g.fillStyle = c2; g.beginPath(); g.moveTo(tx, ty - 24); g.lineTo(tx + 16, ty - 2); g.lineTo(tx + 4, ty + 3); g.closePath(); g.fill(); g.fillStyle = '#2a1e14'; g.beginPath(); g.moveTo(tx - 3, ty + 1); g.lineTo(tx + 1, ty - 10); g.lineTo(tx + 4, ty + 2); g.fill(); g.restore(); };
+        tent(cx - 16, cy - 8, '#6a5a44', '#53463a'); tent(cx + 18, cy + 2, '#7a3a2a', '#5e2c20');
+        g.fillStyle = '#5a3e22'; for (const [ox, oy] of [[-30, 12], [26, 16], [-6, 20]]) { g.beginPath(); g.ellipse(cx + ox, cy + oy, 7, 3, 0, 0, 7); g.fill(); } // crates / sacks
         g.fillStyle = '#3a2a1a'; g.fillRect(cx - 2, cy + 8, 4, 3); const fl = 0.6 + 0.4 * Math.sin(this.time * 9 + b.id);
         g.fillStyle = `rgba(255,140,30,${fl})`; g.beginPath(); g.moveTo(cx - 4, cy + 9); g.quadraticCurveTo(cx, cy - 4 - fl * 3, cx + 4, cy + 9); g.fill();
-        g.strokeStyle = '#3a2a1a'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 22, cy + 4); g.lineTo(cx - 22, cy - 34); g.stroke();
-        g.fillStyle = '#1a1a1a'; g.fillRect(cx - 22, cy - 34, 14, 10); g.fillStyle = '#e8e0c8'; g.beginPath(); g.arc(cx - 15, cy - 30, 2.4, 0, 7); g.fill();
+        g.strokeStyle = '#3a2a1a'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 34, cy + 4); g.lineTo(cx - 34, cy - 48); g.stroke();
+        g.fillStyle = '#1a1a1a'; g.fillRect(cx - 34, cy - 48, 20, 13); g.fillStyle = '#e8e0c8'; g.beginPath(); g.arc(cx - 24, cy - 42, 3.4, 0, 7); g.fill();
         break;
       }
       case 'palace': { // სასახლე: royal palace — walled court, great hall, tall keep with conical roofs and golden domes
@@ -1653,7 +1655,7 @@ export class Renderer {
       for (let k = 0; k < s; k++) { if (wet(b.x + s, b.y + k)) cnt[0]++; if (wet(b.x - 1, b.y + k)) cnt[1]++; if (wet(b.x + k, b.y + s)) cnt[2]++; if (wet(b.x + k, b.y - 1)) cnt[3]++; }
       b.wside = cnt.indexOf(Math.max(...cnt));
     }
-    const key = b.type + color + skin + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '') + (b.wside || '');
+    const key = b.type + color + skin + VIEW.r + '|' + prog + (b.up ? 'u' : '') + '|' + (b.links ? b.links.map(l => l.join('')).join(',') : '') + (b.wside || '') + (b.type === 'ranch' ? 'm' + Math.min(8, b.mw || 0) : '');
     let c = this.spriteCache.get(key);
     if (!c) {
       const big = b.type === 'port' ? 140 : 0, w = s * 64 + 80 + big * 2, h = s * 32 + 190 + big, [cx, cy] = iso(s / 2, s / 2);

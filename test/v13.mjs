@@ -51,7 +51,7 @@ ok(g.cmdBuy(p, 'annmsg', 'გამარჯობა ყველას!').ack 
 const L = g.loot;
 for (const [id, t] of Object.entries(L.types)) ok(t.mix ? Math.abs(Object.values(t.mix).reduce((a, v) => a + v, 0) - 100) < 0.01 : Math.abs(t.rewards.reduce((a, r) => a + r.w, 0) - 100) < 0.01, `box "${id}" odds total 100%`);
 { // 100,000 openings match the odds
-  const t = L.types.rare, counts = t.rewards.map(() => 0); let n = 0;
+  const t = L.types.upgrade, counts = t.rewards.map(() => 0); let n = 0;
   for (let i = 0; i < 100000 / t.n; i++) for (const e of L.pickEntries(t, null)) { counts[t.rewards.indexOf(e)]++; n++; }
   const worst = Math.max(...t.rewards.map((r, i) => Math.abs(counts[i] / n * 100 - r.w)));
   ok(worst < 0.6, `100,000 simulated rewards match the odds (worst line off by ${worst.toFixed(2)}%)`);
@@ -62,7 +62,8 @@ for (const [id, t] of Object.entries(L.types)) ok(t.mix ? Math.abs(Object.values
   const got = []; for (let i = 0; i < 10; i++) got.push(L.pickEntries(t, pity)[0].tier);
   ok(got[4] === 'r' && got[9] === 'r', 'pity: a guaranteed rare every 5th box');
 }
-const sim = L.simulate('daily', 1000); ok(sim && sim.counts.reduce((a, b) => a + b, 0) === 3000, 'simulate 1,000 openings');
+{ let u = 0; for (let i = 0; i < 20000; i++) if (L.roll('daily') === 'upgrade') u++; ok(Math.abs(u / 200 - 15) < 1.5, `2.1 daily box: upgrade about 15% of days (${(u / 200).toFixed(1)}%), decor otherwise`); }
+const sim = L.simulate('upgrade', 1000); ok(sim && sim.counts.reduce((a, b) => a + b, 0) === 3000, 'simulate 1,000 openings');
 ok(L.setType('daily', { rewards: [{ k: 'res', w: 60 }, { k: 'coins', w: 30 }] }).err === 'lootSum', 'odds must total 100%');
 ok(L.setType('test', { name: 'სატესტო', n: 1, rewards: [{ k: 'pu', pu: 'combat', w: 100 }] }).ok, 'admin creates a box type');
 // power-ups
@@ -78,7 +79,7 @@ p.lastFight = Date.now(); p.protUntil = 0; g.givePu(p, 'shield'); ok(p.shieldWai
 p.lastFight = Date.now() - 6 * 60e3; g.puTick(p); ok(!p.shieldWait && p.protUntil > Date.now(), 'shield starts after 5 quiet minutes');
 // daily box: pick one of three
 p.boxCount = 0; p.boxDay = new Date().toISOString().slice(0, 10);
-const d = g.cmdBoxOpen(p, -1); ok(d.pick === 3, 'daily box: pick 1 of 3');
+g.giveBox(p, 'upgrade'); const d = g.cmdBoxOpen(p, p.boxes.findIndex(b => b.t === 'upgrade')); ok(d.pick === 3, 'upgrade box: pick 1 of 3');
 ok(g.cmdBoxPick(p, 1).boxResult.picked === 1, 'picked');
 // duplicates
 L.setType('test', { rewards: [{ k: 'cosmetic', item: 'fx_glow', w: 100 }] }); L.setSettings({ dupe: 'shards', dupeShards: 2 });
@@ -87,7 +88,8 @@ const sh = p.shards || 0; g.giveBox(p, 'test'); g.cmdBoxOpen(p, p.boxes.findInde
 L.setSettings({ inventory: 3 }); p.boxes = []; for (let i = 0; i < 5; i++) g.giveBox(p, 'common', 'admin'); ok(p.boxes.length === 3, 'box inventory limit');
 // streak + dated
 p.loginDay = new Date(Date.now() - 864e5).toISOString().slice(0, 10); p.streak = 6; p.boxes = []; L.setSettings({ inventory: 20 });
-g.dailyLogin(p); ok(p.streak === 7 && p.boxes.some(b => b.t === 'streak'), '7-day login streak box');
+g.dailyLogin(p); ok(p.streak === 7 && p.boxes.some(b => b.t === 'decor'), '7-day login streak gives a decor box');
+L.setType('newyear', { name: 'ახალი წელი', n: 1, on: true, dates: { from: '12-25', to: '01-07' }, rewards: [{ k: 'coins', w: 100 }] });
 ok(L.datedNow(new Date('2026-12-31')).includes('newyear') && L.datedNow(new Date('2026-01-03')).includes('newyear') && !L.datedNow(new Date('2026-06-01')).length, 'dated boxes (New Year across the year end)');
 ok(L.log.length > 5, 'history log');
 // boxes are never sold

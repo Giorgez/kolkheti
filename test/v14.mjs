@@ -92,8 +92,9 @@ ok(hurt.hp >= 10 + 2 * BUILDINGS.infirmary.healAmt && hurt.hp <= 10 + 4 * BUILDI
 
 // wine cellar
 const ms = free(tcA.x, tcA.y, 2, 18); const mar = place(A, 'marani', ms[0], ms[1]);
-const f0 = A.res.f, g0 = A.res.g; mar.wt = RULES.wine.every - 0.5; run(1);
-ok(f0 - A.res.f >= RULES.wine.f - 5 && A.res.g - g0 >= RULES.wine.g, 'wine cellar turns food into gold');
+A.res.f += 500; for (let k = 0; k < 3; k++) g.createUnit(A, 'villager', mar.x + 1, mar.y + 3.5);
+const mf = g.cmdMineFill(A, mar.id); run(5); const f0 = A.res.f, g0 = A.res.g; run(RULES.mineEvery + 3);
+ok(mf && !mf.err && f0 > A.res.f && A.res.g > g0, `wine cellar workers turn food into gold (2.1: ${Math.round(f0 - A.res.f)} food → ${Math.round(A.res.g - g0)} gold)`);
 
 // palisade is wood: burns
 ok(BUILDINGS.palisade.wood && !BUILDINGS.wall.wood && !BUILDINGS.bastion.wood, 'palisade is wooden, stone walls are not');

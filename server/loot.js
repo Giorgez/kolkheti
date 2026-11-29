@@ -72,7 +72,7 @@ export class Loot {
   // the daily box turns into an Upgrade or a Decor box
   roll(id) { const t = this.type(id); if (!t || !t.mix) return this.realId(id); const e = Object.entries(t.mix).filter(([k, w]) => w > 0 && this.type(k)); const tot = e.reduce((a, [, w]) => a + w, 0); let x = Math.random() * tot; for (const [k, w] of e) { if (x < w) return k; x -= w; } return e.length ? e[e.length - 1][0] : this.realId(id); }
   // which box type a source gives (daily, event, boss, top10, sugg, pass)
-  sourceType(src) { const id = this.settings.sources[src]; return this.type(id) ? id : this.type('common') ? 'common' : null; }
+  sourceType(src) { const id = this.settings.sources[src]; return this.type(id) ? id : this.type('upgrade') ? 'upgrade' : null; }
   // dated boxes active today (once per player per period)
   datedNow(now = new Date()) {
     const md = (now.getMonth() + 1).toString().padStart(2, '0') + '-' + now.getDate().toString().padStart(2, '0');

@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#5f8a43">
+<canvas id="c" width="1500" height="700"></canvas>
+<script type="module">
+import { Renderer } from '../client/js/render.js';
+const cv = document.getElementById('c'), R = new Renderer(cv), g = R.ctx;
+const W = 40, H = 40; const tiles = new Uint8Array(W * H).fill(2); R.setMap(tiles, W, H); R.time = 1.2;
+g.setTransform(1.8, 0, 0, 1.8, 640, -60);
+for (let y = 0; y < 22; y++) for (let x = 0; x < 22; x++) { R.drawTile(g, x, y); R.drawDetail(g, x, y); }
+const col = '#2a6fd6';
+const items = [['fortress', 3, 3, 4], ['ranch', 11, 3, 3, 5], ['bcamp', 4, 11, 2], ['ranch', 10, 10, 3, 0]];
+items.sort((a, b) => (a[1] + a[2]) - (b[1] + b[2])).forEach(([type, x, y, size, mw], i) => R.drawBuildingFast(g, { id: i + 1, type, x, y, size, progress: 100, hp: 100, mw }, col, false));
+window.R = R; document.title = 'done';
+</script>
+<script type="module">
+await new Promise(r => setTimeout(r, 300));
+const R = window.R, g = R.ctx; g.setTransform(1, 0, 0, 1, 0, 0);
+g.fillStyle = '#5f8a43'; g.fillRect(1100, 450, 400, 250);
+g.setTransform(3, 0, 0, 3, 0, 0);
+for (const [i, w] of [[0, false], [1, true]]) { R.time = 0.6 + i; const u = { id: 9 + i, k: 'u', type: 'catapult', rx: 0, ry: 0, hp: 100, owner: 1, working: w, moving: false, animT: 0.75 }; g.save(); g.translate(400 + i * 50, 200); R.drawUnit(g, { ...u, rx: 0, ry: 0 }, '#2a6fd6', false); g.restore(); }
+</script>
