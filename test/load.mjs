@@ -7,7 +7,7 @@ function bot(i) {
   const ws = new WebSocket(URL);
   const b = { ws, me: 0, home: null, ents: new Map(), map: null, W: 0, step: 0 };
   const send = o => ws.readyState === 1 && ws.send(JSON.stringify(o));
-  ws.on('open', () => send({ t: 'join', name: 'bot' + i, pass: 'pass' + i }));
+  ws.on('open', () => send({ t: 'join', name: 'bot' + i, pass: 'pass' + i, w: i % 2 ? 'geo2' : 'geo1' }));
   ws.on('message', d => {
     bytes += d.length; msgs++;
     const m = JSON.parse(d);

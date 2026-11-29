@@ -5,7 +5,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 function bot(name) {
   const b = { ws: new WebSocket(URL), ents: new Map(), inMatch: false };
   b.send = o => b.ws.readyState === 1 && b.ws.send(JSON.stringify(o));
-  b.ws.on('open', () => b.send({ t: 'join', name, pass: 'pass1234' }));
+  b.ws.on('open', () => b.send({ t: 'join', name, pass: 'pass1234', w: 'geo1' }));
   b.ws.on('message', d => { const m = JSON.parse(d);
     if (m.t === 'init') { b.me = m.you; b.home = m.home; b.inMatch = !!m.match; b.W = m.W; b.map = Buffer.from(m.map, 'base64'); b.send({ t: 'view', v: [b.home[0] - 25, b.home[1] - 25, b.home[0] + 25, b.home[1] + 25] }); }
     if (m.t === 'room' && m.room) b.room = m.room;

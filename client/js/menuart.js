@@ -5,6 +5,9 @@ const R = (id, a, b) => `<radialGradient id="${id}" cx=".35" cy=".3" r=".8"><sto
 const shadow = (cx = 32, cy = 58, rx = 20) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="3.5" fill="rgba(0,0,0,.28)"/>`;
 
 const ART = {
+  home: `<defs>${G('a', '#e8eef4', '#8a9aaa')}${G('c', '#d84a3a', '#8a2a1e')}</defs>${shadow()}
+    <path d="M10 34 L32 14 L54 34" fill="none" stroke="url(#c)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M18 32 V52 H46 V32" fill="url(#a)" stroke="#3a4a5a" stroke-width="2"/><rect x="28" y="40" width="9" height="12" fill="#5a3a1e"/>`,
   matches: `<defs>${G('a', '#e8eef4', '#8a9aaa')}${G('b', '#ffe08a', '#c9962a')}${G('c', '#d84a3a', '#8a2a1e')}</defs>${shadow()}
     <path d="M30 8 V46" stroke="#5a3a1e" stroke-width="3"/><path d="M31 9 L50 14 L31 21 Z" fill="url(#c)" stroke="#5a1a14" stroke-width="1.2"/>
     <path d="M10 50 L40 20 L44 24 L14 54 Z" fill="url(#a)" stroke="#3a4a5a" stroke-width="1.5"/><path d="M8 46 L18 56" stroke="url(#b)" stroke-width="4" stroke-linecap="round"/>

@@ -5,8 +5,8 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { Game } from './game.js';
-import { TECH_LIST, UNITS } from './defs.js';
+import { Game, ACCOUNT_FIELDS } from './game.js';
+import { TECH_LIST, UNITS, COLORS } from './defs.js';
 import { W, H, CITIES, REGIONS } from './map.js';
 import { Texts } from './texts.js';
 import { Sounds, MAX_BYTES } from './sounds.js';
@@ -20,7 +20,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '2.0';
+const VERSION = '2.1';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -72,19 +72,49 @@ if (!SETTINGS.v2) {
   for (const f of [WORLD_FILE, HOF_FILE]) try { if (fs.existsSync(f)) fs.renameSync(f, f.replace(/\.json$/, '-v1.json')); } catch (e) { console.error(e); }
   SETTINGS.v2 = true; saveSettings();
 }
-const game = new Game();
-game.settings = SETTINGS;
+// 2.1: two servers (GEO 1, GEO 2) in one process; accounts (coins, cosmetics, boxes, titles, name) are shared
+let game = null; // the world being handled right now — always set with use(W) first
+const WORLDS = (process.env.WORLDS || 'geo1,geo2').split(',').map((id, i) => ({ id, name: 'GEO ' + (i + 1), file: path.join(DATA, `world-${id}.json`), hof: path.join(DATA, `halloffame-${id}.json`), game: new Game() }));
+const WMAP = new Map(WORLDS.map(w => [w.id, w]));
+const use = (W) => { game = W.game; return W; };
+const MAX_PER_WORLD = +process.env.MAX_PER_WORLD || 20;
+for (const W of WORLDS) W.game.settings = SETTINGS;
+use(WORLDS[0]);
 const TEXTS = await new Texts(DATA).load(); // the admin's own texts (Admin → თარგმანი)
 const SOUNDS = new Sounds(DATA, CLIENT); // the admin's own recordings (Admin → ხმები)
-const SHOP = new Shop(DATA); game.shop = SHOP;   // coin shop (Admin → მაღაზია)
-const LOOT = new Loot(DATA); game.loot = LOOT;   // loot boxes (Admin → ყუთები)
+const SHOP = new Shop(DATA); for (const W of WORLDS) W.game.shop = SHOP;   // coin shop (Admin → მაღაზია)
+const LOOT = new Loot(DATA); for (const W of WORLDS) W.game.loot = LOOT;   // loot boxes (Admin → ყუთები)
 const MATCHES = new Matches({ max: +process.env.MAX_MATCHES || 20 }); // custom games (მატჩები)
-if (fs.existsSync(WORLD_FILE)) {
-  try { game.load(JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8'))); console.log('world loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
-  catch (e) { console.error('could not load world, starting fresh', e); }
+// the old single-world save becomes GEO 1
+try { if (!fs.existsSync(WORLDS[0].file) && fs.existsSync(WORLD_FILE)) fs.renameSync(WORLD_FILE, WORLDS[0].file); if (!fs.existsSync(WORLDS[0].hof) && fs.existsSync(HOF_FILE)) fs.renameSync(HOF_FILE, WORLDS[0].hof); } catch (e) { console.error(e); }
+const ACC_FILE = path.join(DATA, 'accounts.json');
+const ACC = new Map(); let nextAcc = 1;
+try { const a = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); nextAcc = a.next || 1; for (const x of a.list) ACC.set(x.id, x); } catch { }
+for (const W of WORLDS) {
+  use(W);
+  if (fs.existsSync(W.file)) {
+    try { game.load(JSON.parse(fs.readFileSync(W.file, 'utf8'))); console.log(W.name, 'loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
+    catch (e) { console.error('could not load', W.name, e); }
+  }
+  if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
+  if (!game.capital) game.setupCapital(); // Tbilisi, the NPC capital
+  game.worldId = W.id;
 }
-if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
-if (!game.capital) game.setupCapital(); // Tbilisi, the NPC capital
+for (const W of WORLDS.slice(1)) for (const k of ['sugg', 'suggId', 'annQueue']) // one ideas box and one announcement queue for all servers
+  Object.defineProperty(W.game, k, { get: () => WORLDS[0].game[k], set: (v) => { WORLDS[0].game[k] = v; }, configurable: true });
+for (const W of WORLDS) for (const p of [...W.game.players.values()]) { // link each town to its account (an older save makes the accounts)
+  if (p.sys) continue;
+  let a = ACC.get(p.id); if (!a) { a = { id: p.id }; ACC.set(p.id, a); }
+  Game.linkAccount(p, a); nextAcc = Math.max(nextAcc, p.id + 1);
+}
+const TOKENS = new Map(); for (const a of ACC.values()) if (a.token) TOKENS.set(a.token, a);
+function newAccount(name) {
+  const id = nextAcc++, a = { id, name, token: crypto.randomBytes(18).toString('base64url'), color: COLORS[(id - 1) % COLORS.length] };
+  ACC.set(id, a); TOKENS.set(a.token, a); return a;
+}
+const accByName = (n) => { n = String(n || '').toLowerCase(); for (const a of ACC.values()) if ((a.name || '').toLowerCase() === n) return a; return null; };
+for (const W of WORLDS) W.game.nameTaken = (n) => !!accByName(n); // shop rename: names are unique across servers
+use(WORLDS[0]);
 // admin account: name + password hash live in server/admin.json, which is never published
 let ADMIN = null; // looked for next to the server, then in the data folder (which updates never touch)
 for (const f of [path.join(__dirname, 'admin.json'), path.join(DATA, 'admin.json')]) { try { ADMIN = JSON.parse(fs.readFileSync(f, 'utf8')); break; } catch { } }
@@ -93,8 +123,7 @@ const isAdminName = (n) => !!ADMIN && !!ADMIN.name && String(n || '').trim().toL
 const isAdminEmail = (e) => !!ADMIN && !!ADMIN.email && !!e && e === String(ADMIN.email).toLowerCase();
 function ensureAdmin() { // the old password admin (local tests); with Google the admin is whoever signs in with ADMIN.email
   if (!ADMIN || !ADMIN.name || !ADMIN.pass || !ALLOW_PASSWORD) return;
-  let a = game.findByName(ADMIN.name);
-  if (!a) { a = game.addPlayer(ADMIN.name, crypto.randomBytes(18).toString('base64url')); a.defeated = true; }
+  const a = accByName(ADMIN.name) || newAccount(ADMIN.name);
   a.pass = ADMIN.pass; a.admin = true;
 }
 ensureAdmin();
@@ -102,31 +131,34 @@ const reserved = (n) => /ადმინ|admin/i.test(n); // text-ok: blocks loo
 
 function save() {
   if (LOOT._dirty) { LOOT._dirty = false; LOOT.saveLog(); }
-  const tmp = WORLD_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(game.serialize()));
-  fs.renameSync(tmp, WORLD_FILE);
+  for (const W of WORLDS) { const tmp = W.file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(W.game.serialize())); fs.renameSync(tmp, W.file); }
+  const tmp = ACC_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ next: nextAcc, list: [...ACC.values()] })); fs.renameSync(tmp, ACC_FILE);
 }
 
 function doWipe() {
-  const capHolder = game.capital && game.capital.holder;
-  const ranking = game.wipe();
-  game.setWeather('clear', 0); game.weatherNews = null; // a new week starts under a clear sky
-  ensureAdmin();
-  let hof = [];
-  try { hof = JSON.parse(fs.readFileSync(HOF_FILE, 'utf8')); } catch { }
-  hof.unshift({ endedAt: Date.now(), ranking });
-  fs.writeFileSync(HOF_FILE, JSON.stringify(hof.slice(0, 52), null, 1));
-  game.wipeAt = nextWipe();
-  game.setupCapital();
-  { const h = game.players.get(capHolder); if (h && !h.sys) game.giveTitle(h, 'tbilisi'); } // held Tbilisi when the week ended
-  { // weekly title for the most custom-game wins, then the weekly count starts again
-    const all = [...game.players.values()].filter(q => !q.sys && q.cgWeek > 0), best = Math.max(0, ...all.map(q => q.cgWeek));
-    for (const q of all) { if (q.cgWeek === best) game.giveTitle(q, 'cg_champ'); q.cgWeek = 0; }
+  for (const W of WORLDS) {
+    use(W);
+    const capHolder = game.capital && game.capital.holder;
+    const ranking = game.wipe();
+    game.setWeather('clear', 0); game.weatherNews = null; // a new week starts under a clear sky
+    let hof = [];
+    try { hof = JSON.parse(fs.readFileSync(W.hof, 'utf8')); } catch { }
+    hof.unshift({ endedAt: Date.now(), ranking });
+    fs.writeFileSync(W.hof, JSON.stringify(hof.slice(0, 52), null, 1));
+    game.wipeAt = nextWipe();
+    game.setupCapital();
+    { const h = game.players.get(capHolder); if (h && !h.sys) game.giveTitle(h, 'tbilisi'); } // held Tbilisi when the week ended
+    ranking.slice(0, 3).forEach((r, i) => { const w = game.findByName(r.name); if (w) game.giveTitle(w, 's' + (i + 1)); });
+    console.log(W.name, 'WIPED. Winner:', ranking[0]?.name);
   }
-  ranking.slice(0, 3).forEach((r, i) => { const w = game.findByName(r.name); if (w) game.giveTitle(w, 's' + (i + 1)); });
+  use(WORLDS[0]);
+  { // weekly title for the most custom-game wins, then the weekly count starts again
+    const all = [...ACC.values()].filter(q => q.cgWeek > 0), best = Math.max(0, ...all.map(q => q.cgWeek));
+    for (const q of all) { if (q.cgWeek === best) { q.titles = (q.titles || []).filter(x => x.until > Date.now() && x.t !== 'cg_champ'); q.titles.push({ t: 'cg_champ', until: game.wipeAt }); } q.cgWeek = 0; }
+  }
+  ensureAdmin();
   for (const c of clients) { send(c.ws, { t: 'wipe' }); c.ws.close(4000, 'wipe'); }
   save();
-  console.log('WORLD WIPED. Winner:', ranking[0]?.name);
 }
 
 // ---------- HTTP (static client) ----------
@@ -136,8 +168,9 @@ const server = http.createServer((req, res) => {
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
   if (p === '/texts.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(TEXTS.liveKa())); }
-  if (p === '/status') return json(res, { players: [...game.players.values()].filter(q => !q.sys).length, online: [...clients].filter(c => c.p).length, entities: game.ents.size, wipeAt: game.wipeAt, version: VERSION, gid: GOOGLE_CLIENT_ID, ad: SETTINGS.adClient ? { c: SETTINGS.adClient, t: SETTINGS.adTest ? 1 : 0 } : null, node: process.version, wss: wssPort, matches: MATCHES.running(), admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
+  if (p === '/status') return json(res, { players: ACC.size, online: [...clients].filter(c => c.acc).length, worlds: worldList(), entities: WORLDS.reduce((n, W) => n + W.game.ents.size, 0), wipeAt: WORLDS[0].game.wipeAt, version: VERSION, gid: GOOGLE_CLIENT_ID, ad: SETTINGS.adClient ? { c: SETTINGS.adClient, t: SETTINGS.adTest ? 1 : 0 } : null, node: process.version, wss: wssPort, matches: MATCHES.running(), admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
   if (p === '/map.json') {
+    use(WORLDS[0]);
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
   }
@@ -149,7 +182,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4' }[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'max-age=86400' });
     return void fs.createReadStream(f).pipe(res);
   } }
-  if (p === '/halloffame.json') { let h = '[]'; try { h = fs.readFileSync(HOF_FILE, 'utf8'); } catch { } res.writeHead(200, { 'Content-Type': MIME['.json'] }); return res.end(h); }
+  if (p === '/halloffame.json') { let h = '[]'; try { h = fs.readFileSync((WMAP.get(url.searchParams.get('w')) || WORLDS[0]).hof, 'utf8'); } catch { } res.writeHead(200, { 'Content-Type': MIME['.json'] }); return res.end(h); }
   if (p === '/admin/wipe') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) { res.writeHead(403); return res.end('no'); }
     doWipe(); return json(res, { ok: true });
@@ -191,12 +224,13 @@ const SIGNUPS_PER_HOUR = +process.env.SIGNUPS_PER_HOUR || 60;
 const cleanName = (s) => String(s || '').replace(/[<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
 
 const ipOf = (req) => (req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-function newClient(ws, ip) { const c = { ip, ws, p: null, view: [0, 0, 40, 40], msgs: 0, plAt: -1e9, mmAt: -1e9 }; clients.add(c); return c; }
+function newClient(ws, ip) { const c = { ip, ws, p: null, acc: null, W: null, view: [0, 0, 40, 40], msgs: 0, plAt: -1e9, mmAt: -1e9 }; clients.add(c); return c; }
 function dropClient(c) {
   if (!clients.delete(c)) return;
   if (c.p && ![...clients].some(o => o.p === c.p)) c.p.online = false;
+  if (c.acc && c.acc.cid === c) c.acc.cid = null;
   if (c.mp && ![...clients].some(o => o.mp === c.mp)) c.mp.online = false; // stays in the match; can come back
-  if (c.p && !c.match) { const r = MATCHES.roomOf(c.p); if (r && r.state === 'lobby' && ![...clients].some(o => o.p === c.p)) { MATCHES.leave(c.p); pushRoom(r); } } // a closed tab leaves the lobby
+  if (c.acc && !c.match) { const r = MATCHES.roomOf(c.acc); if (r && r.state === 'lobby' && ![...clients].some(o => o.acc === c.acc)) { MATCHES.leave(c.acc); pushRoom(r); } } // a closed tab leaves the lobby
 }
 function onMessage(c, m) {
   if (++c.msgs > 60) return; // flood guard (reset every second)
@@ -261,72 +295,62 @@ setInterval(() => { // drop sessions whose browser went away
 
 async function handle(c, m) {
   if (m.t === 'join') {
-    let p = m.token && game.tokens.has(String(m.token)) ? game.players.get(game.tokens.get(String(m.token))) : null;
-    if (!p && m.g) { // Google sign-in; a new Google account picks its in-game name first
+    let acc = m.token ? TOKENS.get(String(m.token)) || null : null;
+    if (!acc && m.g) { // Google sign-in; a new Google account picks its in-game name first
       if (peek(fails, c.ip, 60e3) >= 20) return send(c.ws, { t: 'err', e: 'tooMany' });
       const gi = await verifyGoogle(m.g);
       if (!gi) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'gBad' }); }
-      p = [...game.players.values()].find(q => q.gsub === gi.sub) || null;
-      if (!p) {
+      for (const a of ACC.values()) if (a.gsub === gi.sub) { acc = a; break; }
+      if (!acc) {
         if (m.name === undefined) return send(c.ws, { t: 'needName' });
         const name = cleanName(m.name);
         if (name.length < 2) return send(c.ws, { t: 'err', e: 'badName' });
         if (reserved(name) && !isAdminEmail(gi.email)) return send(c.ws, { t: 'err', e: 'badName' });
-        if (game.findByName(name)) return send(c.ws, { t: 'err', e: 'nameTaken' });
-        if (game.players.size >= MAX_PLAYERS) return send(c.ws, { t: 'err', e: 'full' });
+        if (accByName(name)) return send(c.ws, { t: 'err', e: 'nameTaken' });
+        if (ACC.size >= MAX_PLAYERS * 20) return send(c.ws, { t: 'err', e: 'full' });
         if (bump(signups, c.ip, 3600e3) > SIGNUPS_PER_HOUR) return send(c.ws, { t: 'err', e: 'tooMany' });
-        p = game.addPlayer(name, crypto.randomBytes(18).toString('base64url'));
-        p.gsub = gi.sub; p.defeated = true;
+        acc = newAccount(name); acc.gsub = gi.sub;
         save();
       }
-      p.admin = isAdminEmail(gi.email); // the email itself is not stored
+      acc.admin = isAdminEmail(gi.email); // the email itself is not stored
     }
-    if (!p && !ALLOW_PASSWORD) return send(c.ws, { t: 'err', e: 'gNeed' });
-    if (!p) {
-    if (p && isAdminName(p.name) && !m.pass) p = null; // the admin always logs in with the password
-    if (p && isAdminName(p.name) && m.pass && String(m.name || '').trim() && !isAdminName(m.name)) p = null;
-    if (!p && isAdminName(m.name)) {
-      if (peek(fails, c.ip, 60e3) >= 10) return send(c.ws, { t: 'err', e: 'tooMany' });
-      if (!(await checkPass(String(m.pass || ''), ADMIN.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); }
-      ensureAdmin(); p = game.findByName(ADMIN.name);
-    }
-    {
-      // name + password login (tests only); a new name creates an account
-      if (peek(fails, c.ip, 60e3) >= 10) return send(c.ws, { t: 'err', e: 'tooMany' });
+    if (!acc && ALLOW_PASSWORD && m.name) { // name + password login (tests and bots only)
       const name = cleanName(m.name), pass = String(m.pass || '');
       if (name.length < 2) return send(c.ws, { t: 'err', e: 'badName' });
       if (pass.length < 4 || pass.length > 64) return send(c.ws, { t: 'err', e: 'shortPass' });
-      p = game.findByName(name);
-      if (p) {
-        if (p.pass && !(await checkPass(pass, p.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); }
-        if (!p.pass) p.pass = await hashPass(pass); // older account without password: claim it
-      } else {
+      if (isAdminName(name)) ensureAdmin();
+      acc = accByName(name);
+      if (acc) { if (acc.pass && !(await checkPass(pass, acc.pass))) { bump(fails, c.ip, 60e3); return send(c.ws, { t: 'err', e: 'badPass' }); } if (!acc.pass) acc.pass = await hashPass(pass); }
+      else {
         if (reserved(name)) return send(c.ws, { t: 'err', e: 'badName' });
-        if (game.players.size >= MAX_PLAYERS) return send(c.ws, { t: 'err', e: 'full' });
         if (bump(signups, c.ip, 3600e3) > SIGNUPS_PER_HOUR) return send(c.ws, { t: 'err', e: 'tooMany' });
-        const ph = await hashPass(pass);
-        if (game.findByName(name)) return send(c.ws, { t: 'err', e: 'badPass' });
-        p = game.addPlayer(name, crypto.randomBytes(18).toString('base64url'));
-        p.pass = ph;
-        save();
+        const ph = await hashPass(pass); if (accByName(name)) return send(c.ws, { t: 'err', e: 'badPass' });
+        acc = newAccount(name); acc.pass = ph;
       }
     }
-    }
-    if (p.banned) return send(c.ws, { t: 'err', e: 'banned' });
-    for (const o of clients) if (o !== c && o.p === p) o.ws.close(4001, 'replaced');
-    c.p = p; p.online = true; game.dailyLogin(p);
-    if (p.defeated && !game.spawnPlayer(p, String(m.region || ''))) return send(c.ws, { t: 'err', e: 'full' });
-    const room = MATCHES.roomOf(p);
-    if (room && room.state === 'run') attachMatch(c, p, room); // back into the running match after a disconnect
-    else sendInit(c, p);
-    sendMe(c, p);
+    if (!acc) return send(c.ws, { t: 'err', e: 'gNeed' });
+    if (acc.banned) return send(c.ws, { t: 'err', e: 'banned' });
+    for (const o of clients) if (o !== c && o.acc === acc) o.ws.close(4001, 'replaced');
+    c.acc = acc; c.p = null; c.W = null;
+    const room = MATCHES.roomOf(acc);
+    if (room && room.state === 'run') return attachMatch(c, acc, room); // back into the running match after a disconnect
+    if (m.w && WMAP.has(String(m.w))) return enterWorld(c, WMAP.get(String(m.w)), String(m.region || ''));
+    return sendMenu(c);
+  }
+  if (!c.acc) return;
+  if (m.t === 'enter') { const W = WMAP.get(String(m.w || '')); if (W && !c.match) enterWorld(c, W, String(m.region || '')); return; }
+  if (m.t === 'toMenu') { if (!c.match) { leaveWorld(c); sendMenu(c); } return; }
+  if (!c.W && !c.match) { // on the menu screen
+    if (m.t[0] === 'm' && m.t.length > 1 && m.t[1] === m.t[1].toUpperCase()) return matchCmd(c, c.acc, m);
+    if (m.t === 'menu') return sendMenu(c);
     return;
   }
-  const p = c.p;
+  use(c.W || WORLDS[0]);
+  const p = c.p || (c.match ? c.acc : null);
   if (!p) return;
   const G = worldOf(c), gp = c.match && c.mp ? c.mp : p; // gameplay goes to the world the client is in
   if (c.match && ['trade', 'offer', 'acceptOffer', 'cancelOffer', 'invite', 'teamAccept', 'teamLeave', 'respawn', 'buy', 'fireworks', 'boxOpen', 'boxPick'].includes(m.t)) return reply(c, { err: 'mNotHere' });
-  if (m.t[0] === 'm' && m.t.length > 1 && m.t[1] === m.t[1].toUpperCase() && m.t !== 'me' && m.t !== 'mkt' && m.t !== 'minefill') return matchCmd(c, p, m);
+  if (m.t[0] === 'm' && m.t.length > 1 && m.t[1] === m.t[1].toUpperCase() && m.t !== 'me' && m.t !== 'mkt' && m.t !== 'minefill') return matchCmd(c, c.acc, m);
   switch (m.t) {
     case 'view': {
       const v = (m.v || []).map(Number);
@@ -401,7 +425,7 @@ async function handle(c, m) {
       c.lastChat = Date.now();
       const ch = m.ch === 'team' || m.ch === 'pm' ? m.ch : 'all';
       const msg = { t: 'chat', from: p.name, color: c.match ? gp.color : p.color, text, pid: c.match ? gp.id : p.id, ch, nc: p.nameCol || undefined };
-      const sameWorld = (o) => (o.match || null) === (c.match || null);
+      const sameWorld = (o) => (o.match || null) === (c.match || null) && (c.match || o.W === c.W);
       { const sm = /^:s(\d{1,2}):$/.exec(text); if (sm) { if (!(p.owned || []).includes('stickers')) { send(c.ws, { t: 'r', err: 'notOwned' }); break; } msg.sticker = +sm[1]; } }
       if (ch === 'team') { // only your team (allied players)
         if (!gp.team) { send(c.ws, { t: 'r', err: 'noTeam' }); break; }
@@ -422,15 +446,35 @@ async function handle(c, m) {
 }
 // the world a client sees: the public world, or the match it is playing in
 function worldOf(c) { return c.match && c.match.state !== 'lobby' ? c.match.game : game; }
+function worldList() { return WORLDS.map(W => ({ id: W.id, name: W.name, max: MAX_PER_WORLD, n: [...W.game.players.values()].filter(q => !q.sys && !q.defeated).length, on: [...clients].filter(o => o.W === W).length })); }
+function sendMenu(c) { // the screen after login: GEO 1 / GEO 2 / matches
+  const a = c.acc; c.p = null; c.W = null; c.match = null; c.mp = null;
+  const room = MATCHES.roomOf(a);
+  send(c.ws, { t: 'menu', name: a.name, token: a.token, you: a.id, adm: a.admin ? 1 : 0, coins: a.coins || 0, worlds: worldList().map(w => ({ ...w, mine: !!(WMAP.get(w.id).game.players.get(a.id) && !WMAP.get(w.id).game.players.get(a.id).defeated) })), room: room ? MATCHES.view(room) : null, tr: TEXTS.liveKa(), donateUrl: SETTINGS.donateUrl });
+}
+function leaveWorld(c) {
+  if (c.p && ![...clients].some(o => o !== c && o.p === c.p)) c.p.online = false;
+  c.p = null; c.W = null;
+}
+function enterWorld(c, W, region) { // play on one server: this account's town there
+  const a = c.acc; use(W);
+  const has = W.game.players.get(a.id), towns = [...W.game.players.values()].filter(q => !q.sys && !q.defeated).length;
+  if ((!has || has.defeated) && towns >= MAX_PER_WORLD && !a.admin) return send(c.ws, { t: 'err', e: 'wFull' });
+  if (c.W && c.W !== W) leaveWorld(c);
+  const p = W.game.playerFor(a);
+  if (p.defeated && !W.game.spawnPlayer(p, region)) return send(c.ws, { t: 'err', e: 'full' });
+  c.W = W; c.p = p; p.online = true; W.game.dailyLogin(p); a.lastW = W.id;
+  sendInit(c, p); sendMe(c, p);
+}
 function sendInit(c, p) { // (re)enter the public world
   c.match = null; c.mp = null; c.plAt = c.mmAt = -1e9; c.evBuf = c.tcBuf = null;
   send(c.ws, {
       t: 'init', you: p.id, token: p.token, name: p.name, W, H,
       map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: game.wipeAt, home: p.home,
-      players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
+      srv: c.W ? c.W.id : '', srvName: c.W ? c.W.name : '', players: playerList(), ex: p.explored ? Game.packBits(p.explored) : '', all: p.seeAll ? 1 : 0, adm: p.admin ? 1 : 0, evt: game.event ? [game.event.k, Math.round((game.event.until - Date.now()) / 1000)] : null,
       cap: capView(), wx: [game.wx.k, game.wx.ang], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: game.boss ? { spots: (game.boss.homes || [game.boss.home]).map(h => [h[0], h[1]]), region: game.boss.region } : null,
   });
-  game.updateVision(new Set([...clients].filter(o => o.p && !o.match).map(o => o.p.id)));
+  game.updateVision(new Set([...clients].filter(o => o.p && !o.match && o.W === c.W).map(o => o.p.id)));
 }
 function attachMatch(c, p, r) { // play in a match: its own world, own player
   const g = r.game, mp = g.players.get(r.byAcc.get(p.id)); if (!mp) return sendInit(c, p);
@@ -442,7 +486,7 @@ function attachMatch(c, p, r) { // play in a match: its own world, own player
   });
 }
 // ---------- custom games: lobby commands ----------
-function roomClients(r) { const ids = new Set(r.players.map(x => x.acc.id)); return [...clients].filter(o => o.p && ids.has(o.p.id)); }
+function roomClients(r) { const ids = new Set(r.players.map(x => x.acc.id)); return [...clients].filter(o => o.acc && ids.has(o.acc.id)); }
 function pushRoom(r) { const v = MATCHES.view(r); for (const o of roomClients(r)) send(o.ws, { t: 'room', room: v }); }
 function matchCmd(c, p, m) {
   let r;
@@ -452,10 +496,10 @@ function matchCmd(c, p, m) {
     case 'mJoin': r = MATCHES.join(p, m.code, m.pass); break;
     case 'mMe': r = MATCHES.me(p, m.f || {}); break;
     case 'mSet': r = MATCHES.hostSet(p, m.s || {}); break;
-    case 'mKick': r = MATCHES.kick(p, m.pid | 0); if (r.kicked) for (const o of clients) if (o.p === r.kicked) send(o.ws, { t: 'room', room: null, kicked: 1 }); break;
-    case 'mLeave': { const was = MATCHES.roomOf(p); if (was && was.state === 'run') { const mp = was.game.players.get(was.byAcc.get(p.id)); if (mp && !mp.defeated) was.game.cmdSurrender(mp); } MATCHES.leave(p); send(c.ws, { t: 'room', room: null }); if (was && was.state === 'lobby') pushRoom(was); if (c.match) sendInit(c, p); return; }
-    case 'mStart': r = MATCHES.start(p); if (r.room) { for (const o of roomClients(r.room)) attachMatch(o, o.p, r.room); return; } break;
-    case 'mBack': if (c.match) sendInit(c, p); return; // after the results: back to the public world
+    case 'mKick': r = MATCHES.kick(p, m.pid | 0); if (r.kicked) for (const o of clients) if (o.acc === r.kicked) send(o.ws, { t: 'room', room: null, kicked: 1 }); break;
+    case 'mLeave': { const was = MATCHES.roomOf(p); if (was && was.state === 'run') { const mp = was.game.players.get(was.byAcc.get(p.id)); if (mp && !mp.defeated) was.game.cmdSurrender(mp); } MATCHES.leave(p); send(c.ws, { t: 'room', room: null }); if (was && was.state === 'lobby') pushRoom(was); if (c.match) { c.match = null; c.mp = null; sendMenu(c); } return; }
+    case 'mStart': r = MATCHES.start(p); if (r.room) { for (const o of roomClients(r.room)) { leaveWorld(o); attachMatch(o, o.acc, r.room); } return; } break;
+    case 'mBack': if (c.match) { c.match = null; c.mp = null; sendMenu(c); } return; // after the results: back to the menu
     case 'mRoom': { const rr = MATCHES.roomOf(p); send(c.ws, { t: 'room', room: rr ? MATCHES.view(rr) : null }); return; }
     default: return;
   }
@@ -486,7 +530,7 @@ function sendMe(c, p) {
 // Admin → ხმები upload: POST /admin/sound?kind=sfx&slot=chop&name=file.mp3, body = the file, header x-token = the admin's session
 function soundUpload(url, req, res) {
   const done = (code, o) => { if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); } };
-  const tok = String(req.headers['x-token'] || ''), pid = game.tokens.get(tok), p = pid ? game.players.get(pid) : null;
+  const tok = String(req.headers['x-token'] || ''), p = TOKENS.get(tok) || null;
   if (!p || !p.admin) { req.resume(); return done(403, { err: 'noAdmin' }); }
   const kind = url.searchParams.get('kind'), slot = url.searchParams.get('slot'), max = MAX_BYTES[kind];
   if (!max) { req.resume(); return done(400, { err: 'sndSlot' }); }
@@ -608,21 +652,24 @@ setInterval(() => {
   while (acc >= TICK) {
     acc -= TICK; tickN++;
     const t0 = performance.now();
-    game.tick(TICK);
-    if (tickN % 5 === 0) game.updateVision(new Set([...clients].filter(c => c.p).map(c => c.p.id)));
-    if (tickN % 300 === 0) game.updateCities();
-    broadcast();
+    for (const W of WORLDS) {
+      use(W);
+      game.tick(TICK);
+      if (tickN % 5 === 0) game.updateVision(new Set([...clients].filter(c => c.p && c.W === W && !c.match).map(c => c.p.id)));
+      if (tickN % 300 === 0) game.updateCities();
+      broadcast(W);
+    }
     matchTick();
     const ms = performance.now() - t0;
     tickAvg += (ms - tickAvg) * 0.02; tickMax = Math.max(tickMax * 0.999, ms);
     if (ms > 80) { slowTicks++; if (Date.now() - lastSlowLog > 60000) { lastSlowLog = Date.now(); console.warn(`slow ticks in last minute: ${slowTicks}, last ${ms.toFixed(0)} ms, entities ${game.ents.size}`); slowTicks = 0; } }
-    if (Date.now() >= game.wipeAt) doWipe();
+    if (Date.now() >= WORLDS[0].game.wipeAt) doWipe();
   }
 }, 25);
 setInterval(() => { for (const c of clients) c.msgs = 0; }, 1000);
 setInterval(save, 60e3);
 // protect the whole server: if memory runs away, save and restart cleanly instead of dragging the VPS down
-const MEM_LIMIT = (+process.env.MEM_LIMIT_MB || 700) * 1048576;
+const MEM_LIMIT = (+process.env.MEM_LIMIT_MB || 1400) * 1048576;
 setInterval(() => { const m = process.memoryUsage().rss; if (m > MEM_LIMIT) { console.error('memory limit reached', Math.round(m / 1048576), 'MB, restarting'); shutdown(); } }, 10000);
 process.on('uncaughtException', (e) => { console.error('uncaught', e && e.stack || e); });
 process.on('unhandledRejection', (e) => { console.error('unhandled', e); });
@@ -679,28 +726,28 @@ function matchTick() { // every running match: its own tick, fog, rules and snap
     const cache = {};
     for (const o of cl) {
       if (tickN % (o.http ? HTTP_EVERY : SEND_EVERY) !== 0) { if (ev.length) o.evBuf = (o.evBuf || []).concat(ev); if (tc.length) o.tcBuf = (o.tcBuf || []).concat(tc); continue; }
-      snapshot(o, g, o.p, o.mp, ev, tc, cache, null);
+      snapshot(o, g, o.acc, o.mp, ev, tc, cache, null);
     }
     if (g.eventNews) { const n = g.eventNews; g.eventNews = null; for (const o of cl) send(o.ws, { t: 'event', ...n }); }
     if (g.bossNews) { const n = g.bossNews; g.bossNews = null; for (const o of cl) send(o.ws, { t: 'boss', ...n }); }
   }
   if (tickN % 600 === 0) MATCHES.sweep();
 }
-function broadcast() {
+function broadcast(W) {
   const wxNews = game.weatherNews;
-  if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'event', ...n }); }
-  if (game.suggAnn) { const a = game.suggAnn; game.suggAnn = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'suggAnn', ...a }); }
-  if (game.shopNews) { const n = game.shopNews; game.shopNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'shopNews', ...n }); }
-  if (game.annNews) { game.annNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'annNew', n: (game.annQueue || []).length }); }
-  if (game.suggNews) { game.suggNews = false; for (const o of clients) if (o.p && o.p.admin) send(o.ws, { t: 'suggNew', n: (game.sugg || []).filter(x => x.st === 'new').length }); }
-  if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'boss', ...n }); }
+  if (game.eventNews) { const n = game.eventNews; game.eventNews = null; for (const o of clients) if (o.p && !o.match && o.W === W) send(o.ws, { t: 'event', ...n }); }
+  if (game.suggAnn) { const a = game.suggAnn; game.suggAnn = null; for (const o of clients) if (o.p && !o.match && o.W === W) send(o.ws, { t: 'suggAnn', ...a }); }
+  if (game.shopNews) { const n = game.shopNews; game.shopNews = null; for (const o of clients) if (o.p && !o.match && o.W === W) send(o.ws, { t: 'shopNews', ...n }); }
+  if (game.annNews) { game.annNews = false; for (const o of clients) if (o.acc && o.acc.admin) send(o.ws, { t: 'annNew', n: (game.annQueue || []).length }); }
+  if (game.suggNews) { game.suggNews = false; for (const o of clients) if (o.acc && o.acc.admin) send(o.ws, { t: 'suggNew', n: (game.sugg || []).filter(x => x.st === 'new').length }); }
+  if (game.bossNews) { const n = game.bossNews; game.bossNews = null; for (const o of clients) if (o.p && !o.match && o.W === W) send(o.ws, { t: 'boss', ...n }); }
   const ev = game.events; game.events = [];
   const tc = game.tileChanges; game.tileChanges = [];
-  if (game.capNews) { const n = game.capNews; game.capNews = null; for (const o of clients) if (o.p && !o.match) send(o.ws, { t: 'capital', ...n }); }
+  if (game.capNews) { const n = game.capNews; game.capNews = null; for (const o of clients) if (o.p && !o.match && o.W === W) send(o.ws, { t: 'capital', ...n }); }
   const cache = {};
   for (const c of clients) {
     const p = c.p;
-    if (!p || c.match) continue; // players in a match get their match's snapshots
+    if (!p || c.match || c.W !== W) continue; // players in a match get their match's snapshots
     if (tickN % (c.http ? HTTP_EVERY : SEND_EVERY) !== 0) { if (ev.length) c.evBuf = (c.evBuf || []).concat(ev); if (tc.length) c.tcBuf = (c.tcBuf || []).concat(tc); continue; }
     snapshot(c, game, p, p, ev, tc, cache, wxNews);
   }
@@ -755,4 +802,4 @@ async function startWss() {
 }
 startWss().catch(e => console.log('WSS error', e.message));
 
-server.listen(PORT, process.env.HOST || undefined, () => console.log(`Kolkheti running on http://localhost:${PORT}  (next wipe ${new Date(game.wipeAt).toISOString()})`));
+server.listen(PORT, process.env.HOST || undefined, () => console.log(`Kolkheti running on http://localhost:${PORT}  (${WORLDS.length} servers, next wipe ${new Date(WORLDS[0].game.wipeAt).toISOString()})`));

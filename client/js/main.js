@@ -102,6 +102,7 @@ function onMsg(m) {
       if (S.joined) { S.joined = false; $('hud').classList.add('hidden'); $('login').classList.remove('hidden'); showForm(); }
       if (m.e === 'nameTaken' || m.e === 'badName') $('name-box').classList.remove('hidden');
       $('login-status').textContent = KA.err[m.e] || m.e; $('play').disabled = false; break;
+    case 'menu': onMenu(m); break;
     case 'needName': $('name-box').classList.remove('hidden'); $('gbtn').classList.add('hidden'); $('login-status').textContent = ''; $('name').focus(); break;
     case 'capital': onCapital(m); break;
     case 'adCfg': S.adCfg = m; fillAdAdmin(); break;
@@ -231,8 +232,8 @@ function onInit(m) {
   buildMinimapBase();
   setPlayers(m.players);
   S.ents.clear(); S.sel.clear();
-  $('login').classList.add('hidden');
-  $('hud').classList.remove('hidden');
+  $('login').classList.add('hidden'); $('menu-box').classList.add('hidden');
+  $('hud').classList.remove('hidden'); S.srv = m.srv || ''; S.srvName = m.srvName || '';
   if (S.home) centerOn(S.home[0], S.home[1]);
   updatePanel(true);
 }
@@ -2218,7 +2219,7 @@ function staticTexts() {
   $('region-label').textContent = KA.regionLabel; $('region').title = KA.regionHint;
   $('r-pop').parentElement.title = KA.pop; $('r-glory').parentElement.title = KA.glory;
   'fwgs'.split('').forEach(k => { $('ri-' + k).parentElement.title = KA.res[k]; });
-  for (const k of ['matches', 'gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) $('btn-' + k).querySelector('.mlbl').textContent = KA.menu[k];
+  for (const k of ['home', 'matches', 'gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) $('btn-' + k).querySelector('.mlbl').textContent = KA.menu[k];
   $('coin-pill').title = KA.coin.title;
   $('chat-x').title = KA.chatClose; $('panel-toggle').title = KA.panelToggle; $('chat-input').placeholder = KA.chatPh;
 }
@@ -2226,7 +2227,7 @@ chatTabs();
 'fwgs'.split('').forEach(k => { $('ri-' + k).innerHTML = ico(k); });
 $('ri-pop').innerHTML = ico('pop'); $('ri-glory').innerHTML = ico('glory'); $('ri-shield').innerHTML = ico('shield'); $('ri-hour').innerHTML = ico('hourglass');
 // main menu: one big button in the top bar opens a grid of illustrated tiles
-for (const k of ['matches', 'gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
+for (const k of ['home', 'matches', 'gift', 'shop', 'ideas', 'team', 'map', 'board', 'log', 'chat', 'help', 'keys', 'rotate', 'gfx', 'music', 'sound', 'full', 'donate', 'admin', 'surrender', 'logout']) {
   $('btn-' + k).innerHTML = `<img src="${menuArt(k)}" alt=""><span class="mlbl"></span><span class="mstate"></span>`;
 }
 $('btn-menu').onclick = () => { initAudio(); sfx('click'); if ($('menu').classList.contains('hidden')) openDlg('menu'); else closeOverlays(); };
@@ -2415,6 +2416,34 @@ function adButtons() { // the defeat screen's ad button
 }
 function fillAdAdmin() { const a = S.adCfg; if (!a || !$('adm-adc')) return; $('adm-adc').value = a.c || ''; $('adm-adt').checked = !!a.test; $('adm-adb').value = a.box; $('adm-adr').value = a.resp; }
 $('adm-ad-save').onclick = () => send({ t: 'adm', a: 'adSet', client: $('adm-adc').value.trim(), test: $('adm-adt').checked, box: +$('adm-adb').value, resp: +$('adm-adr').value });
+
+// ---------------- 2.1: menu screen after login (GEO 1 / GEO 2 / matches) ----------------
+function onMenu(m) {
+  if (m.tr) { applyTexts(m.tr); staticTexts(); }
+  S.me = m.you; S.token = m.token; S.name = m.name; S.joined = false; S.match = null; S.admin = !!m.adm; S.menuData = m;
+  localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
+  closeOverlays(); $('hud').classList.add('hidden'); $('login').classList.remove('hidden'); document.body.classList.remove('in-match');
+  $('continue-box').classList.add('hidden'); $('form-box').classList.add('hidden'); $('menu-box').classList.remove('hidden');
+  $('login-status').textContent = ''; setMusic(false);
+  $('menu-hello').innerHTML = t('srv.hello', { n: esc(m.name) });
+  $('srv-list').innerHTML = m.worlds.map(w => `<button class="srv-card${w.n >= w.max && !w.mine ? ' full' : ''}" data-w="${w.id}"><b>${esc(w.name)}</b>
+    <span>${t('srv.towns', { n: w.n, max: w.max })} · ${t('srv.online', { n: w.on })}</span>${w.mine ? `<em>${KA.srv.mine}</em>` : w.n >= w.max ? `<em class="bad">${KA.srv.full}</em>` : ''}</button>`).join('')
+    + `<div class="srv-soon">${KA.srv.soon}</div>`;
+  $('srv-list').querySelectorAll('[data-w]').forEach(b => b.onclick = () => { initAudio(); sfx('click'); $('login-status').textContent = KA.connecting; send({ t: 'enter', w: b.dataset.w, region: $('region').value }); });
+  $('menu-matches').innerHTML = `<b>⚔ ${KA.mt.title}</b><span>${KA.srv.matchesSub}</span>`;
+  $('menu-logout').textContent = KA.srv.logout;
+  if (m.room) { S.room = m.room; }
+}
+$('menu-matches').onclick = () => { initAudio(); sfx('click'); openMatches(); };
+$('menu-logout').onclick = () => { localStorage.removeItem('kolkheti_token'); location.reload(); };
+$('btn-home').onclick = () => { initAudio(); sfx('click'); send({ t: 'toMenu' }); };
+// 2.1 #11: every window opened from the menu has a ← back button to the menu
+document.querySelectorAll('.overlay > .card').forEach(card => {
+  const ov = card.parentElement; if (['menu', 'login', 'defeat', 'mres', 'surrender'].includes(ov.id) || card.querySelector('.back-btn')) return;
+  const b = document.createElement('button'); b.className = 'back-btn'; b.textContent = '←'; b.title = KA.back || '';
+  b.onclick = () => { closeOverlays(); if (S.joined) openDlg('menu'); };
+  card.prepend(b);
+});
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
 setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);

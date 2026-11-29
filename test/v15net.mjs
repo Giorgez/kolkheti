@@ -7,7 +7,7 @@ function bot(name) {
   const b = { ws: new WebSocket(URL), msgs: [], last: {} };
   b.send = o => b.ws.send(JSON.stringify(o));
   b.ws.on('message', d => { const m = JSON.parse(d); b.msgs.push(m); b.last[m.t] = m; if (m.t === 'init') b.init = m; });
-  b.open = new Promise(r => b.ws.on('open', () => { b.send({ t: 'join', name, pass: 'pass1234' }); r(); }));
+  b.open = new Promise(r => b.ws.on('open', () => { b.send({ t: 'join', name, pass: 'pass1234', w: 'geo1' }); r(); }));
   b.until = async (f, ms = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = b.msgs.find(f); if (m) return m; await wait(30); } return null; };
   b.clear = () => { b.msgs = []; };
   return b;
@@ -53,6 +53,8 @@ A.clear(); B2.clear(); B2.send({ t: 'surrender' });
 const endA = await A.until(m => m.t === 'mEnd', 6000), endB = await B2.until(m => m.t === 'mEnd', 6000);
 ok(endA && endB && endA.res.rows.find(r => r.won)?.name === 'მასპინძელი', 'surrender: the host wins, both see results');
 A.clear(); A.send({ t: 'mBack' });
+ok(await A.until(m => m.t === 'menu'), 'results → back to the menu screen');
+A.send({ t: 'enter', w: 'geo1' });
 const back = await A.until(m => m.t === 'init');
 ok(back && !back.match && back.you === pubA, 'back to the public world, same player');
 const st = await (await fetch(URL.replace('ws://', 'http://').replace('/ws', '/status'))).json();

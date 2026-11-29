@@ -9,6 +9,9 @@ import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, T
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
 const MILITARY = new Set(MILITARY_TYPES);
+export const ACCOUNT_FIELDS = ['name', 'token', 'color', 'baseColor', 'admin', 'gsub', 'banned', 'owned', 'look', 'coins', 'bought', 'shards', 'boxes', 'boxPending', 'boxCount', 'boxDay',
+  'pity', 'streak', 'loginDay', 'dated', 'titles', 'vipUntil', 'pass', 'decoTokens', 'decoExtra', 'puStore', 'instant', 'fireworks', 'nameCol', 'townName', 'shopReq', 'bonusBoxes',
+  'suggN', 'suggDay', 'prevNames', 'adDay', 'adAt', 'cgWins', 'cgWeek', 'matchId', 'pass_', 'servers'];
 export const NATURE = -1, BANDITS = -2, BOSS = -3, CAPITAL = -4; // system players (CAPITAL: Tbilisi's garrison)
 const WALLSET = new Set(['wall', 'gate', 'fence', 'palisade']);
 const cleanText = (s, n) => String(s || '').replace(/[<>&"'`\\|]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -161,6 +164,27 @@ export class Game {
   }
 
   // ---------- players ----------
+  // ---------- accounts (2.1): one account, a separate town on each server ----------
+  // Fields in ACCOUNT_FIELDS live on the shared account; a world player only points at them.
+  static linkAccount(p, acc) {
+    for (const k of ACCOUNT_FIELDS) {
+      const d = Object.getOwnPropertyDescriptor(p, k);
+      if (d && 'value' in d) { if (acc[k] === undefined && d.value !== undefined) acc[k] = d.value; delete p[k]; }
+      Object.defineProperty(p, k, { get() { return acc[k]; }, set(v) { acc[k] = v; }, enumerable: false, configurable: true });
+    }
+    Object.defineProperty(p, 'acc', { value: acc, enumerable: false, configurable: true });
+    return p;
+  }
+  playerFor(acc) { // this world's player for an account (made on first visit)
+    let p = this.players.get(acc.id);
+    if (!p) {
+      p = { id: acc.id, res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, protUntil: 0, defeated: true, online: false,
+        lastAttackWarn: 0, home: null, tech: [], cards: [], mods: techMods([]), team: 0, tcKills: 0, tcCount: 0 };
+      this.players.set(acc.id, p);
+    }
+    if (!p.acc) Game.linkAccount(p, acc);
+    return p;
+  }
   findByName(name) { const n = name.toLowerCase(); for (const p of this.players.values()) if (!p.sys && p.name.toLowerCase() === n) return p; return null; }
 
   addPlayer(name, token) {
@@ -564,7 +588,7 @@ export class Game {
       }
       case 'rename': {
         const name = cleanText(arg, 16); if (name.length < 2) return { err: 'badName' };
-        if (/ადმინ|admin/i.test(name) || this.findByName(name)) return { err: 'nameTaken' }; // text-ok: look-alike admin names
+        if (/ადმინ|admin/i.test(name) || this.findByName(name) || (this.nameTaken && this.nameTaken(name))) return { err: 'nameTaken' }; // text-ok: look-alike admin names
         p.prevNames = (p.prevNames || []).concat(p.name).slice(-5); p.name = name; break;
       }
       case 'townname': { const n = cleanText(arg, 20); if (n.length < 2) return { err: 'badName' }; p.townName = n; break; }
