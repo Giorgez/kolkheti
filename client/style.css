@@ -589,3 +589,4 @@ button.box-item { cursor: pointer; font: 600 12.5px var(--font); color: #3a2a1a;
 .boxes.reveal button .emo { font-size: 44px; display: block; line-height: 1.1; }
 .th-card { max-width: 380px; position: relative; } .th-card .x { position: absolute; right: 10px; top: 8px; background: none; border: 0; font-size: 20px; color: #7a5530; }
 .th-form label { display: flex; gap: 6px; align-items: center; } .th-form b { font-size: 16px; margin-bottom: 4px; }
+.mineinfo { grid-column: span 2; min-width: 0; max-width: none; font-size: 12.5px; overflow: hidden; } /* 2.1 (#22): the worker card takes two grid cells, so its text is never cut */

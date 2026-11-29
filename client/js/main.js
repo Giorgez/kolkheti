@@ -373,7 +373,7 @@ function onEvent(ev) {
   const now = performance.now();
   if (ev.e === 'arrow' || ev.e === 'stone' || ev.e === 'hit' || ev.e === 'rock' || ev.e === 'ram') S.fightAt = now;
   if (ev.e === 'horn') sfx('horn');
-  if (ev.e === 'mined') { S.fx.push({ k: 'puff', x: ev.x + 0.6, y: ev.y + 0.4, t: now, d: 700 }); if (ev.o === S.me) S.fx.push({ k: 'pop', x: ev.x, y: ev.y, t: now, d: 1400, text: KA.minedPop }); sfxAt('mine', ev.x, ev.y); }
+  if (ev.e === 'mined') { S.fx.push({ k: 'puff', x: ev.x + 0.6, y: ev.y + 0.4, t: now, d: 700 }); /* 2.1 (#21): no pop-up text over the mine */ sfxAt('mine', ev.x, ev.y); }
   if (ev.e === 'fire') S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 900 });
   if (ev.e === 'arrow' || ev.e === 'stone') {
     const wx = WX.k === 'wind' ? [Math.cos(WX.ang), Math.sin(WX.ang)] : null, miss = ev.m && wx ? 1.4 : 0;
