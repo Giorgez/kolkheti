@@ -21,32 +21,21 @@ const DEFAULT_PU = {
   scout: { },                              // reveals the map around the own town (like the map-reveal reward)
 };
 const R = (k, w, tier, x = {}) => ({ k, w, tier, ...x });
+// 2.1: only two kinds of box — Upgrade (in-game advantages) and Decor (looks). The daily box becomes one of them.
 const DEFAULT_TYPES = {
-  daily: { look: 'wood', tier: 'c', on: true, n: 3, pick: true, rewards: [
-    R('villagers', 18, 'c', { min: 5, max: 5 }), R('soldiers', 10, 'r', { min: 10, max: 10 }), R('pu', 10, 'c', { pu: 'instant' }),
-    R('res', 18, 'c', { r: 'all', min: 150, max: 300 }), R('pu', 8, 'r', { pu: 'shield' }), R('pu', 8, 'c', { pu: 'scout' }),
-    R('deco', 7, 'r', { d: '' }), R('coins', 5, 'r', { min: 1, max: 2 }), R('pu', 8, 'c', { pu: 'gather' }), R('pu', 4, 'r', { pu: 'build' }), R('card', 4, 'e', {}) ] },
-  common: { look: 'wood', tier: 'c', on: true, n: 2, pick: false, rewards: [
-    R('res', 40, 'c', { r: 'all', min: 100, max: 250 }), R('pu', 20, 'c', { pu: 'gather' }), R('pu', 10, 'c', { pu: 'train' }), R('villagers', 15, 'c', { min: 2, max: 4 }),
-    R('coins', 8, 'r', { min: 1, max: 3 }), R('deco', 5, 'r', { d: '' }), R('cosmetic', 2, 'e', { item: '' }) ] },
-  rare: { look: 'iron', tier: 'r', on: true, n: 3, pick: false, rewards: [
-    R('res', 30, 'c', { r: 'all', min: 200, max: 400 }), R('pu', 15, 'r', { pu: 'build' }), R('pu', 12, 'r', { pu: 'combat' }), R('pu', 8, 'r', { pu: 'shield' }),
-    R('coins', 12, 'r', { min: 2, max: 5 }), R('deco', 10, 'r', { d: '' }), R('card', 8, 'e', {}), R('cosmetic', 5, 'e', { item: '' }) ] },
-  epic: { look: 'silver', tier: 'e', on: true, n: 3, pick: false, rewards: [
-    R('res', 20, 'c', { r: 'all', min: 400, max: 700 }), R('pu', 15, 'r', { pu: 'combat' }), R('soldiers', 10, 'r', { min: 8, max: 12 }), R('coins', 20, 'e', { min: 5, max: 10 }),
-    R('card', 15, 'e', {}), R('cosmetic', 15, 'e', { item: '' }), R('box', 5, 'l', { box: 'rare' }) ] },
-  legendary: { look: 'gold', tier: 'l', on: true, n: 4, pick: false, rewards: [
-    R('coins', 30, 'e', { min: 10, max: 25 }), R('cosmetic', 35, 'l', { item: '' }), R('deco', 20, 'e', { d: '' }), R('box', 15, 'l', { box: 'epic' }) ] },
-  streak: { look: 'royal', tier: 'r', on: true, n: 3, pick: false, rewards: [
-    R('coins', 40, 'r', { min: 3, max: 6 }), R('res', 30, 'c', { r: 'all', min: 300, max: 500 }), R('cosmetic', 10, 'e', { item: '' }), R('deco', 20, 'r', { d: '' }) ] },
-  newyear: { look: 'royal', tier: 'e', on: true, n: 3, pick: false, dates: { from: '12-25', to: '01-07' }, rewards: [
-    R('coins', 35, 'e', { min: 5, max: 12 }), R('cosmetic', 30, 'l', { item: '' }), R('deco', 35, 'e', { d: '' }) ] },
-  giorgoba: { look: 'royal', tier: 'e', on: true, n: 3, pick: false, dates: { from: '11-20', to: '11-26' }, rewards: [
-    R('coins', 35, 'e', { min: 5, max: 12 }), R('cosmetic', 30, 'l', { item: '' }), R('deco', 35, 'e', { d: '' }) ] },
+  daily: { look: 'wood', tier: 'c', on: true, n: 1, pick: false, mix: { decor: 85, upgrade: 15 }, rewards: [] },
+  upgrade: { look: 'iron', tier: 'r', on: true, n: 3, pick: true, rewards: [
+    R('res', 22, 'c', { r: 'all', min: 200, max: 450 }), R('villagers', 12, 'c', { min: 3, max: 5 }), R('soldiers', 8, 'r', { min: 6, max: 10 }),
+    R('pu', 12, 'c', { pu: 'gather' }), R('pu', 8, 'r', { pu: 'build' }), R('pu', 8, 'r', { pu: 'train' }), R('pu', 7, 'r', { pu: 'combat' }),
+    R('pu', 6, 'c', { pu: 'instant' }), R('pu', 6, 'r', { pu: 'shield' }), R('pu', 5, 'c', { pu: 'scout' }), R('card', 6, 'e', {}) ] },
+  decor: { look: 'royal', tier: 'e', on: true, n: 1, pick: false, rewards: [
+    R('cosmetic', 45, 'e', { item: '' }), R('deco', 40, 'r', { d: '' }), R('shards', 15, 'r', { min: 1, max: 3 }) ] },
 };
+// boxes of the old kinds still in someone's inventory open as the new kind
+export const LEGACY = { common: 'upgrade', rare: 'upgrade', epic: 'upgrade', legendary: 'decor', streak: 'decor', newyear: 'decor', giorgoba: 'decor' };
 const DEFAULT_SETTINGS = {
-  inventory: 20, pityN: 10, pityTier: 'r', dupe: 'coins', dupeCoins: 5, dupeShards: 1, streakDays: 7, streakBox: 'streak',
-  sources: { daily: 'daily', event: 'rare', boss: 'epic', top10: 'rare', sugg: 'common', pass: 'daily' },
+  inventory: 20, pityN: 10, pityTier: 'r', dupe: 'shards', dupeCoins: 5, dupeShards: 1, streakDays: 7, streakBox: 'decor',
+  sources: { daily: 'daily', event: 'upgrade', boss: 'upgrade', top10: 'decor', sugg: 'decor', pass: 'daily', camp: 'upgrade', tc: 'upgrade', ad: 'daily' },
 };
 const tierRank = (t) => Math.max(0, TIERS.indexOf(t));
 const rint = (a, b) => { a = Math.round(+a || 0); b = Math.round(+b || a); if (b < a) [a, b] = [b, a]; return a + Math.floor(Math.random() * (b - a + 1)); };
@@ -78,7 +67,10 @@ export class Loot {
   }
   saveLog() { if (!this.logFile) return; try { fs.writeFileSync(this.logFile, JSON.stringify(this.log.slice(-3000))); } catch { } }
   addLog(e) { this.log.push([Date.now(), ...e]); if (this.log.length > 3500) this.log = this.log.slice(-3000); this._dirty = true; }
-  type(id) { return Object.hasOwn(this.types, id) && this.types[id].on ? this.types[id] : null; }
+  type(id) { if (!Object.hasOwn(this.types, id) && LEGACY[id]) id = LEGACY[id]; return Object.hasOwn(this.types, id) && this.types[id].on ? this.types[id] : null; }
+  realId(id) { return !Object.hasOwn(this.types, id) && LEGACY[id] ? LEGACY[id] : id; }
+  // the daily box turns into an Upgrade or a Decor box
+  roll(id) { const t = this.type(id); if (!t || !t.mix) return this.realId(id); const e = Object.entries(t.mix).filter(([k, w]) => w > 0 && this.type(k)); const tot = e.reduce((a, [, w]) => a + w, 0); let x = Math.random() * tot; for (const [k, w] of e) { if (x < w) return k; x -= w; } return e.length ? e[e.length - 1][0] : this.realId(id); }
   // which box type a source gives (daily, event, boss, top10, sugg, pass)
   sourceType(src) { const id = this.settings.sources[src]; return this.type(id) ? id : this.type('common') ? 'common' : null; }
   // dated boxes active today (once per player per period)

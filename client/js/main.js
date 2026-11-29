@@ -2137,7 +2137,7 @@ function boxArt(look = 'wood') {
   if (look === 'gold' || look === 'royal') { g.fillStyle = '#fff6c0'; for (const [x, y] of [[18, 20], [46, 16], [40, 44]]) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); } }
   const u = c.toDataURL(); shopArtCache.set(key, u); return u;
 }
-const boxName = (t) => (S.shop && S.shop.loot && S.shop.loot[t] && S.shop.loot[t].name) || KA.loot.types[t] || t;
+const boxName = (t) => (S.shop && S.shop.loot && S.shop.loot[t] && S.shop.loot[t].name) || KA.loot.types[t] || KA.loot.types[BOX_LEGACY[t]] || t;
 const REWARD_EMO = { res: '📦', coins: '🪙', shards: '💎', cosmetic: '🎨', deco: '🏛️', card: '🃏', box: '🎁', pu: '⚡', villagers: '👨‍🌾', soldiers: '⚔️' };
 function rewardText(r) {
   if (r.k === 'res') return `${r.n} ${KA.loot.res[r.r] || ''}`;
@@ -2152,20 +2152,28 @@ function rewardText(r) {
   return r.k;
 }
 function openBoxes() { openDlg('boxdlg'); $('btn-gift').classList.remove('hot'); S.boxView = 'list'; send({ t: 'me' }); renderBoxInv(); }
-function renderBoxInv() {
+const BOX_LEGACY = { common: 'upgrade', rare: 'upgrade', epic: 'upgrade', legendary: 'decor', streak: 'decor', newyear: 'decor', giorgoba: 'decor' };
+const boxId = (t) => (S.shop && S.shop.loot && S.shop.loot[t]) ? t : BOX_LEGACY[t] || t;
+function renderBoxInv() { // 2.1: a cleaner box window — the daily box, the ad button, the inventory
   if ($('boxdlg').classList.contains('hidden') || S.boxView !== 'list') return;
   const me = S.shop; if (!me || !me.loot) { $('box-body').innerHTML = '<p class="muted">…</p>'; return; }
   if (me.pending) { S.boxLeft = 0; renderBoxes(me.pending, me.pendingT); return; }
-  let h = `<div class="box-top">${me.daily > 0 ? `<button id="box-daily" class="primary"><img src="${boxArt(me.loot.daily ? me.loot.daily.look : 'wood')}"> ${KA.loot.daily} · ${t('loot.dailyLeft', { n: me.daily })}</button>` : `<span class="muted">${t('loot.dailyLeft', { n: 0 })}</span>`}` +
-    `<span class="muted">${t('loot.streak', { n: me.streak })} · ${t('loot.pity', { n: Math.max(1, (me.pityN || 10) - me.pity) })}</span></div>`;
-  if (me.adLeft) h += `<div class="adm-row"><button id="box-ad" class="secondary"${me.adLeft[0] ? '' : ' disabled'}>${KA.ad.box}</button><span class="muted small">${t('ad.boxLeft', { n: me.adLeft[0] })}</span></div>`;
-  h += `<h3>${t('loot.inv', { n: me.boxes.length })}</h3>`;
-  h += me.boxes.length ? `<div class="box-inv">${me.boxes.map(([bt, src], i) => { const L = me.loot[bt] || {}; return `<div class="box-item tier-${L.tier || 'c'}"><img src="${boxArt(L.look)}"><b>${esc(boxName(bt))}</b><span class="muted">${KA.loot.tiers[L.tier || 'c']} · ${KA.loot.src[src] || src}</span><div><button data-open="${i}">${KA.loot.open}</button><button data-odds="${bt}" class="secondary" title="${KA.loot.odds}">ⓘ</button></div></div>`; }).join('')}</div>` : `<p class="muted">${KA.loot.empty}</p>`;
-  h += `<p class="muted">${KA.loot.never}</p>`;
+  const dl = me.loot.daily ? me.loot.daily.look : 'wood';
+  let h = `<div class="box-hero"><button id="box-daily" class="box-big"${me.daily > 0 ? '' : ' disabled'}><img src="${boxArt(dl)}"><b>${KA.loot.dailyBtn}</b><span>${t('loot.dailyLeft', { n: me.daily })}</span></button>`;
+  if (me.adLeft) h += `<button id="box-ad" class="box-big ad"${me.adLeft[0] ? '' : ' disabled'}><span class="emo">📺</span><b>+1</b><span>${me.adLeft[0]}</span></button>`;
+  h += `</div>`;
+  const inv = me.boxes.map(([bt], i) => [boxId(bt), i]);
+  h += inv.length ? `<div class="box-inv">${inv.map(([bt, i]) => { const L = me.loot[bt] || {}; return `<button class="box-item tier-${L.tier || 'c'}" data-open="${i}" title="${esc((KA.loot.typeSub || {})[bt] || '')}"><img src="${boxArt(L.look)}"><b>${esc(boxName(bt))}</b></button>`; }).join('')}</div>`
+    : `<p class="muted small">${KA.loot.none}</p>`;
+  h += `<p class="box-odds">${['upgrade', 'decor'].filter(k => me.loot[k]).map(k => `<button class="link" data-odds="${k}">${KA.loot.odds}: ${esc(boxName(k))}</button>`).join(' · ')}</p>`;
   $('box-body').innerHTML = h;
-  if ($('box-daily')) $('box-daily').onclick = () => { $('box-daily').disabled = true; sfx('click'); S.boxView = 'open'; send({ t: 'boxOpen' }); };
-  $('box-body').querySelectorAll('[data-open]').forEach(b => b.onclick = () => { sfx('click'); S.boxView = 'open'; b.disabled = true; send({ t: 'boxOpen', i: +b.dataset.open }); });
+  if ($('box-daily')) $('box-daily').onclick = () => { if (me.daily <= 0) return; boxOpening(dl); send({ t: 'boxOpen' }); };
+  $('box-body').querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const L = me.loot[boxId(me.boxes[+b.dataset.open][0])] || {}; boxOpening(L.look); send({ t: 'boxOpen', i: +b.dataset.open }); });
   $('box-body').querySelectorAll('[data-odds]').forEach(b => b.onclick = () => showOdds(b.dataset.odds));
+}
+function boxOpening(look) { // the box shakes while the server rolls
+  sfx('click'); S.boxView = 'open';
+  $('box-body').innerHTML = `<div class="box-stage"><div class="box-glow"></div><img class="box-shake" src="${boxArt(look || 'wood')}"><p>${KA.loot.opening}</p></div>`;
 }
 function showOdds(bt) {
   const L = S.shop.loot[bt]; if (!L) return;
@@ -2181,7 +2189,8 @@ function renderBoxes(n = 3, bt = '') { // a box where you pick one of the hidden
 function showBoxResult(m) {
   sfx('chest'); S.boxView = 'result';
   const card = (r, i) => `<button class="${m.picked < 0 || i === m.picked ? 'picked' : 'other'} tier-${r.tier || 'c'}" disabled><span class="emo">${r.k === 'deco' ? `<img src="${decoIcon(r.d)}">` : r.k === 'coins' ? `<img src="${coinArt()}">` : REWARD_EMO[r.k] || '🎁'}</span>${esc(rewardText(r))}</button>`;
-  $('box-body').innerHTML = `<p><b>${esc(boxName(m.bt))}</b></p><div class="boxes">${m.all.map(card).join('')}</div><button id="box-back" class="primary">${KA.shop.back}</button>`;
+  $('box-body').innerHTML = `<div class="box-burst"></div><p class="box-res-title"><b>${esc(boxName(boxId(m.bt)))}</b></p><div class="boxes reveal">${m.all.map(card).join('')}</div><button id="box-back" class="primary">${KA.shop.back}</button>`;
+  $('box-body').querySelectorAll('.boxes.reveal button').forEach((b, i) => b.style.animationDelay = (0.12 + i * 0.18) + 's');
   $('box-back').onclick = () => { S.boxView = 'list'; send({ t: 'me' }); renderBoxInv(); };
   toast(m.picked >= 0 ? rewardText(m.all[m.picked]) : m.all.map(rewardText).join(' · '), 'big');
 }

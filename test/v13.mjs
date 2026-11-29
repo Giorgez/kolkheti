@@ -49,7 +49,7 @@ ok(g.cmdBuy(p, 'annmsg', 'გამარჯობა ყველას!').ack 
 
 // ---- loot boxes
 const L = g.loot;
-for (const [id, t] of Object.entries(L.types)) ok(Math.abs(t.rewards.reduce((a, r) => a + r.w, 0) - 100) < 0.01, `box "${id}" odds total 100%`);
+for (const [id, t] of Object.entries(L.types)) ok(t.mix ? Math.abs(Object.values(t.mix).reduce((a, v) => a + v, 0) - 100) < 0.01 : Math.abs(t.rewards.reduce((a, r) => a + r.w, 0) - 100) < 0.01, `box "${id}" odds total 100%`);
 { // 100,000 openings match the odds
   const t = L.types.rare, counts = t.rewards.map(() => 0); let n = 0;
   for (let i = 0; i < 100000 / t.n; i++) for (const e of L.pickEntries(t, null)) { counts[t.rewards.indexOf(e)]++; n++; }

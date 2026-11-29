@@ -653,7 +653,7 @@ export class Game {
   raidTick(p) { // every second, per player with a raid
     const r = p.raid; if (!r) return;
     const alive = r.ids.filter(id => this.ents.has(id));
-    if (!alive.length) { p.raid = null; p.res.g += 100 * r.str; this.giveBox(p, r.str >= 3 ? 'rare' : 'common', 'raid'); p.notify = { e: 'raidWon', g: 100 * r.str }; return; }
+    if (!alive.length) { p.raid = null; p.res.g += 100 * r.str; this.giveBox(p, 'upgrade', 'raid'); p.notify = { e: 'raidWon', g: 100 * r.str }; return; }
     if (Date.now() > r.until) { for (const id of alive) { const u = this.ents.get(id); if (u) this.removeEnt(u, 0, true); } p.raid = null; p.notify = { e: 'raidLost' }; return; }
     for (const id of alive) { const u = this.ents.get(id); if (u && u.st === ST.idle) { const tc = this.townHall(p); if (tc) this.setMove(u, tc.x + 1.5 + (Math.random() - 0.5) * 6, tc.y + 1.5 + (Math.random() - 0.5) * 6); } }
   }
@@ -731,7 +731,8 @@ export class Game {
     let type;
     if (i < 0) { if (this.dailyLeft(p) <= 0) return { err: 'noBoxes' }; type = this.loot.sourceType('daily'); if (!type) return { err: 'noBoxes' }; p.boxCount++; }
     else { const b = (p.boxes || [])[i]; if (!b) return { err: 'noBoxes' }; type = b.t; if (!this.loot.type(type)) return { err: 'noBoxes' }; p.boxes.splice(i, 1); }
-    const t = this.loot.type(type);
+    type = this.loot.roll(type); // daily → upgrade or decor; old box kinds → their new kind
+    const t = this.loot.type(type); if (!t) return { err: 'noBoxes' };
     p.pity = p.pity || { n: 0 };
     const list = this.loot.pickEntries(t, p.pity).map(e => this.loot.resolve(e, this.shop ? this.shop.all : {}, DECOS.filter(d => !FLOWERS.includes(d))));
     if (t.pick) { p.boxPending = { t: type, list }; return { pick: list.length, bt: type }; } // choose one of the hidden rewards
@@ -1112,7 +1113,7 @@ export class Game {
       const d = e.k === 'u' ? UNITS[e.type] : null;
       // 2.1 (#26): hunting gives no food any more — animals are tamed and kept in a ფერმა
       if (e.camp && !k.sys) { // a bandit camp falls: an Upgrade box; its fence goes; a new camp appears elsewhere later
-        if (this.loot) this.giveBox(k, 'upgrade', 'camp');
+        if (this.loot) this.giveBox(k, this.loot.sourceType('camp'), 'camp');
         k.notify = { e: 'campDown' };
         for (const w of [...this.ents.values()]) if (w.campWall === e.id) this.removeEnt(w, 0, true);
         const c = (this.camps || []).find(c => c.id === e.id); if (c) { c.id = 0; c.at = Date.now() + RULES.camps.respawnMin * 60e3; }
@@ -1123,6 +1124,7 @@ export class Game {
         k.tcKills = (k.tcKills || 0) + 1;
         k.res.g += 100;
         (k.cardOffers = k.cardOffers || []).push(this.rollCards());
+        if (this.loot) this.giveBox(k, this.loot.sourceType('tc'), 'tc'); // 2.1: destroying an enemy town gives an Upgrade box
       }
     }
     if (e.k === 'b' && e.type === 'tc') this.countTC(p);

@@ -375,7 +375,7 @@ async function handle(c, m) {
       if (!p.adDay || p.adDay.d !== day) p.adDay = { d: day, box: 0, resp: 0 };
       if (m.k === 'box') {
         if (p.adDay.box >= (SETTINGS.adBoxDay | 0)) { reply(c, { err: 'adLimit' }); break; }
-        p.adDay.box++; game.giveBox(p, 'common', 'ad'); reply(c, { ack: 'adBox' });
+        p.adDay.box++; game.giveBox(p, LOOT.sourceType('ad'), 'ad'); reply(c, { ack: 'adBox' });
       } else if (m.k === 'resp') {
         if (!p.defeated || p.adBonus) break;
         if (p.adDay.resp >= (SETTINGS.adRespDay | 0)) { reply(c, { err: 'adLimit' }); break; }
