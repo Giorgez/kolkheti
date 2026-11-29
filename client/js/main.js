@@ -221,7 +221,7 @@ function onInit(m) {
   document.body.classList.toggle('in-match', !!S.match); $('defeat').classList.add('hidden'); $('mres').classList.add('hidden'); updateMatchBar();
   if (S.match) { closeOverlays(); toast(KA.mt.mode[S.match.mode] + ' — ' + KA.mt.modeSub[S.match.mode], 'big'); }
   localStorage.setItem('kolkheti_token', m.token); localStorage.setItem('kolkheti_name', m.name);
-  S.W = m.W; S.H = m.H; S.cities = m.cities; S.regions = m.regions || []; nameGeo(S.cities, S.regions); S.wipeAt = m.wipeAt; S.home = m.home;
+  S.W = m.W; S.H = m.H; S.bounds = m.match && m.match.bounds || null; S.cities = m.cities; S.regions = m.regions || []; nameGeo(S.cities, S.regions); S.wipeAt = m.wipeAt; S.home = m.home;
   S.tiles = Uint8Array.from(atob(m.map), c => c.charCodeAt(0));
   R.setMap(S.tiles, S.W, S.H);
   S.seeAll = !!m.all; S.admin = !!m.adm; S.evt = m.evt ? [m.evt[0], m.evt[1], 0, []] : null; S.evtAt = performance.now(); setTimeout(updateEventHud, 100); $('btn-admin').classList.toggle('hidden', !S.admin); S.vis = new Uint8Array(S.W * S.H); S.explored = new Uint8Array(S.W * S.H);
@@ -242,7 +242,7 @@ function setPlayers(list) {
   S.players.clear();
   const t0 = performance.now(); for (const [id, name, color, glory, online, cities, kills, team, hist, sys, prot, adm, title, lk] of list) { const [skin, banner, frame, fx, nc, mm, town] = String(lk || '||').split('|'); S.players.set(id, { id, name: sys ? (KA.sys[name] || name) : name, color, glory, online, cities, kills, team, hist, sys, protEnd: prot ? t0 + prot * 1000 : 0, adm, title, look: { skin, banner, frame, fx: new Set((fx || '').split(',').filter(Boolean)), nc: nc || '', mm: !!mm, town: town || '' } }); }
 }
-const colorOf = (o) => (S.players.get(o) || {}).color || '#888';
+const colorOf = (o) => (o === -4 && S.cap && S.cap[2] && S.players.get(S.cap[2]) ? S.players.get(S.cap[2]) : S.players.get(o) || {}).color || '#888'; // Tbilisi wears its holder's colour
 const nameHtml = (p) => `<span class="nm ${p.look && p.look.frame ? p.look.frame : ''}">${esc(p.name)}</span>${p.title ? ` <em class="ttl">${KA.titles[p.title] || ''}</em>` : ''}`;
 
 function onSnap(m) {
@@ -403,7 +403,8 @@ function rotateView(dir) {
 }
 function centerOn(tx, ty) { const [wx, wy] = iso(tx, ty); S.cam.x = wx; S.cam.y = wy; }
 function clampCam() {
-  const c = [iso(0, 0), iso(S.W, 0), iso(0, S.H), iso(S.W, S.H)];
+  const [bx0, by0, bx1, by1] = S.bounds || [0, 0, S.W, S.H]; // a region-only match is clamped to its region
+  const c = [iso(bx0, by0), iso(bx1, by0), iso(bx0, by1), iso(bx1, by1)];
   const minx = Math.min(...c.map(p => p[0])), maxx = Math.max(...c.map(p => p[0])), miny = Math.min(...c.map(p => p[1])), maxy = Math.max(...c.map(p => p[1]));
   S.cam.x = Math.max(minx, Math.min(maxx, S.cam.x)); S.cam.y = Math.max(miny, Math.min(maxy, S.cam.y));
 }
@@ -1648,20 +1649,20 @@ function initLogin() {
   const paintLogin = (data) => {
     lm.width = lm.clientWidth * dpr(); lm.height = lm.clientHeight * dpr();
     const tiles = data ? Uint8Array.from(atob(data.map), c => c.charCodeAt(0)) : null;
-    loginMap = drawGeorgia(lm, { tiles, W: data && data.W, H: data && data.H, sea: '#0f2438', regions: (data && data.regions) || [], pick: $('region').value });
+    loginMap = drawGeorgia(lm, { tiles, W: data && data.W, H: data && data.H, capital: true, regions: (data && data.regions) || [], pick: $('region').value });
     if (data && data.regions && $('region').options.length <= 1) {
       $('region').innerHTML = `<option value="">${KA.regionAny}</option>` + (nameGeo([], data.regions), data.regions).filter(r => r.id !== 'tbilisi').map(r => `<option value="${r.id}">${r.name}</option>`).join('');
       const saved = localStorage.getItem('kolkheti_region'); if (saved) $('region').value = saved;
     }
   };
   let mapData = null;
-  fetch('/map.json').then(r => r.json()).then(d => { mapData = d; paintLogin(d); }).catch(() => paintLogin(null));
+  fetch('/map.json').then(r => r.json()).then(d => { mapData = d; S.mapData = d; paintLogin(d); }).catch(() => paintLogin(null));
   addEventListener('resize', () => { if (!S.joined) paintLogin(mapData); });
   $('region').onchange = () => { localStorage.setItem('kolkheti_region', $('region').value); paintLogin(mapData); };
   $('login-map').addEventListener('click', (ev) => { // tap a region on the map to choose it
     if (!loginMap || !loginMap.nearestRegion) return;
     const c = $('login-map'), r = c.getBoundingClientRect(), id = loginMap.nearestRegion((ev.clientX - r.left) * c.width / r.width, (ev.clientY - r.top) * c.height / r.height);
-    if (id) { $('region').value = id; localStorage.setItem('kolkheti_region', id); paintLogin(mapData); }
+    if (id && id !== 'tbilisi') { $('region').value = id; localStorage.setItem('kolkheti_region', id); paintLogin(mapData); }
   });
   $('login-map-label').textContent = KA.regionHint;
 }
@@ -1724,16 +1725,18 @@ function setMiniPixel(i, bulk) {
 }
 // diamond minimap matching the isometric view: tile (x,y) -> (k(x-y) + kH, k(x+y)/2)
 let MK = 1, MOX = 0, MOY = 0;
-const mmPt = (x, y) => [MK * (x - y) + MOX, MK * (x + y) / 2 + MOY];
-function mmToTile(px, py) { const u = (px - MOX) / MK, v = 2 * (py - MOY) / MK; return [(u + v) / 2, (v - u) / 2]; }
+let MB = [0, 0]; // minimap origin tile (a region-only match shows just its region)
+const mmPt = (x, y) => [MK * ((x - MB[0]) - (y - MB[1])) + MOX, MK * ((x - MB[0]) + (y - MB[1])) / 2 + MOY];
+function mmToTile(px, py) { const u = (px - MOX) / MK, v = 2 * (py - MOY) / MK; return [(u + v) / 2 + MB[0], (v - u) / 2 + MB[1]]; }
 function drawMinimap() {
   if (!mmBase) return;
   const w = mmCv.width, h = mmCv.height;
-  MK = Math.min(w / (S.W + S.H), h / ((S.W + S.H) / 2)); MOX = (w - MK * (S.W + S.H)) / 2 + MK * S.H; MOY = (h - MK * (S.W + S.H) / 2) / 2;
+  const B = S.bounds || [0, 0, S.W, S.H], bw = B[2] - B[0], bh = B[3] - B[1]; MB = [B[0], B[1]];
+  MK = Math.min(w / (bw + bh), h / ((bw + bh) / 2)); MOX = (w - MK * (bw + bh)) / 2 + MK * bh; MOY = (h - MK * (bw + bh) / 2) / 2;
   mmG.setTransform(1, 0, 0, 1, 0, 0); mmG.fillStyle = '#0d1a26'; mmG.fillRect(0, 0, w, h);
   mmG.imageSmoothingEnabled = false;
   mmG.setTransform(MK, MK / 2, -MK, MK / 2, MOX, MOY);
-  mmG.drawImage(mmBase, 0, 0);
+  mmG.translate(-MB[0], -MB[1]); mmG.drawImage(mmBase, 0, 0);
   if (fogCv && !S.seeAll) { mmG.imageSmoothingEnabled = true; mmG.drawImage(fogCv, 0, 0); }
   mmG.setTransform(1, 0, 0, 1, 0, 0);
   const sx = 1, sy = 1; void sx; void sy;
@@ -2255,6 +2258,18 @@ function onRoom(m) {
   if (S.room && S.room.state === 'lobby') S.mView = 'room';
   if (!$('matches').classList.contains('hidden')) { if (S.mView === 'list') send({ t: 'mList' }); renderMatches(); }
 }
+function regionPicker(root, set, onPick) { // #6: pick the match map by clicking a region
+  const cv = root.querySelector('.mregion'); if (!cv) return;
+  const go = (d) => {
+    if (d && !S.mapTiles) S.mapTiles = Uint8Array.from(atob(d.map), c => c.charCodeAt(0));
+    if (d) nameGeo([], d.regions);
+    const mp = drawGeorgia(cv, { tiles: S.mapTiles, W: d && d.W, H: d && d.H, regions: (d && d.regions) || [], pick: set.region === 'all' ? '' : set.region });
+    if (!cv.classList.contains('on')) return;
+    cv.onclick = (ev) => { const r = cv.getBoundingClientRect(), id = mp.nearestRegion((ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height); if (id) { sfx('click'); onPick(id); } };
+  };
+  if (S.mapData) go(S.mapData); else fetch('/map.json').then(r => r.json()).then(d => { S.mapData = d; go(d); }).catch(() => go(null));
+  const all = root.querySelector('[data-allmap]'); if (all) all.onclick = () => onPick('all');
+}
 function settingsForm(set, editable) {
   const P = { res: ['low', 'normal', 'high', 'vhigh'], gather: [1, 2, 3], units: [50, 100, 200], blds: [50, 150, 300], time: [20, 30, 45], slots: [2, 3, 4, 5, 6] };
   const dis = editable ? '' : ' disabled';
@@ -2262,7 +2277,8 @@ function settingsForm(set, editable) {
   return `<div class="mform">
     ${row('mode', `<select data-k="mode"${dis}>${Object.keys(KA.mt.mode).map(k => opt(k, mModeLbl(k), set.mode)).join('')}</select>`)}
     <div class="muted mf-sub">${KA.mt.modeSub[set.mode] || ''}</div>
-    ${row('region', `<select data-k="region"${dis}>${opt('all', KA.mt.allMap, set.region)}${REGION_IDS().map(k => opt(k, KA.regions[k], set.region)).join('')}</select>`)}
+    <div class="mf mregion-row"><span>${KA.mt.f.region}: <b>${esc(mRegionLbl(set.region))}</b></span><input type="hidden" data-k="region" value="${set.region}">
+      <canvas class="mregion${editable ? ' on' : ''}" width="520" height="250"></canvas>${editable ? `<button type="button" class="secondary small" data-allmap>${KA.mt.allMap}</button>` : ''}</div>
     ${row('res', `<select data-k="res"${dis}>${P.res.map(k => opt(k, KA.mt.res[k], set.res)).join('')}</select>`)}
     ${row('gather', `<select data-k="gather"${dis}>${P.gather.map(k => opt(k, '×' + k, set.gather)).join('')}</select>`)}
     ${row('units', `<select data-k="units"${dis}>${P.units.map(k => opt(k, k, set.units)).join('')}</select>`)}
@@ -2284,6 +2300,7 @@ function renderMatches() {
       <label class="mf"><span>${KA.mt.pass}</span><input id="m-pass" maxlength="20" value=""></label>
       <button class="primary wide" id="m-make">${KA.mt.make}</button>`;
     b.querySelectorAll('[data-k]').forEach(el => el.onchange = () => { Object.assign(set, readForm(b)); set.name = $('m-name').value; renderMatches(); });
+    regionPicker(b, set, (id) => { Object.assign(set, readForm(b)); set.name = $('m-name').value; set.region = id; renderMatches(); });
     $('m-back').onclick = () => { S.mView = 'list'; renderMatches(); };
     $('m-make').onclick = () => { Object.assign(set, readForm(b)); send({ t: 'mCreate', s: { ...set, name: $('m-name').value, pass: $('m-pass').value } }); sfx('click'); };
     return;
@@ -2307,6 +2324,7 @@ function renderMatches() {
     b.querySelectorAll('[data-kick]').forEach(x => x.onclick = () => send({ t: 'mKick', pid: +x.dataset.kick }));
     if ($('m-team')) $('m-team').onchange = () => send({ t: 'mMe', f: { team: +$('m-team').value } });
     if (amHost) $('m-set').querySelectorAll('[data-k]').forEach(el => el.onchange = () => send({ t: 'mSet', s: readForm($('m-set')) }));
+    regionPicker($('m-set'), r.set, (id) => send({ t: 'mSet', s: { ...readForm($('m-set')), region: id } }));
     if ($('m-ready')) $('m-ready').onclick = () => { send({ t: 'mMe', f: { ready: !me.ready } }); sfx('click'); };
     if ($('m-start')) $('m-start').onclick = () => { send({ t: 'mStart' }); sfx('click'); };
     $('m-leave').onclick = () => { send({ t: 'mLeave' }); S.room = null; S.mView = 'list'; send({ t: 'mList' }); renderMatches(); };

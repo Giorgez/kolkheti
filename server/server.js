@@ -482,7 +482,7 @@ function attachMatch(c, p, r) { // play in a match: its own world, own player
   send(c.ws, {
     t: 'init', you: mp.id, token: p.token, name: p.name, W, H, map: Buffer.from(g.tiles).toString('base64'), cities: CITIES, regions: REGIONS, wipeAt: 0, home: mp.home,
     players: playerList(g), ex: '', all: 0, adm: p.admin ? 1 : 0, evt: null, wx: ['clear', 0], donateUrl: SETTINGS.donateUrl, tr: TEXTS.liveKa(), inv: null,
-    match: { id: r.id, mode: r.set.mode, set: r.set, ...MATCHES.status(r, mp) },
+    match: { id: r.id, mode: r.set.mode, set: r.set, bounds: r.bounds || null, ...MATCHES.status(r, mp) },
   });
 }
 // ---------- custom games: lobby commands ----------

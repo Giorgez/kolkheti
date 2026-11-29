@@ -47,7 +47,7 @@ export const BUILDINGS = {
     researches: ['axe', 'pick', 'plough', 'basket', 'kalamani', 'masonry'], gar: 15 },
   house: { size: 2, hp: 300, cost: { w: 30 }, time: 15, pop: 5, wood: true, gar: 5 },
   camp: { size: 2, hp: 400, cost: { w: 100 }, time: 25, drop: true, wood: true },
-  farm: { size: 2, hp: 150, cost: { w: 60 }, time: 12, farm: true, wood: true },
+  farm: { size: 2, hp: 150, cost: { w: 60 }, time: 12, farm: true, wood: true, workers: 2 },   // 2.1: workers produce like a mine
   fence: { needs: 'market', size: 1, hp: 150, cost: { w: 3 }, time: 3, wall: true, wood: true },
   palisade: { size: 1, hp: 350, cost: { w: 6 }, time: 4, wall: true, wood: true },              // პალისადი: cheap, quick wooden wall (drawn as a line)
   bastion: { size: 1, hp: 1100, cost: { s: 60, w: 20 }, time: 25, wall: true, atk: 5, range: 6.5, cd: 1.8, sight: 8 }, // ბასტიონი: a wall piece that shoots
@@ -64,9 +64,11 @@ export const BUILDINGS = {
   catplat: { size: 2, hp: 900, cost: { s: 200, w: 100 }, time: 45, sight: 11, cat: { min: 3, range: 10, cd: 5, dmg: 26, r: 1.4, bdmg: 45 } }, // ქვამსროლი: long range, hits groups, not close
   bell: { size: 1, hp: 400, cost: { w: 60, s: 40 }, time: 15, bell: true, limit: 2, small: true },  // განგაშის ზარი: villagers hide in buildings and shoot
   infirmary: { size: 2, hp: 600, cost: { w: 100, s: 60 }, time: 25, heal: true, healAmt: 3, healR: 5.5 }, // ლაზარეთი: heals nearby units (not with a campfire on top)
-  marani: { size: 2, hp: 500, cost: { w: 120, s: 60 }, time: 30, limit: 2, wine: true },          // მარანი: food → gold every minute, more with vines nearby
+  marani: { size: 2, hp: 500, cost: { w: 120, s: 60 }, time: 30, limit: 2, wine: true, workers: 3 },          // მარანი: food → gold every minute, more with vines nearby
   table: { size: 1, hp: 400, cost: { w: 400, g: 400 }, time: 30, limit: 1, truce: true, wood: true },       // მოლაპარაკების მაგიდა: unlocks ზავი
-  mine: { size: 2, hp: 700, cost: { w: 150, s: 100 }, time: 30, limit: 3, mine: true, workers: 5 }, // მაღარო: must touch rocky ground
+  mine: { size: 2, hp: 700, cost: { w: 150, s: 100 }, time: 30, limit: 3, mine: true, workers: 5 },
+  ranch: { size: 3, hp: 900, cost: { w: 150, s: 50 }, time: 35, limit: 2, ranch: true, wood: true, pens: 8, researches: ['taming'] }, // ფერმა: tamed animals give food
+  bcamp: { size: 2, hp: 1200, cost: {}, time: 1, sysOnly: true, wood: true }, // ყაჩაღების ბანაკი (only the bandits own one) // მაღარო: must touch rocky ground
   // decorations (bought at the market, placed instantly; looks only, fires glow)
   d_flag: { size: 1, hp: 150, cost: { g: 500 }, deco: true }, d_skulls: { size: 1, hp: 150, cost: { g: 600 }, deco: true },
   d_bonfire: { size: 1, hp: 150, cost: { g: 500 }, deco: true, fire: true }, d_torch: { size: 1, hp: 100, cost: { g: 500 }, deco: true, fire: true },
@@ -139,13 +141,14 @@ export const TECHS = {
   spikes: { cost: { w: 2000 }, time: 600 },              // ეკლები: walls + gates hurt melee attackers 3/hit, enemies beside them 30% slower
   longbow1: { cost: { w: 200, g: 100 }, time: 40 },      // archers +1 range and sight
   longbow2: { cost: { w: 400, g: 250 }, time: 50, req: 'longbow1' },
-  burnarrows: { cost: { w: 250, g: 150 }, time: 40 },    // ცეცხლოვანი ისრები: archers and towers do 3× damage to wooden buildings
+  burnarrows: { cost: { w: 250, g: 150 }, time: 40 },
+  taming: { cost: { w: 200, g: 100 }, time: 45 },      // ფერმა: villagers lead deer and boars into the farm    // ცეცხლოვანი ისრები: archers and towers do 3× damage to wooden buildings
 };
 export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'ranch', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc'];
 // the ბაზარი page of the villager's build list (needs a finished market)
 export const MARKET_BUILDS = ['road', 'bridge', 'well', 'fence', 'campfire', 'sign'];
 export const FLOWERS = ['d_roses', 'd_poppies', 'd_tulips', 'd_flowerpot'];
@@ -175,7 +178,8 @@ export const RULES = {
   rockCost: { w: 150, s: 100, g: 50 }, rockTime: 45,  // შურდული per-tower upgrade
   stoneTowerCost: { s: 150, w: 30 }, stoneTower: { atk: 5, range: 8, cd: 2 }, // საგუშაგო → ციხე-კოშკი (same build time as the rock upgrade)
   alarmMin: 3, alarmR: 15, hideR: 12, garArrow: { atk: 3, range: 6, cd: 2, max: 5 }, // განგაშის ზარი
-  wine: { every: 60, f: 60, g: 30, vines: 1.5, r: 6 }, burnMul: 3, moatSpeed: 0.35,
+  wine: { every: 60, f: 60, g: 30, vines: 1.5, r: 6, perWorker: [4, 2] }, farmWork: 4, ranchEvery: 5, tameR: 1.6,
+  camps: { n: 6, respawnMin: 20, guards: [6, 10], r: 3 }, burnMul: 3, moatSpeed: 0.35,
   revealSec: 120,
   truceGold: 1000, truceMin: 60, truceCooldownMin: 5,  // ზავი: 1 hour of protection for 1000 gold
   maxDecos: 15, mineEvery: 10,

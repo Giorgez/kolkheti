@@ -557,3 +557,4 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .back-btn { position: absolute; top: 10px; left: 12px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid #7a5530; background: #fff6e0; font: 700 18px var(--font); cursor: pointer; z-index: 2; color: #3a2a1a; }
 .overlay > .card { position: relative; }
 .overlay > .card > h2:first-of-type { padding-left: 34px; padding-right: 34px; }
+.mregion-row { grid-column: 1 / -1; } .mregion { width: 100%; height: auto; border-radius: 8px; background: #10202f; display: block; margin: 4px 0; } .mregion.on { cursor: pointer; }

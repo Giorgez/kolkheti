@@ -16,7 +16,8 @@ export const NATURE = -1, BANDITS = -2, BOSS = -3, CAPITAL = -4; // system playe
 const WALLSET = new Set(['wall', 'gate', 'fence', 'palisade']);
 const cleanText = (s, n) => String(s || '').replace(/[<>&"'`\\|]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 const rewardStr = (r) => r.k + (r.n ? ':' + r.n : '') + (r.item ? ':' + r.item : '') + (r.d ? ':' + r.d : '') + (r.pu ? ':' + r.pu : '') + (r.box ? ':' + r.box : '') + (r.dupe ? '(dupe)' : '');
-const WILD_TARGET = { deer: 140, boar: 50, wolf: 40, bear: 14, bandit: 30 };
+const WILD_TARGET = { deer: 140, boar: 50, wolf: 40, bear: 14 }; // 2.1: bandits live in camps (campTick) instead of roaming
+const TAMEABLE = new Set(['deer', 'boar']);
 let errLogT = 0;
 const logErr = (e) => { if (Date.now() - errLogT > 60000) { errLogT = Date.now(); console.error('sim error', e && e.stack || e); } };
 const ST = { idle: 0, move: 1, gather: 2, ret: 3, build: 4, attack: 5, heal: 6, board: 7 };
@@ -87,6 +88,7 @@ export class Game {
       if (e.k !== 'u' || e.owner !== CAPITAL) continue; n++;
       if (e.st === ST.idle && Math.hypot(e.x - c.x, e.y - c.y) > RULES.capital.leash) this.setMove(e, c.x + (Math.random() * 6 - 3), c.y + (Math.random() * 6 - 3)); // back home
     }
+    if (c.holder) for (const e of this.ents.values()) if (e.cap && e.k === 'b') { const mx = BUILDINGS[e.type].hp; if (e.hp < mx) e.hp = Math.min(mx, e.hp + mx / 60); } // the holder's city mends in about a minute
     if (n < RULES.capital.garrison && now >= c.nextUnit) { c.nextUnit = now + RULES.capital.respawnSec * 1e3; this.capitalUnit(); }
     if (now >= c.nextPay) {
       c.nextPay = now + RULES.capital.payEvery * 1e3;
@@ -118,7 +120,7 @@ export class Game {
     this.land = null;
     if (!this.wx) this.wx = { k: 'clear', until: 0, ang: 0, forced: false }; // clear sky after start
     this.buckets = Array.from({ length: BW * BH }, () => new Set());
-    this.ents.clear(); this.capital = null;
+    this.ents.clear(); this.capital = null; this.camps = [];
     this.cityOwner = CITIES.map(() => 0);
     this.rnd = mulberry32(seed ^ 0x5eed);
   }
@@ -280,9 +282,11 @@ export class Game {
   }
   hostile(a, b) {
     if (this.allies(a, b)) return false;
+    if (a === BOSS && b > 0 && !(this.players.get(b) || {}).online) return false; // bosses leave offline players alone (#10)
     if (a === BOSS && this.boss && b === this.boss.target) return true;
     if (a === BANDITS && b > 0 && (this.players.get(b) || {}).raid) return true; // a practice raid the player bought
     if (a === BOSS && this.boss && !this.boss.target && b > 0 && !(this.players.get(b) || {}).sys) return true; // an untargeted invasion is the admin's event: it ignores newcomer protection
+    if (a === CAPITAL) return true; // Tbilisi's garrison and towers defend against everyone (newcomers start far away)
     if (b < 0) return true; // hunting animals / fighting bandits is always allowed
     return !this.isProt(a) && !this.isProt(b);
   }
@@ -464,8 +468,8 @@ export class Game {
     let best = null, bd = 1e9;
     this.query(u.x - r, u.y - r, u.x + r, u.y + r, (e) => {
       if (e.owner <= 0 || !this.hostile(BOSS, e.owner)) return;
-      if (e.k === 'b' && (e.type === 'tc' || BUILDINGS[e.type].tile)) return;
-      const d = this.distTo(u, e) + (e.k === 'b' ? 3 : 0);
+      if (e.k === 'b' && BUILDINGS[e.type].tile) return;
+      const d = this.distTo(u, e) + (e.k === 'b' ? (e.type === 'tc' ? 6 : 3) : 0); // the town hall last
       if (d < bd && d <= r) { bd = d; best = e; }
     });
     void tp;
@@ -876,7 +880,7 @@ export class Game {
         else b.gcd = 0.6;
       }
     }
-    if (d.wine) { // მარანი: every minute food becomes gold (more with vines or a vineyard nearby)
+    if (false && d.wine) { // (before 2.1) მარანი turned food into gold by itself; now its workers do it
       b.wt = (b.wt || 0) + dt;
       if (b.wt >= RULES.wine.every) {
         b.wt = 0; const p = this.players.get(b.owner), w = RULES.wine;
@@ -1106,7 +1110,13 @@ export class Game {
     if (k) {
       k.kills++;
       const d = e.k === 'u' ? UNITS[e.type] : null;
-      if (d && d.food && !k.sys) { k.res.f += d.food; k.notifyHunt = d.food; }     // hunting
+      // 2.1 (#26): hunting gives no food any more — animals are tamed and kept in a ფერმა
+      if (e.camp && !k.sys) { // a bandit camp falls: an Upgrade box; its fence goes; a new camp appears elsewhere later
+        if (this.loot) this.giveBox(k, 'upgrade', 'camp');
+        k.notify = { e: 'campDown' };
+        for (const w of [...this.ents.values()]) if (w.campWall === e.id) this.removeEnt(w, 0, true);
+        const c = (this.camps || []).find(c => c.id === e.id); if (c) { c.id = 0; c.at = Date.now() + RULES.camps.respawnMin * 60e3; }
+      }
       if (d && d.loot && !k.sys) { k.res.g += d.loot; if (this.evOn('bandits')) this.evScore(k, 1); } // bandit loot
       if (e.type === 'goldram' && !k.sys && this.evOn('fleece')) { this.evScore(k, 1); k.res.g += 500; this.endEvent(); }
       if (e.k === 'b' && e.type === 'tc' && e.progress >= 1 && !k.sys && !p.sys) { // enemy town hall destroyed
@@ -1217,6 +1227,18 @@ export class Game {
       for (const u of riders) { u.st = ST.board; u.target = target.id; u.task = null; u.path = null; u.repath = 0; }
       if (riders.length) return { ack: 'board' };
     }
+    if (target && target.k === 'u' && target.owner === NATURE && TAMEABLE.has(target.type)) { // #26: villagers tame, soldiers hunt (no food)
+      const vs = units.filter(u => u.type === 'villager');
+      if (vs.length) {
+        if (!(p.tech || []).includes('taming')) return { msg: 'needTaming' };
+        if (!this.nearestRanch(p, target.x, target.y)) return { msg: 'needRanch' };
+        if (target.ledBy && this.ents.has(target.ledBy)) return { msg: 'tamed' };
+        const v = vs.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
+        v.st = ST.gather; v.task = { tame: target.id }; v.target = 0; v.path = null; v.repath = 0; v.auto = null;
+        for (const u of units) if (u !== v) this.setMove(u, target.x, target.y);
+        return { ack: 'gather' };
+      }
+    }
     const boats = units.filter(u => UNITS[u.type].naval);
     if (boats.length) {
       const rest = units.filter(u => !UNITS[u.type].naval);
@@ -1238,8 +1260,7 @@ export class Game {
         if (u.type === 'nun') continue;
         if (u.type !== 'villager') { this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5); continue; }
         if (target.progress < 1 || target.hp < BUILDINGS[target.type].hp) { u.st = ST.build; u.target = target.id; u.task = null; this.reqPathRect(u, target.x, target.y, target.x + target.size - 1, target.y + target.size - 1, 1); }
-        else if (BUILDINGS[target.type].farm) { this.setGatherFarm(u, target); }
-        else if (BUILDINGS[target.type].mine) { if (!this.setMine(u, target)) this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5); }
+        else if (BUILDINGS[target.type].workers) { if (!this.setMine(u, target)) this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5); }
         else if (BUILDINGS[target.type].drop && u.carryN > 0) { u.st = ST.ret; u.dropId = target.id; u.path = null; }
         else this.setMove(u, target.x + target.size / 2, target.y + target.size + 0.5);
       }
@@ -1328,7 +1349,7 @@ export class Game {
     if (u.type === 'villager' && tx >= 0 && ty >= 0 && tx < W && ty < H) {
       const i = ty * W + tx, o = this.ents.get(this.occ[i]);
       if (this.res[i] > 0 && RES_OF[this.tiles[i]]) { this.setGather(u, tx, ty); return; }
-      if (o && o.type === 'farm' && o.owner === u.owner && o.progress >= 1) { this.setGatherFarm(u, o); return; }
+      if (o && o.type === 'farm' && o.owner === u.owner && o.progress >= 1 && this.setMine(u, o, true)) return;
       if (o && o.type === 'mine' && o.owner === u.owner && o.progress >= 1 && this.setMine(u, o, true)) return;
     }
     this.setMove(u, x, y);
@@ -1539,15 +1560,12 @@ export class Game {
         const f = this.ents.get(id);
         if (!f || !BUILDINGS[f.type].farm || f.progress < 1) continue;
         const d = Math.hypot(f.x - u.x, f.y - u.y); if (d > 30) continue;
-        let w = 0; this.query(f.x - 3, f.y - 3, f.x + 5, f.y + 5, (o) => { if (o.k === 'u' && o !== u && o.task && o.task.farm === f.id) w++; });
-        if (w < 2 && d < bd) { bd = d; best = f; }
+        const w = this.minersOf(f);
+        if (w < BUILDINGS.farm.workers && d < bd) { bd = d; best = f; }
       }
-      if (best) { this.setGatherFarm(u, best); return true; }
+      if (best && this.setMine(u, best, true)) return true;
       const n = this.nearestRes(dx, dy, 14, 'f', u.bad);
       if (n) { this.setGather(u, n[0], n[1]); return true; }
-      let deer = null; bd = 12;
-      this.query(dx - 12, dy - 12, dx + 12, dy + 12, (o) => { if (o.k === 'u' && (o.type === 'deer') && Math.hypot(o.x - dx, o.y - dy) < bd) { bd = Math.hypot(o.x - dx, o.y - dy); deer = o; } });
-      if (deer) { u.st = ST.attack; u.target = deer.id; u.path = null; u.repath = 0; return true; }
       if (drop.k === 'b' && p.res.w >= BUILDINGS.farm.cost.w) {
         const spot = this.findBuildSpot(drop, 2, 9);
         if (spot) { const f = this.placeAt(p, 'farm', spot[0], spot[1]); this.setBuild(u, f); return true; }
@@ -1837,7 +1855,7 @@ export class Game {
   }
 
   damage(att, target, amount, attackerOwner) {
-    if (attackerOwner === BOSS && target.k === 'b' && target.type === 'tc') return; // the boss never burns a town hall
+    // 2.1 (#10): boss armies may burn town halls too
     const tp = this.players.get(target.owner);
     if (target.owner === BOSS && attackerOwner > 0) { const ap = this.players.get(attackerOwner); this.evScore(ap, Math.ceil(Math.min(amount, Math.max(0, target.hp)))); }
     if (att && att.k === 'u' && UNITS[att.type].firebreath && target.k === 'b') { const mx = BUILDINGS[target.type].hp; if (target.hp > mx * 0.58) amount = Math.max(amount, target.hp - mx * 0.58); } // dragon fire sets buildings alight
@@ -1997,6 +2015,7 @@ export class Game {
     }
     this.auraTick();
     this.capitalTick(now);
+    this.ranchTick(); this.campTick(now);
     this.weatherTick(now);
     this.idleTick();
     if (this.time - (this.wildT || -99) > 5) { this.wildT = this.time; this.updateWild(); }
@@ -2007,6 +2026,62 @@ export class Game {
   }
 
   // keep the land populated with animals and bandit camps, far from towns
+  // ---------- 2.1 ფერმა: taming (#26) ----------
+  nearestRanch(p, x, y) { let best = null, bd = 1e9; for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.type === 'ranch' && b.progress >= 1 && (b.pen || 0) < BUILDINGS.ranch.pens) { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } } } return best; }
+  tameStep(u, task, dt) { // walk to the animal, then lead it home to the farm
+    const a = this.ents.get(task.tame), p = this.players.get(u.owner);
+    if (!a || a.owner !== NATURE) { u.st = ST.idle; u.task = null; return; }
+    if (!task.led) {
+      if (Math.hypot(a.x - u.x, a.y - u.y) <= RULES.tameR) { task.led = true; a.ledBy = u.id; a.st = ST.idle; a.path = null; u.path = null; }
+      else { if (!u.path && !u.inQ) { const ax = Math.floor(a.x), ay = Math.floor(a.y); this.reqPathRect(u, ax, ay, ax, ay, 1); } else if (u.path) this.follow(u, dt); u.repath = (u.repath || 0) + dt; if (u.repath > 2) { u.repath = 0; u.path = null; } return; }
+    }
+    const r = this.nearestRanch(p, u.x, u.y);
+    if (!r) { a.ledBy = 0; u.st = ST.idle; u.task = null; p.notify = { e: 'needRanch' }; return; }
+    const cx = r.x + r.size / 2, cy = r.y + r.size / 2;
+    if (Math.hypot(cx - u.x, cy - u.y) < r.size / 2 + 1.2) { // in the pen
+      r.pen = (r.pen || 0) + 1; this.removeEnt(a, 0, true); u.st = ST.idle; u.task = null; u.scan = 0;
+      this.events.push({ e: 'tamed', x: cx, y: cy, o: u.owner }); return;
+    }
+    if (!u.path && !u.inQ) this.reqPathRect(u, r.x, r.y, r.x + r.size - 1, r.y + r.size - 1, 1);
+    else if (u.path) this.follow(u, dt);
+    const dx = u.x - a.x, dy = u.y - a.y, d = Math.hypot(dx, dy); // the animal walks behind
+    if (d > 0.9) { const k = Math.min(1, (d - 0.8) / d); a.x += dx * k; a.y += dy * k; a.face = dx > 0 ? 1 : -1; a.moving = true; this.rebucket(a); }
+  }
+  ranchTick() { // every second: each animal in a ფერმა gives food
+    for (const e of this.ents.values()) if (e.k === 'b' && e.type === 'ranch' && e.pen && e.progress >= 1) {
+      e.rt = (e.rt || 0) + 1; if (e.rt >= RULES.ranchEvery) { e.rt = 0; const p = this.players.get(e.owner); if (p && !p.sys) p.res.f += e.pen; }
+    }
+  }
+  // ---------- 2.1 bandit camps (#19): six camps per server; break the tent for an Upgrade box ----------
+  campTick(now) {
+    if (!this.worldId) return; // public servers only
+    this.camps = this.camps || [];
+    this.camps = this.camps.filter(c => c.id ? this.ents.has(c.id) : true);
+    const live = this.camps.filter(c => c.id).length, waiting = this.camps.filter(c => !c.id);
+    for (const c of waiting) if (now >= c.at) { this.camps.splice(this.camps.indexOf(c), 1); this.makeCamp(); }
+    for (let k = live + this.camps.filter(c => !c.id).length; k < RULES.camps.n; k++) this.makeCamp();
+  }
+  makeCamp() {
+    const bp = this.players.get(BANDITS);
+    for (let tries = 0; tries < 30; tries++) {
+      const spot = this.wildSpot(); if (!spot) continue;
+      const [x, y] = spot; let ok = true;
+      for (let yy = y - 4; yy <= y + 5 && ok; yy++) for (let xx = x - 4; xx <= x + 5 && ok; xx++) { if (xx < 1 || yy < 1 || xx >= W - 1 || yy >= H - 1) { ok = false; break; } const i = yy * W + xx, t = this.tiles[i]; if (!(t === T.GRASS || t === T.HILL || t === T.SAND || t === T.FOREST) || this.occ[i]) ok = false; }
+      if (!ok) continue;
+      for (let yy = y - 3; yy <= y + 4; yy++) for (let xx = x - 3; xx <= x + 4; xx++) { const i = yy * W + xx; if (this.tiles[i] === T.FOREST) { this.tiles[i] = T.GRASS; this.res[i] = 0; this.tileChanges.push([i, T.GRASS]); } }
+      const tent = this.createBuilding(bp, 'bcamp', x, y, true); tent.camp = 1;
+      const R = RULES.camps.r;
+      for (let k = -R; k <= R + 1; k++) for (const [px, py] of [[x + k, y - R], [x + k, y + R + 1], [x - R, y + k], [x + R + 1, y + k]]) {
+        if (Math.abs(k - 0.5) < 1.2) continue; // an opening on each side
+        if (!this.occ[py * W + px]) { const w = this.createBuilding(bp, 'palisade', px, py, true); w.campWall = tent.id; }
+      }
+      const [g0, g1] = RULES.camps.guards, n = g0 + Math.floor(Math.random() * (g1 - g0 + 1));
+      for (let k = 0; k < n; k++) { const u = this.spawnUnitNear(tent, k % 4 === 3 ? 'archer' : 'bandit'); if (u) { u.hx = x + 1; u.hy = y + 1; u.campG = tent.id; } }
+      this.camps.push({ id: tent.id, x, y });
+      return tent;
+    }
+    return null;
+  }
   updateWild() {
     const count = {};
     for (const e of this.ents.values()) if (e.k === 'u' && e.owner < 0) count[e.type] = (count[e.type] || 0) + 1;
@@ -2137,6 +2212,7 @@ export class Game {
       case ST.gather: {
         const task = u.task;
         if (!task) { u.st = ST.idle; break; }
+        if (task.tame) { this.tameStep(u, task, dt); break; }
         if (task.mine) { // miners work at the mine: 1 gold + 2 stone each per 10 s, straight into the stores
           const mb = this.ents.get(task.mine);
           if (!mb || mb.progress < 1 || mb.owner !== u.owner) { u.st = ST.idle; u.task = null; break; }
@@ -2144,7 +2220,16 @@ export class Game {
           if (md > 0.75) { if (!u.path) { if (!u.inQ) this.reqPathRect(u, mb.x, mb.y, mb.x + mb.size - 1, mb.y + mb.size - 1, 1); break; } this.follow(u, dt); break; }
           const fest = this.evOn('festival') ? 2 : 1;
           u.working = true; u.mt = (u.mt || 0) + dt * (2 - p.mods.mine) * fest * this.gatherMul(p);
-          if (u.mt >= RULES.mineEvery) { u.mt = 0; p.res.g += 1; p.res.s += 2; if (fest > 1) this.evScore(p, 3); this.events.push({ e: 'mined', x: mb.x + 1, y: mb.y + 1, o: u.owner }); }
+          if (u.mt >= RULES.mineEvery) {
+            u.mt = 0;
+            if (mb.type === 'farm') p.res.f += Math.round(RULES.farmWork / p.mods.farm); // a farm worker: food straight into the stores
+            else if (mb.type === 'marani') { // a wine-cellar worker: food becomes gold (more with vines nearby)
+              const w = RULES.wine, [wf, wg] = w.perWorker;
+              if (p.res.f >= wf) { if (mb.vt === undefined || this.time - (mb.vtT || 0) > 30) { mb.vtT = this.time; let v = false; this.query(mb.x - w.r, mb.y - w.r, mb.x + w.r, mb.y + w.r, (e) => { if (!v && e.k === 'b' && e.owner === mb.owner && (e.type === 'd_vine' || e.type === 'd_vineyard')) v = true; }); mb.vt = v; }
+                p.res.f -= wf; p.res.g += Math.round(wg * (mb.vt ? w.vines : 1)); }
+            } else { p.res.g += 1; p.res.s += 2; }
+            if (fest > 1) this.evScore(p, 3);
+          }
           u.face = mb.x + 1 > u.x ? 1 : -1;
           break;
         }
@@ -2231,8 +2316,7 @@ export class Game {
           const q = this.nextQueued(u);
           const next = q || (b && (bd.farm || bd.mine) && b.progress >= 1 ? null : this.nextUnfinished(u));
           if (next) this.setBuild(u, next);
-          else if (b && bd.farm && b.progress >= 1) this.setGatherFarm(u, b);
-          else if (b && bd.mine && b.progress >= 1 && this.setMine(u, b, true)) { /* builders become the first miners */ }
+          else if (b && bd.workers && b.progress >= 1 && this.setMine(u, b, true)) { /* builders become the first workers */ }
           else if (u.prevTask) { const t = u.prevTask; u.prevTask = null; u.st = ST.gather; u.task = t; if (t.farm) { const f = this.ents.get(t.farm); if (f) this.reqPathRect(u, f.x, f.y, f.x + f.size - 1, f.y + f.size - 1, 1); else u.st = ST.idle; } else this.reqPathRect(u, t.tx, t.ty, t.tx, t.ty, 1); }
           else if (u.auto) { u.st = ST.idle; u.scan = 0; }
           else if (b && bd.drop) { const n = this.nearestRes(u.x, u.y, 10, 'w'); if (n) this.setGather(u, n[0], n[1]); else u.st = ST.idle; }
@@ -2338,6 +2422,7 @@ export class Game {
   }
 
   wildIdle(u, dt, def) {
+    if (u.ledBy && this.ents.has(u.ledBy)) return; // being led to a ფერმა
     u.scan -= dt;
     if (def.hunts && u.scan <= 0) {
       u.scan = 1;

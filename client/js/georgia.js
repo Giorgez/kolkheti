@@ -18,15 +18,13 @@ export function drawGeorgia(cv, opts = {}) {
   const offX = (w - (lon1 - lon0) * kx * sc) / 2, offY = (h - (lat1 - lat0) * sc) / 2;
   const P = (lon, lat) => [offX + (lon - lon0) * kx * sc, offY + (lat1 - lat) * sc];
   g.clearRect(0, 0, w, h);
-  // sea
-  g.fillStyle = opts.sea || '#1d3d5c'; g.fillRect(0, 0, P(41.7, 0)[0], h);
+  // sea: the Black Sea in the west, a soft glow behind the country
+  { const sx = P(41.75, 0)[0], sg = g.createLinearGradient(0, 0, sx, 0); sg.addColorStop(0, '#0e3352'); sg.addColorStop(1, opts.sea || '#1f5a80'); g.fillStyle = sg; g.fillRect(0, 0, sx, h);
+    const [cx, cy] = P(43.5, 42.2), rg = g.createRadialGradient(cx, cy, 10, cx, cy, w * 0.45); rg.addColorStop(0, 'rgba(255,230,160,0.10)'); rg.addColorStop(1, 'rgba(255,230,160,0)'); g.fillStyle = rg; g.fillRect(0, 0, w, h); }
   const outline = () => { g.beginPath(); BORDER.forEach(([lo, la], i) => i ? g.lineTo(...P(lo, la)) : g.moveTo(...P(lo, la))); g.closePath(); };
   // locked land
-  outline();
-  g.fillStyle = '#5e5a50'; g.fill();
+  g.save(); g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = 18; g.shadowOffsetY = 6; outline(); g.fillStyle = '#4f7a3a'; g.fill(); g.restore();
   g.save(); outline(); g.clip();
-  g.strokeStyle = 'rgba(255,255,255,0.06)'; g.lineWidth = 2;
-  for (let x = -h; x < w; x += 9) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + h, h); g.stroke(); }
   // playable region with real terrain
   const [px0, py0] = P(PLAY.lon0, PLAY.lat1), [px1, py1] = P(PLAY.lon1, PLAY.lat0);
   if (opts.tiles) {
@@ -38,7 +36,7 @@ export function drawGeorgia(cv, opts = {}) {
     g.imageSmoothingEnabled = true; g.drawImage(im, px0, py0, px1 - px0, py1 - py0);
   } else { g.fillStyle = '#6f9a3c'; g.fillRect(px0, py0, px1 - px0, py1 - py0); }
   g.restore();
-  outline(); g.strokeStyle = '#f1e4c3'; g.lineWidth = 2; g.stroke();
+  outline(); g.strokeStyle = '#f6e7b8'; g.lineWidth = 2.5; g.stroke();
   // buildings of players
   if (opts.blds && opts.colorOf) for (let i = 0; i < opts.blds.length; i += 3) {
     const [x, y] = [px0 + opts.blds[i] / opts.W * (px1 - px0), py0 + opts.blds[i + 1] / opts.H * (py1 - py0)];
@@ -54,7 +52,10 @@ export function drawGeorgia(cv, opts = {}) {
   for (const r of regs) {
     const [x, y] = toScr(r.x, r.y), on = opts.pick === r.id;
     if (on) { g.fillStyle = 'rgba(255,215,90,0.35)'; g.beginPath(); g.arc(x, y - fs * 0.3, fs * 2.6, 0, 7); g.fill(); }
-    g.fillStyle = on ? '#ffe070' : '#f4ead0'; g.font = `${on ? 700 : 600} ${on ? fs + 1 : fs - 1}px "Noto Sans Georgian", sans-serif`; g.fillText(r.name || r.id, x, y);
+    const label = (r.id === 'tbilisi' && opts.capital ? '👑 ' : '') + (r.name || r.id);
+    g.font = `${on ? 700 : 600} ${on ? fs + 1 : fs - 1}px "Noto Sans Georgian", sans-serif`;
+    { const tw = g.measureText(label).width + 12, th = fs + 6; g.shadowBlur = 0; g.fillStyle = on ? 'rgba(120,30,20,0.85)' : 'rgba(20,14,8,0.55)'; g.beginPath(); g.roundRect ? g.roundRect(x - tw / 2, y - th + 4, tw, th, th / 2) : g.rect(x - tw / 2, y - th + 4, tw, th); g.fill(); g.shadowBlur = 4; }
+    g.fillStyle = on ? '#ffe070' : '#f4ead0'; g.fillText(label, x, y);
   }
   g.shadowBlur = 0;
   return {
