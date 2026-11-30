@@ -156,15 +156,19 @@ function onMsg(m) {
 }
 
 function showTip(el) {
-  const t = $('tip'); t.innerHTML = el.dataset.tip; t.classList.remove('hidden');
+  showTip.el = el; const t = $('tip'); t.innerHTML = el.dataset.tip; t.classList.remove('hidden');
   const r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
   t.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px';
   t.style.top = Math.max(6, r.top - h - 8) + 'px';
 }
-function hideTip() { const t = $('tip'); if (t) t.classList.add('hidden'); }
+function hideTip() { showTip.el = null; const t = $('tip'); if (t) t.classList.add('hidden'); }
+// 2.2: a tooltip whose button disappeared (window closed, panel redrawn) never got its mouseleave — drop it
+setInterval(() => { const el = showTip.el; if (el && (!el.isConnected || !el.offsetParent || !el.matches(':hover'))) hideTip(); }, 200);
+addEventListener('pointerdown', () => { if (showTip.el) hideTip(); }, true);
+addEventListener('keydown', () => { if (showTip.el) hideTip(); }, true);
 // B5: the one ბაზარი page — yard things, flowers, decorations, gift-box decorations (same page for villagers and the market)
 function marketPage(btn, act) {
-  const pick = (t) => () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); };
+  const pick = (t) => () => { S.build = t; S.moveDeco = 0; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); };
   const group = (name) => { const d = document.createElement('div'); d.className = 'grp'; d.textContent = name; act.appendChild(d); };
   const tokens = Object.entries(S.tokens || {});
   if (tokens.length) { group(KA.mgroup.gifts); for (const [t, n] of tokens) { const b = btn(`${KA.blds[t]} ×${n}`, decoIcon(t), KA.coin.free, pick(t), KA.coin.tokens); b.classList.add('gift'); if (S.build === t) b.classList.add('active'); } }
@@ -294,7 +298,7 @@ function onSnap(m) {
       if (!e) { e = { id, k: 'b' }; S.ents.set(id, e); }
       const type = BLD_TYPES[r[1] - 50];
       const wasDone = e.progress >= 100;
-      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, mw: r[6] >= 110 ? r[6] - 110 : 0, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '', rep: r[12] != null ? UNIT_TYPES[r[12]] : null });
+      Object.assign(e, { type, owner: r[2], x: r[3], y: r[4], size: BUILDINGS[type].size, hp: r[5], progress: Math.min(100, r[6]), up: r[6] === 101, mw: r[6] >= 110 ? r[6] - 110 : 0, q: r[7] || [], qp: r[8] || 0, housed: r[9] || 0, upg: r[10] || 0, label: r[11] || '', rep: r[12] != null ? UNIT_TYPES[r[12]] : null, burn: r[13] || 0 });
       if (e.owner === S.me && e.housed && now - S.lastHousedToast > 20000) { S.lastHousedToast = now; toast(KA.housed, 'warn'); voice('housed'); }
       void wasDone;
     }
@@ -311,6 +315,7 @@ function onSnap(m) {
   if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : m.nr === 'stone' ? KA.alarm.stoneReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
   if (m.uty) { S.uty = m.uty; renderTypeBar(); }
+  if (m.ex) { const b = Uint8Array.from(atob(m.ex), c => c.charCodeAt(0)); for (let i = 0; i < S.explored.length; i++) if ((b[i >> 3] >> (i & 7)) & 1) S.explored[i] = 1; S.mmDirty = true; } // 2.2: teammates' explored map
   if (m.pu) { const was = S.al; S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; S.al = m.al || 0; S.gr = m.gr || null; R.ringing = S.al > 0 ? S.me : 0; if (S.al) S.pu = S.pu.concat([['alarm', S.al, 0]]); updatePuBar(); if (!!was !== !!S.al) updatePanel(true); }
   if (m.cn) { S.coins = m.cn[0]; S.tokens = m.cn[1] || {}; $('r-coin').textContent = S.coins; if (S.shop) S.shop.coins = S.coins; }
   if (S.pendSel && now < S.pendSel.until) { for (const id of S.pendSel.ids) if (S.ents.has(id)) S.sel.add(id); updatePanel(true); } else S.pendSel = null;
@@ -332,7 +337,10 @@ function onSnap(m) {
   if (m.n && m.n.e === 'alarmEnd') toast(KA.alarm.over);
   if (m.n && m.n.e === 'shieldOn') { sfx('bell'); toast(KA.loot.shieldOn, 'big'); }
   if (m.n && m.n.e === 'truceBroken') { sfx('alarm'); toast(KA.truceBroken, 'warn'); }
-  if (m.n && m.n.e === 'mineFull') toast(KA.mineFull, 'warn');
+  if (m.n && m.n.e === 'mineFull') toast(t('workFull', { w: KA.workIn[m.n.b] || KA.workIn.mine, n: m.n.n || 5 }), 'warn');
+  if (m.n && m.n.e === 'burning') { sfx('alarm'); toast(t(m.n.n > 1 ? 'fire.manyOn' : 'fire.on', { b: KA.blds[m.n.b] || '', n: m.n.n, m: m.n.min }), 'warn', () => centerOn(m.n.x, m.n.y)); }
+  if (m.n && m.n.e === 'burnDown') { sfx('collapse'); toast(t('fire.down', { b: KA.blds[m.n.b] || '' }), 'warn', () => centerOn(m.n.x, m.n.y)); }
+  if (m.n && m.n.e === 'repairNoRes') toast(t('fire.noRes', { b: KA.blds[m.n.b] || '' }), 'warn');
   if (m.n && m.n.e === 'offerFor') { sfx('coins'); toast(t('th.offerFor', { n: m.n.name }), 'big'); }
   if (m.n && m.n.e === 'gotGift') { sfx('chest'); toast(t('th.gotGift', { n: m.n.name, d: KA.blds[m.n.d] || m.n.d }), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'campDown') { sfx('victory'); toast(KA.camp.down, 'big'); }
@@ -596,6 +604,8 @@ function placeBuilding(keep) {
   }
   const g = ghost();
   if (!g) return;
+  if (S.moveDeco && S.ents.has(S.moveDeco) && S.ents.get(S.moveDeco).type === S.build) { send({ t: 'moveDeco', id: S.moveDeco, x: g.x, y: g.y }); S.moveDeco = 0; S.build = null; updatePanel(true); return; } // 2.2
+  S.moveDeco = 0;
   send({ t: 'build', ids: vills.map(v => v.id), type: S.build, x: g.x, y: g.y, q: keep ? 1 : 0 });
   if (!keep) S.build = null;
   updatePanel(true);
@@ -829,13 +839,27 @@ $('btn-chat').onclick = () => { document.body.classList.toggle('chat-open'); if 
 $('rotate-ok').onclick = () => { $('rotate').classList.add('dismissed'); };
 
 // ---------------- UI ----------------
+// 2.2: messages are told by the queen (დედოფალი) at the side of the screen instead of the middle
 function toast(text, kind = '', onClick = null) {
-  const d = document.createElement('div'); d.className = 'toast ' + kind + (onClick ? ' click' : ''); d.textContent = text;
-  if (onClick) d.onclick = () => { onClick(); d.remove(); };
-  $('toasts').appendChild(d);
-  setTimeout(() => d.classList.add('out'), 2600); setTimeout(() => d.remove(), 3200);
-  while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
+  if (!text) return;
+  const q = $('queen'), box = $('queen-msgs');
+  if (!q || !$('hud') || $('hud').classList.contains('hidden')) { // before the game (login, menu): the old small note at the top
+    const d = document.createElement('div'); d.className = 'toast ' + kind + (onClick ? ' click' : ''); d.textContent = text;
+    if (onClick) d.onclick = () => { onClick(); d.remove(); };
+    $('toasts').appendChild(d); setTimeout(() => d.classList.add('out'), 2600); setTimeout(() => d.remove(), 3200);
+    while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
+    return;
+  }
+  const last = box.lastElementChild;
+  if (last && last.dataset.txt === text && !last.classList.contains('out')) { last.dataset.n = (+last.dataset.n || 1) + 1; last.querySelector('.qn').textContent = '×' + last.dataset.n; clearTimeout(last._t); last._t = setTimeout(() => qOut(last), kind === 'warn' || kind === 'big' || onClick ? 6000 : 4000); return; }
+  const d = document.createElement('div'); d.className = 'qmsg ' + kind + (onClick ? ' click' : ''); d.dataset.txt = text;
+  d.innerHTML = '<span class="qt"></span><span class="qn"></span>'; d.querySelector('.qt').textContent = text;
+  d.onclick = () => { if (onClick) onClick(); qOut(d); };
+  box.appendChild(d); q.classList.add('on'); q.classList.toggle('alert', kind === 'warn');
+  d._t = setTimeout(() => qOut(d), kind === 'warn' || kind === 'big' || onClick ? 6000 : 4000);
+  while (box.children.length > 3) box.firstChild.remove();
 }
+function qOut(d) { d.classList.add('out'); setTimeout(() => { d.remove(); if (!$('queen-msgs').children.length) $('queen').classList.remove('on', 'alert'); }, 400); }
 // chat with three channels: all / team / private (/w name text)
 S.chatCh = 'all'; S.chatUnread = { team: 0, pm: 0 }; S.pmWith = '';
 function addChat(from, color, text, pid, ch = 'all', to = '', sticker = null) {
@@ -910,7 +934,7 @@ function statsHtml(st) {
 }
 function updatePanel(force) {
   const sel = [...S.sel].map(id => S.ents.get(id)).filter(Boolean);
-  const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}:${e.stance}:${e.up}:${e.upg}`).join('|') + ':' + (S.form || 0) + S.res.join(',') + S.build;
+  const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}:${e.stance}:${e.up}:${e.upg}:${e.burn}`).join('|') + ':' + (S.form || 0) + S.res.join(',') + S.build;
   if (!force && key === panelKey) return;
   panelKey = key;
   const info = $('info'), act = $('actions');
@@ -926,6 +950,7 @@ function updatePanel(force) {
       <div class="sel-owner"><i style="background:${p.color}"></i>${esc(p.name)}</div>
       <div class="bar"><b style="width:${e.hp}%"></b></div><small>${KA.hp}: ${Math.round(maxHp * e.hp / 100)}/${maxHp}</small></div></div>`;
     if (S.insp && S.insp.id === e.id) h += statsHtml(S.insp);
+    if (e.k === 'b' && e.burn) h += `<div class="burnline">🔥 ${t('fire.left', { n: e.burn })}<small>${KA.fire.help}</small></div>`;
     if (e.k === 'b' && e.upg) h += `<div class="queue"><img class="qtech" src="${art('rock')}"><div class="bar small"><b style="width:${e.upg}%"></b></div></div>`;
     if (e.k === 'u') {
       h += `<div class="sel-state">${e.task === 8 && e.st === 0 ? KA.autoOn : (KA.states[e.st] || '')}${e.carry ? ` · ${KA.carrying} ${ico(e.carry)}` : ''}</div>`;
@@ -1005,7 +1030,7 @@ function updatePanel(force) {
     const page = S.bpage === 'market' ? [] : BUILD_MENU;
     if (S.bpage === 'market') { const bk = btn(`◂ ${KA.back}`, null, '', () => { S.bpage = null; S.build = null; updatePanel(true); }); bk.classList.add('pagebtn'); marketPage(btn, act); }
     for (const t of page) {
-      const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
+      const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.moveDeco = 0; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
       if (S.build === t) b.classList.add('active');
     }
     if (S.bpage !== 'market') { const mb = btn(`${KA.blds.market} ▸`, icon('market'), '', () => { S.bpage = 'market'; S.build = null; updatePanel(true); }, KA.marketPage); mb.classList.add('pagebtn'); if (Object.keys(S.tokens || {}).length) mb.classList.add('hot'); }
@@ -1061,6 +1086,7 @@ function updatePanel(force) {
   if (own.length === 1 && own[0].type === 'post' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.alarm.stoneUp, icon('tower'), costStr(RULES.stoneTowerCost), () => send({ t: 'rock', id: own[0].id }), KA.alarm.stoneDesc); b.classList.add('tech'); }
   if (own.length === 1 && own[0].type === 'bell' && own[0].progress >= 100) { const b = btn(S.al > 0 ? `${KA.alarm.stop} (${Math.ceil(S.al / 60)}')` : KA.alarm.ring, icon('bell'), '', () => send({ t: 'bell', id: own[0].id }), KA.alarm.desc); if (S.al > 0) b.classList.add('active'); }
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
+  if (own.length === 1 && own[0].k === 'b' && BUILDINGS[own[0].type].deco) btn(KA.moveDeco, icon(own[0].type), costStr(RULES.decoMove), () => { S.moveDeco = own[0].id; S.build = own[0].type; S.lineStart = null; toast(KA.moveDecoHint); }, KA.moveDecoHelp); // 2.2
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
 }
@@ -2513,6 +2539,7 @@ function onMenu(m) {
 document.body.appendChild($('matches')); // 2.1: the matches window opens from the menu too, where the game HUD is hidden
 $('menu-matches').onclick = () => { initAudio(); sfx('click'); openMatches(); };
 $('menu-logout').onclick = () => { localStorage.removeItem('kolkheti_token'); location.reload(); };
+$('queen-name').textContent = KA.queen;
 $('btn-home').onclick = () => { initAudio(); sfx('click'); send({ t: 'toMenu' }); };
 // 2.1 #11: every window opened from the menu has a ← back button to the menu
 document.querySelectorAll('.overlay > .card').forEach(card => {
@@ -2558,4 +2585,4 @@ initLogin();
 fetch('/texts.json').then(r => r.ok ? r.json() : null).then(tr => { if (!tr || S.joined) return; applyTexts(tr); staticTexts(); loginTexts(); }).catch(() => { });
 connect();
 requestAnimationFrame(frame);
-window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn, setWeather, renderTypeBar }; // for debugging
+window.__S = S; window.__R = R; window.__dbg = { send: (m) => send(m), updatePanel, centerOn, setWeather, renderTypeBar, toast }; // for debugging

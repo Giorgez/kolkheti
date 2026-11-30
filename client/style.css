@@ -590,3 +590,40 @@ button.box-item { cursor: pointer; font: 600 12.5px var(--font); color: #3a2a1a;
 .th-card { max-width: 380px; position: relative; } .th-card .x { position: absolute; right: 10px; top: 8px; background: none; border: 0; font-size: 20px; color: #7a5530; }
 .th-form label { display: flex; gap: 6px; align-items: center; } .th-form b { font-size: 16px; margin-bottom: 4px; }
 .mineinfo { grid-column: span 2; min-width: 0; max-width: none; font-size: 12.5px; overflow: hidden; } /* 2.1 (#22): the worker card takes two grid cells, so its text is never cut */
+/* 2.2: unit-type buttons sit in one row beside the idle buttons, so they never climb over the chat */
+#idlebar { flex-direction: row; align-items: flex-end; max-width: calc(100vw - 90px); }
+#typebar { flex-direction: row; flex-wrap: wrap-reverse; max-height: none; overflow: visible; gap: 5px; }
+#typebar .idle-btn { animation: none; border-color: #a98448; height: 32px; }
+#typebar .idle-btn img { width: 24px; height: 24px; }
+
+/* 2.2: the queen tells the messages at the right side */
+#queen { position: fixed; right: 10px; bottom: 244px; z-index: 6; display: flex; align-items: flex-end; gap: 8px; pointer-events: none; opacity: 0; transform: translateX(30px); transition: opacity .3s, transform .3s; }
+#queen.on { opacity: 1; transform: none; }
+#queen-face { width: 76px; height: 76px; flex: none; filter: drop-shadow(0 3px 6px rgba(0,0,0,.5)); }
+#queen.alert #queen-face { animation: qshake .5s 2; }
+#queen-name { position: absolute; right: 0; bottom: -16px; width: 76px; text-align: center; font: 700 11px var(--serif); color: var(--gold); text-shadow: 0 1px 2px #000; }
+#queen-msgs { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(340px, 52vw); }
+.qmsg { position: relative; background: #f7ecd2; color: #3a2614; border: 2px solid #c89a4a; border-radius: 12px; padding: 8px 12px; font-weight: 600; font-size: 14px; line-height: 1.3; box-shadow: 0 4px 12px rgba(0,0,0,.35); pointer-events: auto; cursor: pointer; animation: qin .3s ease-out; transition: opacity .4s, transform .4s; }
+.qmsg:last-child::after { content: ''; position: absolute; right: -10px; bottom: 14px; border: 8px solid transparent; border-left-color: #c89a4a; border-right: 0; }
+.qmsg.warn { background: #fde3dc; border-color: #c8463a; color: #6a1a12; }
+.qmsg.warn:last-child::after { border-left-color: #c8463a; }
+.qmsg.big { font-size: 16px; background: #fff3c4; border-color: #e0a72e; }
+.qmsg.click .qt { text-decoration: underline dotted; }
+.qmsg .qn { margin-left: 6px; color: #a0702a; font-size: 12px; }
+.qmsg.out { opacity: 0; transform: translateX(20px); }
+@keyframes qin { from { opacity: 0; transform: translateX(20px) scale(.95); } to { opacity: 1; transform: none; } }
+@keyframes qshake { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+@media (max-width: 700px) { #queen { bottom: 214px; } #queen-face { width: 52px; height: 52px; } #queen-name { width: 52px; font-size: 10px; } .qmsg { font-size: 12.5px; padding: 6px 9px; } }
+body.touch #queen { bottom: 160px; } body.touch.drawer-open #queen { bottom: 290px; } body.touch.panel-hidden #queen { bottom: 30px; }
+#queen { bottom: 270px; } @media (max-width: 700px) { #queen { bottom: 236px; } }
+body.touch #queen { bottom: 186px; } body.touch.drawer-open #queen { bottom: 316px; } body.touch.panel-hidden #queen { bottom: 56px; }
+/* phones: the right edge holds the touch buttons, so the queen speaks from the top, left of them */
+body.touch #queen, body.touch.drawer-open #queen, body.touch.panel-hidden #queen { bottom: auto; top: 44px; right: 122px; flex-direction: row-reverse; align-items: flex-start; }
+body.touch #queen-msgs { align-items: flex-start; max-width: min(320px, 46vw); }
+body.touch .qmsg:last-child::after { display: none; }
+body.touch .qmsg:first-child::before { content: ''; position: absolute; left: -10px; top: 12px; border: 8px solid transparent; border-right-color: #c89a4a; border-left: 0; }
+body.touch .qmsg.warn:first-child::before { border-right-color: #c8463a; }
+body.touch #queen-name { bottom: auto; top: 54px; }
+body.touch #queen-name { left: 0; right: auto; top: 54px; bottom: auto; }
+body.touch #queen-name { display: none; }
+.burnline { color: #c8463a; font-weight: 700; margin: 4px 0; } .burnline small { display: block; font-weight: 500; color: #8a4a3a; }

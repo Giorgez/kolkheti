@@ -20,7 +20,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '2.1';
+const VERSION = '2.2';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -403,6 +403,7 @@ async function handle(c, m) {
     case 'insp': { const r = G.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
     case 'tile': { const x = m.x | 0, y = m.y | 0; if (x >= 0 && y >= 0 && x < W && y < H) send(c.ws, { t: 'tile', x, y, tt: G.tiles[y * W + x], n: G.res[y * W + x] }); break; } // #12: how much is left here
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
+    case 'moveDeco': reply(c, game.cmdMoveDeco(p, m.id, m.x, m.y)); break;
     case 'giftDeco': { const r = game.cmdGiftDeco(p, m.to, m.d); reply(c, r); if (r && r.ack) sendMe(c, p); break; }
     case 'teamAccept': reply(c, game.cmdTeamAccept(p)); break;
     case 'teamLeave': game.leaveTeam(p); reply(c, { ack: 'team' }); break;
@@ -707,6 +708,7 @@ function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of 
   if (tickN % 10 === 0 || G.weatherNews) msg.wx = [G.wx.k, Math.round(G.wx.ang * 100) / 100];
   if (tickN % 10 === 0 && wp._idle) msg.idl = wp._idle;
   if (tickN % 10 === 0 && wp._types) msg.uty = wp._types;
+  if (wp.exDirty) { msg.ex = Game.packBits(wp.explored); wp.exDirty = false; } // 2.2: a teammate's explored map was merged in
   if (tickN % 10 === 0) msg.cn = [p.coins || 0, p.decoTokens || {}];
   if (G.boss && tickN % 10 === 0) { const b = G.boss, l = G.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (G.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }
   if (G.event && tickN % 10 === 0) { const ev = G.event; msg.evt = [ev.k, Math.max(0, Math.round((ev.until - Date.now()) / 1000)), ev.scores[wp.id] || 0, Object.entries(ev.scores).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, v]) => [(G.players.get(+id) || {}).name || '?', v])]; }

@@ -41,6 +41,6 @@ ok(ia3 && ia3.you === ia.you, 'same Google account → same player, no name aske
 A3.clear(); A3.send({ t: 'adReward', k: 'box' });
 ok((await A3.until(m => m.t === 'r'))?.err === 'adsOff', 'ad rewards off until the admin sets an AdSense id');
 const st = await (await fetch(URL.replace('ws://', 'http://').replace('/ws', '/status'))).json();
-ok(st.gid && st.gid.endsWith('.apps.googleusercontent.com') && st.version === '2.1', '/status gives the Google client id and version 2.0');
+ok(st.gid && st.gid.endsWith('.apps.googleusercontent.com') && /^2\.\d/.test(st.version), '/status gives the Google client id and a 2.x version');
 for (const b of [A, A2, A3]) b.ws.close();
 setTimeout(() => process.exit(), 200);

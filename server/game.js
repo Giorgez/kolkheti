@@ -177,12 +177,17 @@ export class Game {
     Object.defineProperty(p, 'acc', { value: acc, enumerable: false, configurable: true });
     return p;
   }
+  static notifyQueue(p) { // 2.2: several messages in one moment are no longer lost — each is sent in turn
+    if (Object.getOwnPropertyDescriptor(p, 'notify')?.get) return;
+    const q = []; delete p.notify;
+    Object.defineProperty(p, 'notify', { get: () => q[0] || null, set: (v) => { if (v == null) q.shift(); else if (!q.some(o => o.e === v.e && o.b === v.b && o.e !== 'gotGift') && q.length < 6) q.push(v); else if (q.length && q[q.length - 1].e === v.e) q[q.length - 1] = v; }, enumerable: false, configurable: true });
+  }
   playerFor(acc) { // this world's player for an account (made on first visit)
     let p = this.players.get(acc.id);
     if (!p) {
       p = { id: acc.id, res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, protUntil: 0, defeated: true, online: false,
         lastAttackWarn: 0, home: null, tech: [], cards: [], mods: techMods([]), team: 0, tcKills: 0, tcCount: 0 };
-      this.players.set(acc.id, p);
+      Game.notifyQueue(p); this.players.set(acc.id, p);
     }
     if (!p.acc) Game.linkAccount(p, acc);
     return p;
@@ -197,7 +202,7 @@ export class Game {
       kills: 0, glory: 0, protUntil: 0, defeated: true, online: false,
       lastAttackWarn: 0, home: null, tech: [], cards: [], mods: techMods([]), team: 0, tcKills: 0, tcCount: 0,
     };
-    this.players.set(id, p);
+    Game.notifyQueue(p); this.players.set(id, p);
     this.tokens.set(token, id);
     return p;
   }
@@ -1369,7 +1374,7 @@ export class Game {
   minersOf(b) { let n = 0; for (const e of this.ents.values()) if (e.k === 'u' && e.task && e.task.mine === b.id) n++; return n; }
   setMine(u, b, quiet = false) {
     let n = 0; for (const e of this.ents.values()) if (e.k === 'u' && e !== u && e.task && e.task.mine === b.id) n++;
-    if (n >= BUILDINGS[b.type].workers) { const p = this.players.get(u.owner); if (p && !quiet) p.notify = { e: 'mineFull', x: b.x, y: b.y }; return false; }
+    if (n >= BUILDINGS[b.type].workers) { const p = this.players.get(u.owner); if (p && !quiet) p.notify = { e: 'mineFull', x: b.x, y: b.y, b: b.type, n: BUILDINGS[b.type].workers }; return false; }
     u.st = ST.gather; u.task = { mine: b.id, r: 'g' }; u.target = 0; u.mt = 0;
     this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
     return true;
@@ -1605,6 +1610,11 @@ export class Game {
     q.notify = { e: 'teamInvite', from: p.name };
     return { ack: 'invite' };
   }
+  shareExplored(t) { // 2.2: teammates see every place any of them has explored
+    const ms = t.members.map(id => this.players.get(id)).filter(Boolean), all = new Uint8Array(W * H);
+    for (const m of ms) if (m.explored) for (let i = 0; i < all.length; i++) if (m.explored[i]) all[i] = 1;
+    for (const m of ms) { m.explored = all.slice(); m.exDirty = true; }
+  }
   cmdTeamAccept(p) {
     if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
     const inv = p.invite; p.invite = null;
@@ -1614,6 +1624,7 @@ export class Game {
     this.leaveTeam(p);
     t.members.push(p.id); p.team = t.id; this.walkCache.clear();
     for (const id of t.members) { const m = this.players.get(id); if (m && m !== p) m.notify = { e: 'teamJoin', name: p.name }; }
+    this.shareExplored(t);
     return { ack: 'team' };
   }
   leaveTeam(p) {
@@ -1658,6 +1669,21 @@ export class Game {
     this.offers.push({ id: this.nextOffer++, from: p.id, gr, gn, wr, wn, at: Date.now(), to: to || undefined });
     if (tp) tp.notify = { e: 'offerFor', name: p.name };
     return { ack: 'offer' };
+  }
+  cmdMoveDeco(p, id, x, y) { // 2.2: move one of your decorations for a little wood and stone
+    const b = this.ents.get(+id), d = b && BUILDINGS[b.type]; x = Math.floor(x); y = Math.floor(y);
+    if (!b || b.owner !== p.id || !d.deco) return { err: 'badPlace' };
+    if (!this.canAfford(p, RULES.decoMove)) return { err: 'noRes' };
+    let near = false;
+    for (const bid of this.bset(p)) { const o = this.ents.get(bid); if (o && o !== b && !BUILDINGS[o.type].deco && Math.hypot(o.x - x, o.y - y) < RULES.buildRadius) { near = true; break; } }
+    if (!near) return { err: 'tooFar' };
+    const cells = (bx, by, v) => { for (let yy = by; yy < by + d.size; yy++) for (let xx = bx; xx < bx + d.size; xx++) this.occ[yy * W + xx] = v; };
+    cells(b.x, b.y, 0);
+    if (!this.canPlace(x, y, d.size)) { cells(b.x, b.y, b.id); return { err: 'badPlace' }; }
+    this.pay(p, RULES.decoMove);
+    b.x = x; b.y = y; cells(x, y, b.id); this.rebucket(b); if (this.walkCache) this.walkCache.clear();
+    this.events.push({ e: 'built', x: x + d.size / 2, y: y + d.size / 2, o: p.id });
+    return { ack: 'moved' };
   }
   cmdGiftDeco(p, to, d) { // #15: give one of your decoration tokens to another player
     const q = this.players.get(+to); d = String(d || '');
@@ -2030,6 +2056,7 @@ export class Game {
     }
     this.auraTick();
     this.capitalTick(now);
+    this.fireTick();
     this.ranchTick(); this.campTick(now);
     this.weatherTick(now);
     this.idleTick();
@@ -2417,7 +2444,14 @@ export class Game {
         const d = this.distTo(u, t);
         if (d <= def.range) {
           u.path = null; u.working = true;
-          t.hp = Math.min(maxHp, t.hp + (t.k === 'u' ? def.heal : def.healB) * p.mods.heal * dt);
+          const add = Math.min(maxHp - t.hp, (t.k === 'u' ? def.heal : def.healB) * p.mods.heal * dt);
+          if (t.k === 'b') { // 2.2: repairing a building costs resources (RULES.repairCost of its price for a full repair)
+            const c = BUILDINGS[t.type].cost || {}, need = {}; let can = true;
+            for (const k in c) { need[k] = c[k] * RULES.repairCost * add / maxHp; if (p.res[k] < need[k]) can = false; }
+            if (!can) { if (!u.noResAt || this.time - u.noResAt > 30) { u.noResAt = this.time; p.notify = { e: 'repairNoRes', b: t.type }; } u.st = ST.idle; u.working = false; u.scan = 5; break; }
+            for (const k in need) p.res[k] -= need[k];
+          }
+          t.hp += add;
           u.cd -= 0; if (u.cd <= 0) { u.cd = 1; this.events.push({ e: 'heal', x: t.k === 'u' ? t.x : t.x + t.size / 2, y: t.k === 'u' ? t.y : t.y + t.size / 2 }); }
           break;
         }
@@ -2453,6 +2487,19 @@ export class Game {
     }
   }
 
+  fireTick() { // 2.2: a burning building collapses after RULES.burnMin minutes (counted while its owner plays); a well nearby or a nun saves it
+    const lim = RULES.burnMin * 60, warned = new Map();
+    for (const b of this.ents.values()) {
+      if (b.k !== 'b') continue;
+      const d = BUILDINGS[b.type];
+      if (b.progress < 1 || d.wall || d.tile || d.deco || b.cap || b.owner <= 0 || b.hp >= d.hp * 0.6) { if (b.burnT) delete b.burnT; continue; }
+      const o = this.players.get(b.owner); if (!o || o.sys || !o.online) continue;
+      if (!b.burnT) { b.burnT = 0; warned.set(o, (warned.get(o) || 0) + 1); o._fireAt = o._fireAt || [b.x + b.size / 2, b.y + b.size / 2, b.type]; }
+      b.burnT++;
+      if (b.burnT >= lim) { o.notify = { e: 'burnDown', b: b.type, x: b.x + b.size / 2, y: b.y + b.size / 2 }; this.removeEnt(b, 0); }
+    }
+    for (const [o, n] of warned) { const [x, y, t] = o._fireAt; o.notify = { e: 'burning', b: t, n, x, y, min: RULES.burnMin }; o._fireAt = null; }
+  }
   findHurt(u) {
     const r = UNITS[u.type].sight;
     let best = null, bd = 1e9;
@@ -2460,8 +2507,9 @@ export class Game {
       if (e.owner !== u.owner || e.id === u.id) return;
       const max = e.k === 'u' ? UNITS[e.type].hp : BUILDINGS[e.type].hp;
       if (e.hp >= max || (e.k === 'b' && e.progress < 1)) return;
-      const d = this.distTo(u, e);
-      if (d < r && d < bd) { bd = d; best = e; }
+      const d0 = this.distTo(u, e); if (d0 >= r) return;
+      const d = d0 + (e.k === 'b' ? (e.hp < BUILDINGS[e.type].hp * 0.6 ? 8 : 16) : 0); // people first, then burning buildings, then other damage
+      if (d < bd) { bd = d; best = e; }
     });
     return best;
   }
@@ -2542,6 +2590,7 @@ export class Game {
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
         if (e.owner === p.id && e.rep) { while (rec.length < 12) rec.push(rec.length === 11 ? '' : 0); rec.push(UNIT_TYPES.indexOf(e.rep)); }
+        if (e.owner === p.id && e.burnT) { while (rec.length < 13) rec.push(rec.length === 11 ? '' : rec.length === 12 ? null : rec.length === 7 ? [] : 0); rec.push(Math.max(1, Math.ceil((RULES.burnMin * 60 - e.burnT) / 60))); } // 2.2: minutes until it collapses
         if (e.type === 'sign' && e.label) { while (rec.length < 11) rec.push(rec.length === 7 ? [] : 0); rec.push(e.label); }
         out.push(rec);
       }
@@ -2589,7 +2638,7 @@ export class Game {
     if ((s.mapV || 1) !== MAP_VERSION) { // new map: keep accounts, cosmetics and titles; reset the world
       this.newWorld(Math.floor(Math.random() * 1e9));
       this.nextId = s.nextId; this.nextPid = s.nextPid; this.wipeAt = s.wipeAt; this.sugg = s.sugg || []; this.suggId = s.suggId || 0;
-      for (const p of s.players) { delete p.exB; p.online = false; p.tech = []; p.cards = []; p.mods = this.modsOf(p); p.team = 0; p.tcKills = p.tcKills || 0; this.players.set(p.id, p); this.tokens.set(p.token, p.id); }
+      for (const p of s.players) { delete p.exB; p.online = false; p.tech = []; p.cards = []; p.mods = this.modsOf(p); p.team = 0; p.tcKills = p.tcKills || 0; Game.notifyQueue(p); this.players.set(p.id, p); this.tokens.set(p.token, p.id); }
       this.wipe();
       this.mapReset = true;
       return;
@@ -2613,7 +2662,7 @@ export class Game {
       p.online = false; p.tech = p.tech || []; p.cards = p.cards || []; p.mods = this.modsOf(p);
       if (p.exB) { p.explored = Game.unpackBits(p.exB, W * H); } delete p.exB;
       p.team = p.team && this.teams.has(p.team) ? p.team : 0; p.tcKills = p.tcKills || 0;
-      this.players.set(p.id, p); this.tokens.set(p.token, p.id);
+      Game.notifyQueue(p); this.players.set(p.id, p); this.tokens.set(p.token, p.id);
     }
     for (const e of s.ents) {
       if (e.owner === BOSS) continue; // boss armies don't survive a restart

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="65%"><stop offset="0" stop-color="#7a2a24"/><stop offset="1" stop-color="#3a110e"/></radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#c8902c"/></linearGradient>
+    <linearGradient id="veil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf6ea"/><stop offset="1" stop-color="#d9cfb8"/></linearGradient>
+    <clipPath id="c"><circle cx="48" cy="48" r="46"/></clipPath>
+  </defs>
+  <circle cx="48" cy="48" r="46" fill="url(#bg)"/>
+  <g clip-path="url(#c)">
+    <!-- veil falling behind the shoulders -->
+    <path d="M20 40 Q22 18 48 16 Q74 18 76 40 L84 98 L12 98 Z" fill="url(#veil)"/>
+    <!-- dress: deep red with a gold collar -->
+    <path d="M14 98 Q18 72 48 70 Q78 72 82 98 Z" fill="#9b1f1a"/>
+    <path d="M30 74 Q48 84 66 74 L62 80 Q48 88 34 80 Z" fill="url(#gold)"/>
+    <circle cx="48" cy="84" r="3.2" fill="#2f7a4a" stroke="#ffe08a" stroke-width="1.2"/>
+    <!-- neck and face -->
+    <path d="M42 60 L54 60 L55 72 Q48 76 41 72 Z" fill="#e9b996"/>
+    <ellipse cx="48" cy="47" rx="14.5" ry="17" fill="#f2c7a4"/>
+    <!-- dark hair framing the face -->
+    <path d="M33.5 46 Q33 30 48 29 Q63 30 62.5 46 Q60 36 48 35 Q36 36 33.5 46 Z" fill="#2b1a12"/>
+    <path d="M33.5 44 Q31 58 35 66 Q36 56 36.5 47 Z M62.5 44 Q65 58 61 66 Q60 56 59.5 47 Z" fill="#2b1a12"/>
+    <!-- face -->
+    <path d="M40 45 Q43 43.5 45.5 45" stroke="#3a2418" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <path d="M50.5 45 Q53 43.5 56 45" stroke="#3a2418" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <ellipse cx="43" cy="48.5" rx="1.9" ry="2.2" fill="#2a1a10"/>
+    <ellipse cx="53" cy="48.5" rx="1.9" ry="2.2" fill="#2a1a10"/>
+    <circle cx="43.6" cy="47.8" r=".6" fill="#fff"/><circle cx="53.6" cy="47.8" r=".6" fill="#fff"/>
+    <path d="M48 50 L47 55 L49 55.3" stroke="#c9906c" stroke-width="1" fill="none" stroke-linecap="round"/>
+    <path d="M44.5 59 Q48 61.5 51.5 59" stroke="#b0423a" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <ellipse cx="40" cy="55" rx="2.6" ry="1.5" fill="#e8a08a" opacity=".55"/><ellipse cx="56" cy="55" rx="2.6" ry="1.5" fill="#e8a08a" opacity=".55"/>
+    <!-- crown with red and green stones -->
+    <path d="M33 31 L35 18 L41 25 L48 13 L55 25 L61 18 L63 31 Z" fill="url(#gold)" stroke="#8a5a14" stroke-width="1"/>
+    <rect x="33" y="29" width="30" height="5" rx="1.5" fill="url(#gold)" stroke="#8a5a14" stroke-width="1"/>
+    <circle cx="48" cy="22" r="2.4" fill="#c0262c"/><circle cx="40" cy="27" r="1.6" fill="#2f7a4a"/><circle cx="56" cy="27" r="1.6" fill="#2f7a4a"/>
+    <circle cx="48" cy="31.5" r="1.5" fill="#c0262c"/>
+    <circle cx="35" cy="18" r="1.4" fill="#ffe08a"/><circle cx="48" cy="13" r="1.6" fill="#ffe08a"/><circle cx="61" cy="18" r="1.4" fill="#ffe08a"/>
+  </g>
+  <circle cx="48" cy="48" r="46" fill="none" stroke="#e8c46a" stroke-width="3"/>
+</svg>
