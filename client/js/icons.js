@@ -148,7 +148,7 @@ Object.assign(SVG, {
   burnarrows: `<path d="M10 54 L48 16" stroke="#5a3a1e" stroke-width="4"/><path d="M48 16 L40 18 L46 24 Z" fill="#8a8a90"/><path d="M50 14 Q60 4 54 -2 Q58 10 46 10 Q52 4 50 14 Z" fill="#ff7020"/><path d="M8 50 L16 58 M12 46 L20 54" stroke="#c8a050" stroke-width="3"/><path d="M46 12 Q56 8 52 2" stroke="#ffd040" stroke-width="3" fill="none"/>`,
 });
 SVG.atk1 = SVG.atk2 = SVG.atk3 = SVG.atk;
-SVG.banners = SVG.flag; SVG.royalsteel = SVG.atk; SVG.irrigation = SVG.plough; SVG.wheelbarrow = SVG.basket;
+SVG.banners = SVG.flag; SVG.mapshare = SVG.map; SVG.royalsteel = SVG.atk; SVG.irrigation = SVG.plough; SVG.wheelbarrow = SVG.basket;
 SVG.arm1 = SVG.arm2 = SVG.arm3 = SVG.arm;
 
 const cache = new Map();

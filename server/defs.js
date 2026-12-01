@@ -56,7 +56,7 @@ export const BUILDINGS = {
   barracks: { size: 3, hp: 900, cost: { w: 175 }, time: 35, trains: ['swordsman', 'spearman', 'archer', 'slinger', 'sapper'], wood: true },
   stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'], wood: true },
   market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace', wood: true },
-  palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow'] },
+  palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow', 'mapshare'] },
   fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram', 'catapult'], atk: 9, range: 7, cd: 1.5, gar: 20 },
   smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'longbow1', 'longbow2', 'spikes', 'burnarrows'], wood: true },
   church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
@@ -134,7 +134,8 @@ export const TECHS = {
   range: { cost: { w: 150, g: 100 }, time: 35 },        // +1 archer & tower range
   prayer: { cost: { g: 150 }, time: 30 },               // priest aura bigger & stronger
   balm: { cost: { f: 100, g: 100 }, time: 30 },         // nuns heal 2x
-  banners: { cost: { f: 300, g: 200 }, time: 45 },       // palace: soldiers +1 armor, +5% speed
+  banners: { cost: { f: 300, g: 200 }, time: 45 },
+  mapshare: { cost: { f: 200, g: 150 }, time: 40 },     // 2.2.1 palace: see every place your teammates have explored       // palace: soldiers +1 armor, +5% speed
   royalsteel: { cost: { f: 300, g: 300 }, time: 50 },    // palace: soldiers +1 attack
   irrigation: { cost: { w: 250, g: 150 }, time: 40 },    // palace: farms +15%
   wheelbarrow: { cost: { f: 200, w: 200 }, time: 40 },   // palace: villagers +3 carry, +10% speed

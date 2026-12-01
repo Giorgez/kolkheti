@@ -55,8 +55,11 @@ ok(g.cmdMoveDeco(B, deco.id, s5[0], s5[1]).err === 'badPlace', "cannot move some
 // team: explored maps are merged
 A.explored = new Uint8Array(W * H); B.explored = new Uint8Array(W * H); A.explored[100] = 1; B.explored[200] = 1;
 for (const p of [A, B]) { const tc = g.townHall(p); place(p, 'palace', ...free(tc.x, tc.y, 3, 8)); }
+A.tech.push('mapshare'); // 2.2.1: only A has the palace research
 g.cmdInvite(A, B.name); const r = g.cmdTeamAccept(B);
-ok(r && r.ack === 'team' && A.explored[200] === 1 && B.explored[100] === 1 && A.exDirty && B.exDirty, 'joining a team shares the explored map both ways');
+ok(r && r.ack === 'team' && A.explored[200] === 1 && A.exDirty, 'with „რუკების გაცვლა“ you get your teammates\' explored map');
+ok(B.explored[100] !== 1, 'without the research a teammate does not');
+B.tech.push('mapshare'); g.shareExplored(g.teams.get(B.team)); ok(B.explored[100] === 1, 'researching it later fills the map in');
 
 // worker-full message names the building
 const farm = place(A, 'farm', ...free(tcA.x, tcA.y, 3, 24));

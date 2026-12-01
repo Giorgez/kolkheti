@@ -1611,9 +1611,10 @@ export class Game {
     return { ack: 'invite' };
   }
   shareExplored(t) { // 2.2: teammates see every place any of them has explored
+    if (!t) return; // 2.2.1: only players with the palace research „რუკების გაცვლა“ (mapshare) get their teammates' explored map
     const ms = t.members.map(id => this.players.get(id)).filter(Boolean), all = new Uint8Array(W * H);
     for (const m of ms) if (m.explored) for (let i = 0; i < all.length; i++) if (m.explored[i]) all[i] = 1;
-    for (const m of ms) { m.explored = all.slice(); m.exDirty = true; }
+    for (const m of ms) if (m.tech.includes('mapshare')) { m.explored = all.slice(); m.exDirty = true; }
   }
   cmdTeamAccept(p) {
     if (!this.hasDone(p, 'palace')) return { err: 'needPalace' };
@@ -2164,6 +2165,7 @@ export class Game {
           const it = b.q.shift();
           p.researching = (p.researching || []).filter(t => t !== it.tech);
           if (!p.tech.includes(it.tech)) p.tech.push(it.tech);
+          if (it.tech === 'mapshare' && p.team) this.shareExplored(this.teams.get(p.team));
           p.mods = this.modsOf(p);
           p.notifyTech = it.tech;
         } else if (b.q[0].t <= 0) {

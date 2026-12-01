@@ -627,3 +627,6 @@ body.touch #queen-name { bottom: auto; top: 54px; }
 body.touch #queen-name { left: 0; right: auto; top: 54px; bottom: auto; }
 body.touch #queen-name { display: none; }
 .burnline { color: #c8463a; font-weight: 700; margin: 4px 0; } .burnline small { display: block; font-weight: 500; color: #8a4a3a; }
+
+/* 2.2.1: with the bottom panel closed, the unit buttons and the queen go down too */
+body.panel-hidden:not(.touch) #idlebar { bottom: 36px; } body.panel-hidden:not(.touch) #queen { bottom: 60px; }
