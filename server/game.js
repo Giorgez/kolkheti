@@ -177,6 +177,14 @@ export class Game {
     Object.defineProperty(p, 'acc', { value: acc, enumerable: false, configurable: true });
     return p;
   }
+  static guardRes(p) { // 2.2.2: a resource can never become NaN/Infinity (it used to stick forever and block building); the first bad write is logged with its source
+    const r = p.res, v = {};
+    for (const k of ['f', 'w', 'g', 's']) {
+      v[k] = Number.isFinite(+r[k]) ? +r[k] : 0;
+      Object.defineProperty(r, k, { get: () => v[k], set: (x) => { if (Number.isFinite(x)) v[k] = x; else if (!Game._resLog || Game._resLog < 20) { Game._resLog = (Game._resLog || 0) + 1; console.warn(`[res] ${p.name}: bad ${k} = ${x}`, new Error().stack.split('\n').slice(2, 6).join(' | ')); } }, enumerable: true, configurable: true });
+    }
+    Object.defineProperty(r, '__g', { value: 1, enumerable: false });
+  }
   static notifyQueue(p) { // 2.2: several messages in one moment are no longer lost — each is sent in turn
     if (Object.getOwnPropertyDescriptor(p, 'notify')?.get) return;
     const q = []; delete p.notify;
@@ -2058,6 +2066,7 @@ export class Game {
     this.auraTick();
     this.capitalTick(now);
     this.fireTick();
+    for (const p of this.players.values()) if (!p.sys && p.res && !p.res.__g) Game.guardRes(p);
     this.ranchTick(); this.campTick(now);
     this.weatherTick(now);
     this.idleTick();
