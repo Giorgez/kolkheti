@@ -2006,6 +2006,7 @@ export class Game {
   }
 
   damage(att, target, amount, attackerOwner) {
+    if (!Number.isFinite(amount) || amount <= 0) return; // 2.3: a bad number must never reach health (it used to spread to resources via repairs)
     // 2.1 (#10): boss armies may burn town halls too
     const tp = this.players.get(target.owner);
     if (target.owner === BOSS && attackerOwner > 0) { const ap = this.players.get(attackerOwner); this.evScore(ap, Math.ceil(Math.min(amount, Math.max(0, target.hp)))); }
@@ -2523,7 +2524,7 @@ export class Game {
           if (u.cd <= 0) {
             u.cd = def.cd;
             const a = (def.atk + (MILITARY.has(u.type) && u.type !== 'ram' ? p.mods.atk : 0)) * (MILITARY.has(u.type) ? this.puMul(p, 'combat') : 1);
-            let dmg = t.k === 'b' ? a * (def.wallBvs && BUILDINGS[t.type].wall ? def.wallBvs : def.bvs) : a;
+            let dmg = t.k === 'b' ? a * (def.wallBvs && BUILDINGS[t.type].wall ? def.wallBvs : (def.bvs ?? 0.5)) : a; // 2.3: units without a building value (wolves, bears...) no longer deal NaN damage
             if (t.k === 'b' && def.cls === 'arch' && p.mods.burn && BUILDINGS[t.type].wood && !t.stone) dmg *= RULES.burnMul; // fire arrows vs wood
             if (def.rock) { // catapult: a stone that lands on an area (can't hit what is too close)
               if (d < def.minRange) { u.cd = 0.5; break; }
@@ -2790,6 +2791,7 @@ export class Game {
       Game.notifyQueue(p); this.players.set(p.id, p); this.tokens.set(p.token, p.id);
     }
     for (const e of s.ents) {
+      if (!Number.isFinite(e.hp)) e.hp = ((e.k === 'b' ? (BUILDINGS[e.type] || {}).hp : (UNITS[e.type] || {}).hp) || 100) * 0.5; // 2.3: repair health broken by the old NaN-damage bug
       if (e.owner === BOSS) continue; // boss armies don't survive a restart
       if (e.k === 'b') for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) { this.occ[y * W + x] = e.id; if (BUILDINGS[e.type].gate) this.gateOwner[y * W + x] = e.owner; }
       e.path = null; e.inQ = false;

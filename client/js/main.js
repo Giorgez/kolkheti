@@ -963,7 +963,7 @@ function openRewards() {
   }
   box.innerHTML = `<div class="rw-card"><h3>⭐ ${KA.lvl.title}</h3><div class="rw-me">${t('lvl.me', { n: L, x: xp })}</div>
     <div class="rw-how">${t('lvl.how', { a: BAL.xp.tcKill, b: BAL.xp.survive, c: BAL.xp.unit })}</div>
-    <div class="rw-list">${rows.slice(0, 2).join('')}<div class="rw-more">${rows.slice(2).join('')}<div class="rw-soon">${KA.lvl.soon}</div></div></div>
+    <div class="rw-list">${rows.slice(0, 2).join('')}<div class="rw-soon">🔒 ${KA.lvl.soon}</div><div class="rw-more">${rows.slice(2).join('')}</div></div>
     <small class="muted">${S.wipeAt ? KA.lvl.resetNote : KA.lvl.keepNote}</small></div>`;
 }
 function bannerPopup() { // 2.3 (C5): clicking a banner shows its text (plain text, never HTML)
@@ -1080,7 +1080,7 @@ function updatePanel(force) {
     if (S.bpage === 'market') { const bk = btn(`◂ ${KA.back}`, null, '', () => { S.bpage = null; S.build = null; updatePanel(true); }); bk.classList.add('pagebtn'); marketPage(btn, act); }
     for (const t of page) {
       if (BUILDINGS[t].lvl && S.match) continue; // level rewards: public servers only
-      if (BUILDINGS[t].lvl && myLevel() < BUILDINGS[t].lvl) { const lb = btn(`🔒 ${KA.blds[t]}`, icon(t), t('lvl.need', { n: BUILDINGS[t].lvl }), () => openRewards(), KA.desc[t]); lb.classList.add('locked'); continue; }
+      if (BUILDINGS[t].lvl && myLevel() < BUILDINGS[t].lvl) { const lb = btn(`🔒 ${KA.blds[t]}`, icon(t), KA.lvl.need.replace('{n}', BUILDINGS[t].lvl), () => openRewards(), KA.desc[t]); lb.classList.add('locked'); continue; } // (t is the building type here, not the text helper)
       const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.moveDeco = 0; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
       if (S.build === t) b.classList.add('active');
     }
