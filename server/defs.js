@@ -7,7 +7,7 @@ export { BAL, xpForLevel, levelOf } from './balance.js';
 export const UNITS = {
   villager: { cls: 'civ', hp: 25, atk: 3, range: 0.9, cd: 1.5, speed: 1.7, sight: 5, cost: { f: 50 }, time: 12, bvs: 1, bonus: { animal: 3 } },
   swordsman: { cls: 'inf', hp: 60, atk: 8, range: 0.9, cd: 1.4, speed: 1.5, sight: 6, cost: { f: 60, g: 20 }, time: 16, bvs: 1.3 },
-  archer: { cls: 'arch', hp: 35, atk: 5, range: 5, cd: 1.8, speed: 1.6, sight: 7, cost: { w: 25, g: 45 }, time: 16, bvs: 0.3 },
+  archer: { cls: 'arch', hp: 38, atk: 6, range: 5, cd: 1.8, speed: 1.6, sight: 7, cost: { w: 25, g: 45 }, time: 16, bvs: 0.3 },
   horseman: { cls: 'cav', hp: 90, atk: 7, range: 0.9, cd: 1.6, speed: 2.5, sight: 7, cost: { f: 80, g: 40 }, time: 20, bvs: 1, bonus: { arch: 4 } },
   nun: { cls: 'civ', hp: 30, atk: 0, range: 3.5, cd: 1, speed: 1.5, sight: 7, cost: { f: 40, g: 60 }, time: 18, bvs: 0, heal: 3, healB: 8 },
   priest: { cls: 'civ', hp: 35, atk: 0, range: 0, cd: 1, speed: 1.4, sight: 6, cost: { f: 60, g: 90 }, time: 25, bvs: 0, aura: 6 },

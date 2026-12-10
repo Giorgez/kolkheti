@@ -3,6 +3,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { Game, ACCOUNT_FIELDS } from './game.js';
@@ -20,7 +21,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '2.6.0';
+const VERSION = '2.6.1';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -185,12 +186,12 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p.startsWith('/api/')) return void httpApi(p, url, req, res).catch(e => { console.error(e); res.writeHead(500); res.end(); });
-  if (p === '/texts.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(TEXTS.liveKa())); }
+  if (p === '/texts.json') return sendText(req, res, 'application/json', JSON.stringify(TEXTS.liveKa()), 'no-cache');
   if (p === '/status') return json(res, { players: ACC.size, online: [...clients].filter(c => c.acc).length, worlds: worldList(), entities: WORLDS.reduce((n, W) => n + W.game.ents.size, 0), wipeAt: WORLDS[0].game.wipeAt, version: VERSION, gid: GOOGLE_CLIENT_ID, ad: SETTINGS.adClient ? { c: SETTINGS.adClient, t: SETTINGS.adTest ? 1 : 0 } : null, node: process.version, wss: wssPort, matches: MATCHES.running(), admin: !!ADMIN, mem: Math.round(process.memoryUsage().rss / 1048576), tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax) });
   if (p === '/map.json') {
     use(WORLDS[0]);
     if (!mapCache || mapCache.seed !== game.seed) mapCache = { seed: game.seed, body: JSON.stringify({ W, H, map: Buffer.from(game.tiles).toString('base64'), cities: CITIES, regions: REGIONS }) };
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }); return res.end(mapCache.body);
+    return sendText(req, res, 'application/json', mapCache.body, 'max-age=60');
   }
   if (p === '/audio/index.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); return res.end(JSON.stringify(SOUNDS.index())); } // own recordings, slot → [[url, volume]]
   if (p === '/admin/sound' && req.method === 'POST') return void soundUpload(url, req, res);
@@ -213,10 +214,24 @@ const server = http.createServer((req, res) => {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file);
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': /\.(mp3|wav|ogg|m4a)$/.test(ext) ? 'max-age=3600' : 'no-cache' });
-    res.end(data);
+    if (/\.(mp3|wav|ogg|m4a|png|jpg|jpeg|ico|woff2?)$/.test(ext)) { res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'max-age=3600' }); return res.end(data); }
+    sendText(req, res, MIME[ext] || 'application/octet-stream', data, 'no-cache');
   });
 });
+
+// 2.6: gzip + ETag for text files (the client scripts were sent raw: ~600 KB per first visit). Compressed copies are cached per content hash.
+const GZ = new Map();
+function sendText(req, res, type, data, cache) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  const tag = '"' + crypto.createHash('md5').update(buf).digest('hex').slice(0, 16) + '"';
+  const h = { 'Content-Type': type, 'Cache-Control': cache, ETag: tag, Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === tag) { res.writeHead(304, h); return res.end(); }
+  if (buf.length > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    let z = GZ.get(tag); if (!z) { z = zlib.gzipSync(buf, { level: 9 }); if (GZ.size > 200) GZ.clear(); GZ.set(tag, z); }
+    res.writeHead(200, { ...h, 'Content-Encoding': 'gzip', 'Content-Length': z.length }); return res.end(z);
+  }
+  res.writeHead(200, { ...h, 'Content-Length': buf.length }); res.end(buf);
+}
 function json(res, o) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); }
 
 // ---------- WebSocket ----------

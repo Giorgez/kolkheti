@@ -583,6 +583,9 @@ export class Renderer {
         const cs = this.corners(x, y, s, 0.1);
         this.box(g, x + 0.2, y + 0.2, 1.05, 0, 20, '#9a6a3a', '#8a5a2e', '#6e4622', 'wood'); // small barn in the back corner
         this.pyramid(g, x + 0.2, y + 0.2, 1.05, 0, 20, 12, '#a3261b', '#7a1e16');
+        { const [dx, dy] = this.facePt(x + 0.2, y + 0.2, 1.05, 0, 'R', 0.5); g.fillStyle = '#3a2416'; g.fillRect(dx - 4, dy - 11, 8, 11); g.strokeStyle = '#e8dcc0'; g.lineWidth = 1; g.beginPath(); g.moveTo(dx - 4, dy - 11); g.lineTo(dx + 4, dy); g.moveTo(dx + 4, dy - 11); g.lineTo(dx - 4, dy); g.strokeRect(dx - 4, dy - 11, 8, 11); g.stroke(); } // barn door with a white X
+        { const [fx0, fy0] = P(x + 0.6, y + 1.9), [fx1, fy1] = P(x + 1.0, y + 1.7); g.fillStyle = '#6a4a2a'; g.beginPath(); g.moveTo(fx0 - 8, fy0); g.lineTo(fx1 + 8, fy1); g.lineTo(fx1 + 8, fy1 - 4); g.lineTo(fx0 - 8, fy0 - 4); g.closePath(); g.fill(); g.fillStyle = '#4a86b8'; g.beginPath(); g.moveTo(fx0 - 6, fy0 - 3); g.lineTo(fx1 + 6, fy1 - 3); g.lineTo(fx1 + 6, fy1 - 4); g.lineTo(fx0 - 6, fy0 - 4); g.closePath(); g.fill(); } // water trough
+        { const [rx0, ry0] = P(x + 1.0, y + 0.5); g.fillStyle = '#d8b850'; g.beginPath(); g.ellipse(rx0, ry0 - 4, 6, 5, 0, 0, 7); g.fill(); g.strokeStyle = '#a88a30'; g.lineWidth = 1; g.beginPath(); g.ellipse(rx0, ry0 - 4, 3.4, 2.8, 0, 0, 7); g.stroke(); } // round hay bale
         g.fillStyle = 'rgba(214,190,110,0.55)'; for (let k = 0; k < 5; k++) { const [hx, hy] = P(x + 1.5 + hash(k, b.id) * 1.2, y + 1.5 + hash(b.id, k) * 1.2); g.beginPath(); g.ellipse(hx, hy, 4, 2, 0, 0, 7); g.fill(); } // hay
         g.strokeStyle = '#7a5230'; g.lineWidth = 2;
         for (let k = 0; k < 4; k++) { const a = cs[k], b2 = cs[(k + 1) % 4]; for (const hh of [5, 10]) { g.beginPath(); g.moveTo(a[0], a[1] - hh); g.lineTo(b2[0], b2[1] - hh); g.stroke(); } g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0], a[1] - 12); g.stroke(); }
@@ -753,6 +756,8 @@ export class Renderer {
         for (const [ox, oy, c1, c2] of [[16, 4, '#e8c43a', '#b8902a'], [-16, 8, '#b4b0a8', '#8a867e']]) { g.fillStyle = c2; g.beginPath(); g.ellipse(ex + ox, ey + oy, 7, 3.5, 0, Math.PI, 0); g.fill(); g.fillStyle = c1; for (let k = 0; k < 5; k++) { g.beginPath(); g.arc(ex + ox - 4 + k * 2, ey + oy - 2 - (k % 2) * 2, 1.6, 0, 7); g.fill(); } }
         g.fillStyle = '#5a3a1e'; g.fillRect(ex - 13, ey - 20, 2, 20); // lantern post
         if (this._anch) this._anch.push({ k: 'mine', x: ex, y: ey }); else { const [kx, ky] = [ex + 10, ey + 10]; g.fillStyle = '#5a4030'; g.fillRect(kx - 6, ky - 7, 12, 6); }
+        g.strokeStyle = '#e8c43a'; g.lineWidth = 1.6; for (const [ax, ay, bx, by] of [[-16, -22, -8, -30], [6, -34, 14, -28], [-2, -14, 6, -18]]) { g.beginPath(); g.moveTo(cx + ax, cy + ay); g.lineTo(cx + bx, cy + by); g.stroke(); } // gold veins in the rock
+        g.fillStyle = 'rgba(255,190,80,0.35)'; g.beginPath(); g.arc(ex - 12, ey - 20, 5, 0, 7); g.fill(); g.fillStyle = '#ffd070'; g.beginPath(); g.arc(ex - 12, ey - 20, 2, 0, 7); g.fill(); // lantern glow
         this.flag(g, cx - 6, cy - 48, 16, color);
         break;
       }

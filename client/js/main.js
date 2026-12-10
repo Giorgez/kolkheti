@@ -1837,7 +1837,7 @@ function loginTexts() {
   $('tips').textContent = KA.tips;
   $('hero-badge').textContent = KA.home.badge; $('hero-h').innerHTML = KA.home.h; $('hero-p').textContent = KA.home.p;
   $('hero-feat').innerHTML = KA.home.feat.map(([i, h, d]) => `<li><span>${i}</span><div><b>${h}</b><small>${d}</small></div></li>`).join('');
-  $('hero-stats').innerHTML = `<div><b id="hs-online">–</b><small>${KA.home.stat.online}</small></div><div><b>0 ₾</b><small>${KA.home.stat.free}</small></div><div><b>⚡</b><small>${KA.home.stat.nodl}</small></div>`;
+  $('hero-stats').innerHTML = `<div><b id="hs-online">${window.__online ?? '–'}</b><small>${KA.home.stat.online}</small></div><div><b>0 ₾</b><small>${KA.home.stat.free}</small></div><div><b>⚡</b><small>${KA.home.stat.nodl}</small></div>`;
   $('other').textContent = KA.g.other; if (S.token && S.name) $('continue').textContent = `${KA.continueAs} ${S.name}`;
 }
 function initLogin() {
@@ -1861,7 +1861,7 @@ function initLogin() {
     const w = h[0];
     $('hof').innerHTML = `<h3>${ico('trophy')} ${KA.hof}</h3>` + (w && w.ranking.length ? '<ol>' + w.ranking.slice(0, 5).map(r => `<li><i style="background:${r.color}"></i>${esc(r.name)} <small>${r.glory} ${KA.glory}</small></li>`).join('') + '</ol>' : `<p>${KA.noHof}</p>`);
   }).catch(() => { });
-  fetch('/status').then(r => r.json()).then(st => { $('server-info').innerHTML = `${KA.onlineNow}: <b>${st.online}</b> · v${st.version || ''}`; const hs = $('hs-online'); if (hs) hs.textContent = st.online; S.gid = st.gid; S.adc = st.ad; googleButton(); loadAds(); }).catch(() => { });
+  fetch('/status').then(r => r.json()).then(st => { $('server-info').innerHTML = `${KA.onlineNow}: <b>${st.online}</b> · v${st.version || ''}`; window.__online = st.online; const hs = $('hs-online'); if (hs) hs.textContent = st.online; S.gid = st.gid; S.adc = st.ad; googleButton(); loadAds(); }).catch(() => { });
   // background: full map of Georgia with the playable region
   const lm = $('login-map');
   const paintLogin = (data) => {

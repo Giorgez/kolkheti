@@ -673,7 +673,7 @@ body.in-match #lvl-pill { display: none; }
 .login-card { box-shadow: 0 0 0 2px #2b1d12, 0 0 40px rgba(242,199,92,.25), 0 20px 60px rgba(0,0,0,.6); }
 @media (min-width: 1100px) {
   #login-map { left: 30vw; width: 70vw; }
-  .login-wrap { flex-direction: row; align-items: center; justify-content: space-between; padding: 0 3vw; min-height: 100%; box-sizing: border-box; flex-wrap: nowrap; }
+  .login-wrap { flex-direction: row; align-items: center; justify-content: space-between; padding: 70px 3vw 30px; min-height: 100%; box-sizing: border-box; flex-wrap: nowrap; }
   #login-map-label { left: 65vw; }
 }
 @media (max-width: 1099px) {
