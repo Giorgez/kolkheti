@@ -345,6 +345,7 @@ function onSnap(m) {
   if (m.n && m.n.e === 'gotGift') { sfx('chest'); toast(t('th.gotGift', { n: m.n.name, d: KA.blds[m.n.d] || m.n.d }), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'campDown') { sfx('victory'); toast(KA.camp.down, 'big'); }
   if (m.n && m.n.e === 'needRanch') toast(KA.err.needRanch, 'warn');
+  if (m.n && m.n.e === 'ranchFull') toast(KA.err.ranchFull, 'warn');
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
   if (m.n && m.n.e === 'coins') { sfx('coins'); toast(KA.coin.got.replace('{n}', m.n.n) + (KA.coin.why[m.n.why] ? ' — ' + KA.coin.why[m.n.why] : ''), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'suggOk') { sfx('victory'); toast(KA.sugg.ok, 'big'); $('btn-gift').classList.add('hot'); }
@@ -494,7 +495,8 @@ addEventListener('keydown', e => {
   else if (/^Digit[1-9]$/.test(e.code) && S.groups[+e.code[5]] && S.groups[+e.code[5]].length) recallGroup(+e.code[5]);
   else if (e.code === 'KeyR') rotateView(e.shiftKey ? -1 : 1);
   else if (e.code === 'KeyM') openGeorgia();
-  else if (e.key === 'Delete') { for (const id of S.sel) send({ t: 'del', id }); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); // 2.3 (A2): Mac keyboards send Backspace for delete (text boxes return above)
+    for (const id of S.sel) send({ t: 'del', id }); }
   else if (/^[1-9]$/.test(e.key)) { const b = $('actions').querySelectorAll('button[data-hot]')[+e.key - 1]; if (b) b.click(); }
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -1096,6 +1098,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt
 const iconCache = new Map();
 function icon(type) {
   if (iconCache.has(type)) return iconCache.get(type);
+  if (type === 'moat') { const u = art('moat'); iconCache.set(type, u); return u; } // 2.3 (A3): a tile has no building sprite, so use its drawn icon
   const c = document.createElement('canvas'); c.width = c.height = 96;
   const g = c.getContext('2d');
   const savedR = VIEW.r; VIEW.r = 0;
@@ -1971,6 +1974,10 @@ function draw(now) {
     const pts = [iso(t.x, t.y), iso(t.x + s, t.y), iso(t.x + s, t.y + s), iso(t.x, t.y + s)];
     g.fillStyle = t.ok ? 'rgba(80,255,80,0.35)' : 'rgba(255,60,60,0.4)';
     g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill();
+  }
+  if (!far) { // 2.3: animated moat water
+    const mx0 = Math.max(0, Math.floor(tx0)), my0 = Math.max(0, Math.floor(ty0)), mx1 = Math.min(S.W - 1, Math.ceil(tx1)), my1 = Math.min(S.H - 1, Math.ceil(ty1));
+    for (let y = my0; y <= my1; y++) for (let x = mx0; x <= mx1; x++) if (S.tiles[y * S.W + x] === T.MOAT && (!S.explored || S.explored[y * S.W + x])) R.drawMoatAnim(g, x, y);
   }
   // collect objects
   const objs = [];

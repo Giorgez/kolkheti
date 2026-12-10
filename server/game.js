@@ -3,13 +3,13 @@ import { W, H, T, PASSABLE, NAV, SPEED, RES_OF, CITIES, REGIONS, MAP_VERSION, ge
 import { findPath, stats as pathStats } from './pathfind.js';
 import { KINDS, NAME_COLORS, Shop } from './shop.js';
 import { Loot } from './loot.js';
-import { FLOWERS } from './defs.js';
+import { FLOWERS, BAL, xpForLevel, levelOf } from './defs.js';
 import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, DECOS, RULES, COLORS, TECHS, TECH_LIST, TECH_AT, techMods, WILD, MILITARY_TYPES, CARDS, CARD_LIST, RARITY_WEIGHT, BOX_REWARDS, MARKET, EVENTS, SHOP, WEATHER, BOSSES, COIN_PACKS, WIPE_COINS } from './defs.js';
 
 const BS = 16;                       // spatial bucket size (tiles)
 const BW = Math.ceil(W / BS), BH = Math.ceil(H / BS);
 const MILITARY = new Set(MILITARY_TYPES);
-export const ACCOUNT_FIELDS = ['name', 'token', 'color', 'baseColor', 'admin', 'gsub', 'banned', 'owned', 'look', 'coins', 'bought', 'shards', 'boxes', 'boxPending', 'boxCount', 'boxDay',
+export const ACCOUNT_FIELDS = ['name', 'token', 'color', 'baseColor', 'admin', 'gsub', 'banned', 'owned', 'look', 'coins', 'bought', 'boxes', 'boxPending', 'boxCount', 'boxDay',
   'pity', 'streak', 'loginDay', 'dated', 'titles', 'vipUntil', 'pass', 'decoTokens', 'decoExtra', 'puStore', 'instant', 'fireworks', 'nameCol', 'townName', 'shopReq', 'bonusBoxes',
   'suggN', 'suggDay', 'prevNames', 'adDay', 'adAt', 'cgWins', 'cgWeek', 'matchId', 'pass_', 'servers'];
 export const NATURE = -1, BANDITS = -2, BOSS = -3, CAPITAL = -4; // system players (CAPITAL: Tbilisi's garrison)
@@ -565,7 +565,7 @@ export class Game {
     return { ack: 'equip' };
   }
   cmdShopReq(p, item) { if (!COIN_PACKS[item]) return { err: 'bad' }; p.shopReq = { item, at: Date.now() }; return { ack: 'shopReq' }; } // a coin pack paid on kisa.ge
-  // buy an item with coins (or shards, when the item has a shard price); arg = a name, text or colour for some items
+  // buy an item with coins; arg = a name, text or colour for some items
   cmdBuy(p, id, arg = '', withShards = false) {
     const it = this.shopItem(id); if (!it || !it.on) return { err: 'bad' };
     const perm = KINDS[it.k].perm;
@@ -574,12 +574,12 @@ export class Game {
     p.bought = p.bought || {};
     if (it.limit && (p.bought[id] || 0) >= it.limit) return { err: 'limit' };
     const price = this.shop.price(it);
-    if (withShards) { if (!it.shards) return { err: 'bad' }; if ((p.shards || 0) < it.shards) return { err: 'noShards' }; }
+    if (withShards) return { err: 'bad' }; // 2.3: ნამსხვრევი removed
     else if ((p.coins || 0) < price) return { err: 'noCoins' };
     const r = this.applyShopItem(p, id, it, String(arg || '')); if (r && r.err) return r; // checked before paying
-    if (withShards) p.shards -= it.shards; else p.coins -= price;
+    p.coins -= price;
     p.bought[id] = (p.bought[id] || 0) + 1; this.shop.sold(id);
-    if (this.loot) this.loot.addLog([p.name, 'buy', id, withShards ? 's' + it.shards : price]);
+    if (this.loot) this.loot.addLog([p.name, 'buy', id, price]);
     return r || { ack: 'bought' };
   }
   applyShopItem(p, id, it, arg) {
@@ -767,12 +767,11 @@ export class Game {
     this.loot.addLog([p.name, 'open', box.t, rewardStr(r)]);
     return { boxResult: { bt: box.t, picked: i, all: box.list.map((x, k) => k === i ? r : x) } };
   }
-  // give one reward; duplicates of owned cosmetics become coins or shards
+  // give one reward; duplicates of owned cosmetics become coins
   applyReward(p, r) {
     const out = { ...r };
     if (r.k === 'res') { const ks = r.r === 'all' ? ['f', 'w', 'g', 's'] : [r.r]; for (const k of ks) if (k in p.res) p.res[k] += r.n; }
     else if (r.k === 'coins') this.addCoins(p, r.n, 'box');
-    else if (r.k === 'shards') p.shards = (p.shards || 0) + r.n;
     else if (r.k === 'villagers' || r.k === 'soldiers') {
       const tc = this.townHall(p);
       if (!tc) { p.res.f += 300; p.res.g += 100; out.k = 'res'; out.r = 'all'; out.n = 100; }
@@ -787,8 +786,7 @@ export class Game {
       if (!it) { this.addCoins(p, this.loot.settings.dupeCoins, 'box'); out.k = 'coins'; out.n = this.loot.settings.dupeCoins; }
       else if ((p.owned || []).includes(r.item)) { // duplicate
         const st = this.loot.settings;
-        if (st.dupe === 'shards') { p.shards = (p.shards || 0) + st.dupeShards; out.dupe = 'shards'; out.n = st.dupeShards; }
-        else { this.addCoins(p, st.dupeCoins, 'box'); out.dupe = 'coins'; out.n = st.dupeCoins; }
+        this.addCoins(p, st.dupeCoins, 'box'); out.dupe = 'coins'; out.n = st.dupeCoins;
       } else { p.owned = p.owned || []; p.owned.push(r.item); }
     }
     return out;
@@ -799,7 +797,7 @@ export class Game {
   gid(p) { return p.team ? 't' + p.team : 'p' + p.id; }
   sightOf(e, p) {
     if (e.k === 'u') return UNITS[e.type].sight + (e.type === 'archer' && p ? p.mods.bowRange : 0);
-    const d = BUILDINGS[e.type]; return d.wall ? 2 : (d.sight || e.size + 4);
+    const d = BUILDINGS[e.type]; if (e.type === 'lighthouse' && e.lit && e.progress >= 1) return BAL.lighthouse.sight; return d.wall ? 2 : (d.sight || e.size + 4);
   }
   circle(r) { // cached list of tile offsets inside radius r
     this._circ = this._circ || new Map(); let c = this._circ.get(r);
@@ -1076,6 +1074,7 @@ export class Game {
   }
 
   onBuilt(b) {
+    b.builtAt = Date.now(); if (b.type === 'lighthouse') b.lit = true;
     if (!BUILDINGS[b.type].tile && !WALLSET.has(b.type)) this.events.push({ e: 'built', x: b.x + b.size / 2, y: b.y + b.size / 2, o: b.owner });
     const p = this.players.get(b.owner);
     const d = BUILDINGS[b.type];
@@ -1099,7 +1098,7 @@ export class Game {
   recalcPop(p) {
     let cap = 0;
     for (const id of this.bset(p)) { const e = this.ents.get(id); if (e && e.progress >= 1) cap += BUILDINGS[e.type].pop || 0; }
-    p.popCap = Math.min((this.opts && this.opts.maxPop) || RULES.maxPop, cap); // custom games set their own unit limit
+    p.popCap = Math.min(((this.opts && this.opts.maxPop) || RULES.maxPop) + ((p.tech || []).includes('fort2') ? BAL.fort.fort2.pop : 0), cap + ((p.tech || []).includes('fort2') ? BAL.fort.fort2.pop : 0)); // custom games set their own unit limit
   }
 
   removeEnt(e, killerOwner = 0, quiet = false) {
@@ -1114,8 +1113,10 @@ export class Game {
       for (let y = e.y; y < e.y + e.size; y++) for (let x = e.x; x < e.x + e.size; x++) if (this.occ[y * W + x] === e.id) { this.occ[y * W + x] = 0; this.gateOwner[y * W + x] = 0; }
       for (const it of e.q) if (it.tech) p.researching = (p.researching || []).filter(t => t !== it.tech);
       p.nb--; if (BUILDINGS[e.type].deco) p.nd = Math.max(0, (p.nd || 0) - 1); this.bset(p).delete(e.id); this.recalcPop(p);
+      if (e.type === 'dragonnest' && e.fly && this.ents.has(e.fly)) this.removeEnt(this.ents.get(e.fly), 0, true);
       if (!quiet) this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2, ko: killerOwner > 0 ? killerOwner : undefined });
     } else {
+      if (e.type === 'dragon') { p.pop++; const nest = this.ents.get(e.nest); if (nest) { nest.fly = 0; nest.cdUntil = Date.now() + BAL.dragon.cooldownSec * 1000; } } // 2.3: back on its nest (or shot down): it rests
       p.pop--; if (killerOwner > 0 && killerOwner !== e.owner) p.lost = (p.lost || 0) + 1;
       this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type, ko: killerOwner > 0 ? killerOwner : undefined });
       if (this.boss && e.owner === BOSS) { this.boss.ids.delete(e.id); if (e.id === this.boss.lord) this.boss.lordDown = killerOwner > 0 ? killerOwner : -1; }
@@ -1138,6 +1139,7 @@ export class Game {
         k.res.g += 100;
         (k.cardOffers = k.cardOffers || []).push(this.rollCards());
         if (this.loot) this.giveBox(k, this.loot.sourceType('tc'), 'tc'); // 2.1: destroying an enemy town gives an Upgrade box
+        this.tcReward(k, p, e); // 2.3: 1 coin + XP, once per town hall, with anti-farm limits
       }
     }
     if (e.k === 'b' && e.type === 'tc') this.countTC(p);
@@ -1454,6 +1456,7 @@ export class Game {
       if (d.premium && !token) return { err: 'needToken' };
       if (!token && !this.hasDone(p, 'market')) return { err: 'needMarket' };
       if ((p.nd || 0) >= RULES.maxDecos + (p.decoExtra || 0)) return { err: 'decoLimit' };
+      if (d.limit && this.countType(p, type) >= d.limit) return { err: 'bannerLimit', n: d.limit };
       if (!this.canPlace(x, y, 1)) return { err: 'badPlace' };
       let near = false;
       for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && Math.hypot(b.x - x, b.y - y) < RULES.buildRadius) { near = true; break; } }
@@ -1464,6 +1467,8 @@ export class Game {
       return { ack: 'build' };
     }
     if (d.line) return this.cmdBuildLine(p, ids, type, [[x, y]]);
+    if (d.lvl && (!this.worldId || (p.lvl || 0) < d.lvl)) return { err: 'needLevel', lvl: d.lvl }; // 2.3: level rewards (public servers)
+    if (d.coast && !this.coastOK(Math.floor(x), Math.floor(y), d.size)) return { err: 'needSea' };
     if (d.mine && !this.rocky(Math.floor(x), Math.floor(y), d.size)) return { err: 'needRock' };
     const units = this.ownUnits(p, ids).filter(u => u.type === 'villager');
     if (!units.length) return { err: 'needVillager' };
@@ -1481,7 +1486,7 @@ export class Game {
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
     if (d.shore && !this.onShore(x, y, d.size)) return { err: 'needShore' };
     if (!units.some(u => this.canReach(u, x, y, d.size))) return { err: 'noPath' }; // only when it can't be reached at all (another island)
-    if (p.nb - (p.nd || 0) >= ((this.opts && this.opts.maxBld) || RULES.maxBuildings)) return { err: 'bldLimit' };
+    if (p.nb - (p.nd || 0) >= this.maxBld(p)) return { err: 'bldLimit' };
     const free = p.freeBuilds > 0 && !d.wall && !d.small;
     if (!free && !this.canAfford(p, d.cost)) return { err: 'noRes' };
     if (free) p.freeBuilds--;
@@ -1506,7 +1511,7 @@ export class Game {
       if (Math.abs(x - fx) > RULES.maxWallLine || Math.abs(y - fy) > RULES.maxWallLine) continue;
       if (!this.canPlaceType(type, x, y)) continue;
       if (!this.canAfford(p, d.cost)) { poor = true; break; }
-      if (p.nb - (p.nd || 0) >= ((this.opts && this.opts.maxBld) || RULES.maxBuildings)) break;
+      if (p.nb - (p.nd || 0) >= this.maxBld(p)) break;
       placed.push(this.placeAt(p, type, x, y));
     }
     if (!placed.length) return { err: poor ? 'noRes' : 'badPlace' };
@@ -1768,9 +1773,107 @@ export class Game {
 
   cmdStop(p, ids) { for (const u of this.ownUnits(p, ids)) { u.st = ST.idle; u.path = null; u.task = null; u.target = 0; u.amove = null; } }
 
+  maxBld(p) { return ((this.opts && this.opts.maxBld) || RULES.maxBuildings) + ((p.tech || []).includes('fort1') ? BAL.fort.fort1.bld : 0); }
+  // ---------- 2.3 XP and levels ----------
+  addXP(p, n, why) {
+    if (!p || p.sys || !this.worldId || !(n > 0)) return; // public servers only
+    p.xp = (p.xp || 0) + n; const L = levelOf(p.xp);
+    if (L > (p.lvl || 0)) { p.lvl = L; p.notify = { e: 'levelUp', lvl: L }; this.events.push({ e: 'lvlup', o: p.id }); }
+    p.xpGain = (p.xpGain || 0) + n; p.xpWhy = why;
+  }
+  surviveTick(now) { // an attack is over (quiet for a while) and the town hall still stands → XP
+    const X = BAL.xp;
+    for (const p of this.players.values()) {
+      const a = p.atkRec; if (!a || now - a.last < X.surviveQuietSec * 1000) continue;
+      p.atkRec = null;
+      if (a.dmg >= X.surviveMinDmg && !p.defeated && this.townHall(p) && now - (p.surviveAt || 0) > X.surviveCooldownMin * 60e3) { p.surviveAt = now; this.addXP(p, X.survive, 'survive'); p.notify = { e: 'survived', xp: X.survive }; }
+    }
+  }
+  tcReward(k, victim, e) {
+    if (!k || k.sys || !victim || victim.sys || k.id === victim.id || this.allies(k.id, victim.id) || !this.worldId || e.progress < 1) return;
+    const C = BAL.tcCoin, now = Date.now(), day = new Date(now + 4 * 3600e3).toISOString().slice(0, 10);
+    if (e.builtAt && now - e.builtAt < C.minAgeMin * 60e3) return; // a freshly built hall pays nothing (no farming)
+    k.tcPair = k.tcPair || {}; if (now - (k.tcPair[victim.id] || 0) < C.perPairHours * 3600e3) return;
+    if (k.tcCoinDay !== day) { k.tcCoinDay = day; k.tcCoinN = 0; } if (k.tcCoinN >= C.perDay) return;
+    k.tcPair[victim.id] = now; k.tcCoinN++;
+    this.addCoins(k, C.coins, 'tc'); this.addXP(k, BAL.xp.tcKill, 'tc');
+    k.notify = { e: 'tcReward', coins: C.coins, xp: BAL.xp.tcKill, name: victim.name };
+  }
+  // ---------- 2.3 lighthouse (LVL 1) ----------
+  coastOK(x, y, size) { for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) { if (xx >= x && xx < x + size && yy >= y && yy < y + size) continue; if (xx >= 0 && yy >= 0 && xx < W && yy < H && this.tiles[yy * W + xx] === T.SEA) return true; } return false; }
+  lighthouseTick() {
+    const L = BAL.lighthouse;
+    for (const b of this.ents.values()) {
+      if (b.k !== 'b' || b.type !== 'lighthouse' || !b.lit || b.progress < 1) continue;
+      const p = this.players.get(b.owner); if (!p || !p.online) continue;
+      p.lhSec = (p.lhSec || 0) + 1;
+      if (p.lhSec > L.freeMin * 60) { const c = L.goldPerMin / 60; if (p.res.g < c) { b.lit = false; p.notify = { e: 'lhOut' }; } else p.res.g -= c; }
+    }
+  }
+  cmdLight(p, id, on) { const b = this.ents.get(+id); if (!b || b.owner !== p.id || b.type !== 'lighthouse') return { err: 'bad' }; b.lit = !!on; return { ack: on ? 'lhOn' : 'lhOff' }; }
+  // ---------- 2.3 dragon (LVL 2) ----------
+  cmdDragon(p, id, act) {
+    const b = this.ents.get(+id), D = BAL.dragon;
+    if (!b || b.owner !== p.id || b.type !== 'dragonnest' || b.progress < 1) return { err: 'bad' };
+    const u = b.fly && this.ents.get(b.fly);
+    if (act === 'back') { if (u) u.home = true; return { ack: 'dragonBack' }; }
+    if (u) return { err: 'dragonOut' };
+    if (Date.now() < (b.cdUntil || 0)) return { err: 'dragonRest' };
+    const paid = (p.dragonUses || 0) >= D.freeUses;
+    if (paid && !this.canAfford(p, D.useCost)) return { err: 'noRes' };
+    if (paid) this.pay(p, D.useCost);
+    p.dragonUses = (p.dragonUses || 0) + 1;
+    const d = this.createUnit(p, 'dragon', b.x + b.size / 2, b.y + b.size / 2);
+    d.nest = b.id; d.flyEnd = this.time + D.flySec; d.st = ST.idle; b.fly = d.id; p.pop--; // the dragon does not take a population place
+    this.events.push({ e: 'dragonUp', x: d.x, y: d.y, o: p.id });
+    return { ack: 'dragonFly' };
+  }
+  dragonStep(u, dt) {
+    const D = BAL.dragon, p = this.players.get(u.owner), nest = this.ents.get(u.nest);
+    u.cd = Math.max(0, u.cd - dt); u.moving = false;
+    const go = (tx, ty, stop) => { const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy); if (d <= stop + 0.05) return true; const m = Math.min(d - stop, D.speed * dt); u.x += dx / d * m; u.y += dy / d * m; u.x = Math.max(0, Math.min(W - 0.01, u.x)); u.y = Math.max(0, Math.min(H - 0.01, u.y)); u.face = dx > 0 ? 1 : -1; u.moving = true; this.rebucket(u); return false; };
+    if (!nest || this.time >= u.flyEnd) u.home = true;
+    if (u.home) {
+      if (!nest) { this.removeEnt(u, 0, true); return; }
+      if (go(nest.x + nest.size / 2, nest.y + nest.size / 2, 0.3)) this.removeEnt(u, 0, true); // landed: removeEnt starts the rest
+      return;
+    }
+    const t = u.target && this.ents.get(u.target);
+    if (t && (u.st === ST.attack) && (t.owner === NATURE || this.hostile(u.owner, t.owner))) {
+      const tx = t.k === 'b' ? t.x + t.size / 2 : t.x, ty = t.k === 'b' ? t.y + t.size / 2 : t.y;
+      if (go(tx, ty, D.breathRange - 0.4) && u.cd <= 0) {
+        u.cd = D.breathEvery; u.working = true;
+        this.events.push({ e: 'fire', x: tx, y: ty }); this.events.push({ e: 'breath', x: u.x, y: u.y, tx, ty });
+        this.query(tx - D.breathRadius - 2, ty - D.breathRadius - 2, tx + D.breathRadius + 2, ty + D.breathRadius + 2, (e) => {
+          if (e === u || !this.ents.has(e.id) || e.owner === u.owner || (e.owner !== NATURE && !this.hostile(u.owner, e.owner))) return;
+          const ex = e.k === 'b' ? e.x + e.size / 2 : e.x, ey = e.k === 'b' ? e.y + e.size / 2 : e.y;
+          if (Math.hypot(ex - tx, ey - ty) > D.breathRadius + (e.k === 'b' ? e.size / 2 : 0)) return;
+          const full = e.k === 'b' ? BUILDINGS[e.type].hp : UNITS[e.type].hp;
+          this.damage(u, e, full * (e.k === 'b' ? D.bldDmg : D.unitDmg), u.owner);
+        });
+      }
+      return;
+    }
+    if (u.st === ST.attack) u.st = ST.idle;
+    if (u.dest && u.st === ST.move) { if (go(u.dest[0], u.dest[1], 0.1)) { u.st = ST.idle; u.dest = null; } }
+  }
+  cmdBanner(p, id, text) { // 2.3 (C5): text on a banner; plain text only, anyone can read it
+    const b = this.ents.get(+id);
+    if (!b || b.owner !== p.id || b.type !== 'banner') return { err: 'bad' };
+    b.label = String(text || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, BAL.banner.maxLen);
+    return { ack: 'banner' };
+  }
+  cmdDelTile(p, x, y) { // 2.3 (A3): remove one of your moat tiles (no refund, like other buildings)
+    x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return { err: 'bad' };
+    const i = y * W + x;
+    if (this.tiles[i] !== T.MOAT || this.moatOwner[i] !== p.id) return { err: 'bad' };
+    for (const e of this.ents.values()) if (e.k === 'u' && UNITS[e.type].naval && Math.floor(e.x) === x && Math.floor(e.y) === y) return { err: 'boatHere' };
+    this.tiles[i] = T.GRASS; this.moatOwner[i] = 0; this.res[i] = 0; this.tileChanges.push([i, T.GRASS]); this.walkCache.clear();
+    return { ack: 'del' };
+  }
   cmdDelete(p, id) {
     const e = this.ents.get(id);
-    if (e && e.owner === p.id) this.removeEnt(e);
+    if (e && (e.owner === p.id || (p.admin && e.type === 'banner'))) this.removeEnt(e); // 2.3: the admin may remove anyone's banner
   }
 
   canAfford(p, c) { for (const k in c) if ((p.res[k] || 0) < c[k]) return false; return true; }
@@ -1790,7 +1893,7 @@ export class Game {
       const u = this.ents.get(this.pathQueue.shift());
       if (!u) continue;
       u.inQ = false;
-      if (!u.goal) continue;
+      if (!u.goal || UNITS[u.type].fly) continue;
       const [x0, y0, x1, y1, r] = u.goal;
       const sx = Math.floor(u.x), sy = Math.floor(u.y);
       const key = u.goal.join(',') + '|' + (sx >> 2) + ',' + (sy >> 2) + '|' + u.owner + (UNITS[u.type].naval ? 'n' : '');
@@ -1822,7 +1925,7 @@ export class Game {
     if (u.slow) spd *= 0.7;
     if (this.wx.k === 'snow') spd *= RULES.snowSpeed;
     const ti = Math.floor(u.y) * W + Math.floor(u.x), tt = this.tiles[ti];
-    let move = spd * (tt === T.MOAT && this.moatOwner[ti] && this.allies(this.moatOwner[ti], u.owner) ? 1 : SPEED[tt]) * dt; // own and team units use the moat's little bridges
+    let move = spd * (tt === T.MOAT ? (UNITS[u.type].naval ? BAL.moatBoatSpeed : this.moatOwner[ti] && this.allies(this.moatOwner[ti], u.owner) ? 1 : SPEED[tt]) : SPEED[tt]) * dt; // own and team units use the moat's little bridges
     while (move > 0 && u.pi <= u.path.length) {
       let tx, ty;
       if (u.pi < u.path.length) {
@@ -1911,6 +2014,8 @@ export class Game {
       const ap = this.players.get(attackerOwner);
       if (ap && !ap.sys && !this.allies(ap.id, tp.id)) { const n = Date.now(); ap.lastFight = tp.lastFight = n; this.breakTruce(ap); }
     }
+    if (target.k === 'u' && UNITS[target.type].fly && att && att.k === 'u' && UNITS[att.type].range <= 1.2) return; // melee can't reach a dragon in the air
+    if (tp && !tp.sys && attackerOwner && attackerOwner !== NATURE && attackerOwner !== tp.id && !this.allies(attackerOwner, tp.id) && this.worldId) { const now = Date.now(); tp.atkRec = tp.atkRec || { dmg: 0, start: now }; tp.atkRec.dmg += amount; tp.atkRec.last = now; } // 2.3: for 'survived an attack' XP
     if (target.k === 'u') {
       const td = UNITS[target.type];
       if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
@@ -2066,6 +2171,7 @@ export class Game {
     this.auraTick();
     this.capitalTick(now);
     this.fireTick();
+    this.surviveTick(now); this.lighthouseTick();
     for (const p of this.players.values()) if (!p.sys && p.res && !p.res.__g) Game.guardRes(p);
     this.ranchTick(); this.campTick(now);
     this.weatherTick(now);
@@ -2079,7 +2185,8 @@ export class Game {
 
   // keep the land populated with animals and bandit camps, far from towns
   // ---------- 2.1 ფერმა: taming (#26) ----------
-  nearestRanch(p, x, y) { let best = null, bd = 1e9; for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.type === 'ranch' && b.progress >= 1 && (b.pen || 0) < BUILDINGS.ranch.pens) { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } } } return best; }
+  ranchTaken(r) { let n = r.pen || 0; for (const e of this.ents.values()) if (e.k === 'u' && e.task && e.task.rid === r.id && e.task.led) n++; return n; } // pen + animals on their way in
+  nearestRanch(p, x, y, self) { let best = null, bd = 1e9; for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.type === 'ranch' && b.progress >= 1 && this.ranchTaken(b) - (self && self.rid === b.id ? 1 : 0) < BUILDINGS.ranch.pens) { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } } } return best; }
   tameStep(u, task, dt) { // walk to the animal, then lead it home to the farm
     const a = this.ents.get(task.tame), p = this.players.get(u.owner);
     if (!a || a.owner !== NATURE) { u.st = ST.idle; u.task = null; return; }
@@ -2087,10 +2194,13 @@ export class Game {
       if (Math.hypot(a.x - u.x, a.y - u.y) <= RULES.tameR) { task.led = true; a.ledBy = u.id; a.st = ST.idle; a.path = null; u.path = null; }
       else { if (!u.path && !u.inQ) { const ax = Math.floor(a.x), ay = Math.floor(a.y); this.reqPathRect(u, ax, ay, ax, ay, 1); } else if (u.path) this.follow(u, dt); u.repath = (u.repath || 0) + dt; if (u.repath > 2) { u.repath = 0; u.path = null; } return; }
     }
-    const r = this.nearestRanch(p, u.x, u.y);
+    const r = (task.rid && this.ents.get(task.rid) && this.ranchTaken(this.ents.get(task.rid)) <= BUILDINGS.ranch.pens) ? this.ents.get(task.rid) : this.nearestRanch(p, u.x, u.y, task);
     if (!r) { a.ledBy = 0; u.st = ST.idle; u.task = null; p.notify = { e: 'needRanch' }; return; }
+    if (task.rid !== r.id) { task.rid = r.id; u.path = null; } // this animal holds a place in that pen
     const cx = r.x + r.size / 2, cy = r.y + r.size / 2;
-    if (Math.hypot(cx - u.x, cy - u.y) < r.size / 2 + 1.2) { // in the pen
+    const rd = Math.hypot(Math.max(r.x - u.x, 0, u.x - (r.x + r.size)), Math.max(r.y - u.y, 0, u.y - (r.y + r.size)));
+    if (rd < 1.3) { // 2.3 (A1): at the fence on any side, corners included (the old centre-distance check missed corners and stuck)
+      if ((r.pen || 0) >= BUILDINGS.ranch.pens) { a.ledBy = 0; u.st = ST.idle; u.task = null; p.notify = { e: 'ranchFull' }; return; }
       r.pen = (r.pen || 0) + 1; this.removeEnt(a, 0, true); u.st = ST.idle; u.task = null; u.scan = 0;
       this.events.push({ e: 'tamed', x: cx, y: cy, o: u.owner }); return;
     }
@@ -2175,12 +2285,15 @@ export class Game {
           p.researching = (p.researching || []).filter(t => t !== it.tech);
           if (!p.tech.includes(it.tech)) p.tech.push(it.tech);
           if (it.tech === 'mapshare' && p.team) this.shareExplored(this.teams.get(p.team));
+          if (it.tech === 'fort2') this.recalcPop(p);
+          if (it.tech === 'fort3' && p.explored) { p.explored.fill(1); p.exDirty = true; } // რუკის გახსნა
           p.mods = this.modsOf(p);
           p.notifyTech = it.tech;
         } else if (b.q[0].t <= 0) {
           const it = b.q.shift();
           const u = this.spawnUnitNear(b, it.type);
           if (u) p.notifyTrained = it.type;
+          if (u && MILITARY.has(it.type) && !UNITS[it.type].naval) this.addXP(p, BAL.xp.unit, 'unit'); // 2.3 (D10)
         }
       }
     } else {
@@ -2214,6 +2327,7 @@ export class Game {
 
   updateUnit(u, dt) {
     const def = UNITS[u.type];
+    if (def.fly) { this.dragonStep(u, dt); return; } // 2.3: the dragon flies straight over everything
     u.cd = Math.max(0, u.cd - dt);
     u.moving = false;
     const p = this.players.get(u.owner);
@@ -2597,12 +2711,12 @@ export class Game {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
         if (!e.cap && !this.seesBuilding(p, e)) return; // Tbilisi's walls and palace are a landmark everyone sees
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
-          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : BUILDINGS[e.type].workers && e.progress >= 1 ? 110 + (e.mw || 0) : e.type === 'ranch' && e.progress >= 1 ? 110 + (e.pen || 0) : Math.round(e.progress * 100)];
+          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : BUILDINGS[e.type].workers && e.progress >= 1 ? 110 + (e.mw || 0) : e.type === 'ranch' && e.progress >= 1 ? 110 + (e.pen || 0) : e.type === 'lighthouse' && e.progress >= 1 ? 110 + (e.lit ? 1 : 0) : e.type === 'dragonnest' && e.progress >= 1 ? 110 + (e.fly ? 1 : 0) : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
+        if ((e.type === 'sign' || e.type === 'banner') && e.label) { while (rec.length < 12) rec.push(rec.length === 7 ? [] : rec.length === 11 ? '' : 0); rec[11] = e.label; } // label always in slot 11 (2.3: also banners)
         if (e.owner === p.id && e.rep) { while (rec.length < 12) rec.push(rec.length === 11 ? '' : 0); rec.push(UNIT_TYPES.indexOf(e.rep)); }
         if (e.owner === p.id && e.burnT) { while (rec.length < 13) rec.push(rec.length === 11 ? '' : rec.length === 12 ? null : rec.length === 7 ? [] : 0); rec.push(Math.max(1, Math.ceil((RULES.burnMin * 60 - e.burnT) / 60))); } // 2.2: minutes until it collapses
-        if (e.type === 'sign' && e.label) { while (rec.length < 11) rec.push(rec.length === 7 ? [] : 0); rec.push(e.label); }
         out.push(rec);
       }
     });
@@ -2698,7 +2812,7 @@ export class Game {
     this.offers = []; this.market = { ...MARKET.base };
     for (const p of this.players.values()) {
       if (p.sys) { p.pop = 0; this.bset(p).clear(); continue; }
-      Object.assign(p, { res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null, pu: {}, puStore: null, raid: null, festUntil: 0, fairUntil: 0, instant: 0, explored: null, nd: 0, truceUntil: 0, reveals: [], lastFight: 0 }); this.bset(p).clear();
+      Object.assign(p, { xp: 0, lvl: 0, lhSec: 0, dragonUses: 0, atkRec: null, surviveAt: 0, tcPair: {}, res: { ...RULES.startRes }, pop: 0, popCap: 0, nb: 0, kills: 0, glory: 0, defeated: true, home: null, tech: [], researching: [], cards: [], cardOffers: [], mods: techMods([]), tcKills: 0, tcCount: 0, decayAt: 0, freeBuilds: 0, boxPending: null, pu: {}, puStore: null, raid: null, festUntil: 0, fairUntil: 0, instant: 0, explored: null, nd: 0, truceUntil: 0, reveals: [], lastFight: 0 }); this.bset(p).clear();
     }
     return ranking;
   }

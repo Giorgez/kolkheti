@@ -41,7 +41,7 @@ function nextWipe(from = Date.now()) {
   return d.getTime() + add * 86400e3;
 }
 
-import { RULES } from './defs.js';
+import { RULES, BAL, xpForLevel, levelOf } from './defs.js';
 if (process.env.DEV_RICH) RULES.startRes = { f: 9999, w: 9999, g: 9999, s: 9999 }; // testing only
 // admin settings (survive updates): server/data/settings.json, previous version kept as settings.bak.json
 const SETTINGS_FILE = path.join(DATA, 'settings.json');
@@ -90,15 +90,18 @@ try { if (!fs.existsSync(WORLDS[0].file) && fs.existsSync(WORLD_FILE)) fs.rename
 const ACC_FILE = path.join(DATA, 'accounts.json');
 const ACC = new Map(); let nextAcc = 1;
 try { const a = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); nextAcc = a.next || 1; for (const x of a.list) ACC.set(x.id, x); } catch { }
+const migrateShards = (x) => { if (!x || !('shards' in x)) return; const n = Math.max(0, x.shards | 0); if (n) { x.coins = (x.coins || 0) + n * BAL.shardToCoins; console.log(`[2.3] ${x.name}: ${n} shards → ${n * BAL.shardToCoins} coins`); } delete x.shards; }; // ნამსხვრევი removed: owners get coins
+for (const x of ACC.values()) migrateShards(x);
 for (const W of WORLDS) {
   use(W);
   if (fs.existsSync(W.file)) {
     try { game.load(JSON.parse(fs.readFileSync(W.file, 'utf8'))); console.log(W.name, 'loaded:', game.players.size, 'players,', game.ents.size, 'entities'); }
     catch (e) { console.error('could not load', W.name, e); }
   }
-  if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe();
+  { const r = wipeRule(W); if (!r) game.wipeAt = 0; else if (!game.wipeAt || game.wipeAt < Date.now()) game.wipeAt = nextWipe(); } // 2.3: GEO 2 never resets
   if (!game.capital) game.setupCapital(); // Tbilisi, the NPC capital
   game.worldId = W.id;
+  for (const q of game.players.values()) if ('shards' in q) delete q.shards;
 }
 for (const W of WORLDS.slice(1)) for (const k of ['sugg', 'suggId', 'annQueue']) // one ideas box and one announcement queue for all servers
   Object.defineProperty(W.game, k, { get: () => WORLDS[0].game[k], set: (v) => { WORLDS[0].game[k] = v; }, configurable: true });
@@ -135,30 +138,45 @@ function save() {
   const tmp = ACC_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ next: nextAcc, list: [...ACC.values()] })); fs.renameSync(tmp, ACC_FILE);
 }
 
-function doWipe() {
-  for (const W of WORLDS) {
-    use(W);
-    const capHolder = game.capital && game.capital.holder;
-    const ranking = game.wipe();
-    game.setWeather('clear', 0); game.weatherNews = null; // a new week starts under a clear sky
-    let hof = [];
-    try { hof = JSON.parse(fs.readFileSync(W.hof, 'utf8')); } catch { }
-    hof.unshift({ endedAt: Date.now(), ranking });
-    fs.writeFileSync(W.hof, JSON.stringify(hof.slice(0, 52), null, 1));
-    game.wipeAt = nextWipe();
-    game.setupCapital();
-    { const h = game.players.get(capHolder); if (h && !h.sys) game.giveTitle(h, 'tbilisi'); } // held Tbilisi when the week ended
-    ranking.slice(0, 3).forEach((r, i) => { const w = game.findByName(r.name); if (w) game.giveTitle(w, 's' + (i + 1)); });
-    console.log(W.name, 'WIPED. Winner:', ranking[0]?.name);
+// 2.3 (B7): GEO 1 resets every BAL.wipe.geo1.everyDays days, GEO 2 never. Before a reset the world and the
+// accounts are copied to DATA/backups, and every reset is written to DATA/wipes.log.
+function wipeRule(W) { return BAL.wipe[W.id] || null; }
+function backupWorld(W, why) {
+  const dir = path.join(DATA, 'backups'); fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  try { fs.writeFileSync(path.join(dir, `world-${W.id}-${stamp}.json`), JSON.stringify(W.game.serialize())); } catch (e) { console.error('backup failed', e); }
+  try { fs.writeFileSync(path.join(dir, `accounts-${stamp}.json`), JSON.stringify({ next: nextAcc, list: [...ACC.values()] })); } catch { }
+  for (const pre of [`world-${W.id}-`, 'accounts-']) { // keep only the newest few
+    const l = fs.readdirSync(dir).filter(f => f.startsWith(pre)).sort();
+    for (const f of l.slice(0, Math.max(0, l.length - BAL.wipe.backupsKept))) try { fs.unlinkSync(path.join(dir, f)); } catch { }
   }
-  use(WORLDS[0]);
-  { // weekly title for the most custom-game wins, then the weekly count starts again
-    const all = [...ACC.values()].filter(q => q.cgWeek > 0), best = Math.max(0, ...all.map(q => q.cgWeek));
-    for (const q of all) { if (q.cgWeek === best) { q.titles = (q.titles || []).filter(x => x.until > Date.now() && x.t !== 'cg_champ'); q.titles.push({ t: 'cg_champ', until: game.wipeAt }); } q.cgWeek = 0; }
-  }
+  wipeLog(`${W.name}: backup before ${why}`);
+}
+function wipeLog(line) { const l = `${new Date().toISOString()} ${line}`; console.log('[wipe]', l); try { fs.appendFileSync(path.join(DATA, 'wipes.log'), l + '\n'); } catch { } }
+function doWipe(W = WORLDS[0], why = 'scheduled reset') {
+  backupWorld(W, why);
+  use(W);
+  const ranking = game.wipe();
+  game.setWeather('clear', 0); game.weatherNews = null;
+  let hof = [];
+  try { hof = JSON.parse(fs.readFileSync(W.hof, 'utf8')); } catch { }
+  hof.unshift({ endedAt: Date.now(), ranking });
+  fs.writeFileSync(W.hof, JSON.stringify(hof.slice(0, 52), null, 1));
+  const r = wipeRule(W); game.wipeAt = r ? nextWipe() + (r.everyDays - 7) * 86400e3 : 0; // 14 days: the Monday after next
+  game.setupCapital();
+  ranking.slice(0, 3).forEach((x, i) => { const w = game.findByName(x.name); if (w) game.giveTitle(w, 's' + (i + 1)); });
+  wipeLog(`${W.name}: RESET (${why}). Winner: ${ranking[0]?.name || '-'}. Next: ${game.wipeAt ? new Date(game.wipeAt).toISOString() : 'never'}`);
   ensureAdmin();
-  for (const c of clients) { send(c.ws, { t: 'wipe' }); c.ws.close(4000, 'wipe'); }
+  for (const c of clients) if (c.W === W && !c.match) { send(c.ws, { t: 'wipe' }); leaveWorld(c); sendMenu(c); } // players of that server go back to the menu
+  use(WORLDS[0]);
   save();
+}
+function weeklyTitles() { // every Monday: Tbilisi holders and the custom-game champion get their titles (no reset needed)
+  for (const W of WORLDS) { use(W); const h = game.capital && game.players.get(game.capital.holder); if (h && !h.sys) game.giveTitle(h, 'tbilisi'); }
+  use(WORLDS[0]);
+  const all = [...ACC.values()].filter(q => q.cgWeek > 0), best = Math.max(0, ...all.map(q => q.cgWeek));
+  for (const q of all) { if (q.cgWeek === best) { q.titles = (q.titles || []).filter(x => x.until > Date.now() && x.t !== 'cg_champ'); q.titles.push({ t: 'cg_champ', until: nextWipe() }); } q.cgWeek = 0; }
+  SETTINGS.weekAt = nextWipe(); saveSettings(); wipeLog('weekly titles given');
 }
 
 // ---------- HTTP (static client) ----------
@@ -189,8 +207,9 @@ const server = http.createServer((req, res) => {
   }
   let file;
   if (p === '/defs.js') file = path.join(__dirname, 'defs.js');
+  else if (p === '/balance.js') file = path.join(__dirname, 'balance.js');
   else { if (p === '/') p = '/index.html'; if (p === '/privacy') p = '/privacy.html'; file = path.join(CLIENT, path.normalize(p).replace(/^(\.\.[\/\\])+/, '')); }
-  if (!file.startsWith(CLIENT) && !file.endsWith('defs.js')) { res.writeHead(403); return res.end(); }
+  if (!file.startsWith(CLIENT) && !file.endsWith('defs.js') && !file.endsWith('balance.js')) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file);
@@ -401,7 +420,11 @@ async function handle(c, m) {
     case 'card': reply(c, G.cmdPickCard(gp, m.i | 0)); break;
     case 'stance': reply(c, G.cmdStance(gp, m.ids, m.s)); break;
     case 'insp': { const r = G.inspect(m.id | 0); if (r) send(c.ws, { t: 'insp', ...r }); break; }
-    case 'tile': { const x = m.x | 0, y = m.y | 0; if (x >= 0 && y >= 0 && x < W && y < H) send(c.ws, { t: 'tile', x, y, tt: G.tiles[y * W + x], n: G.res[y * W + x] }); break; } // #12: how much is left here
+    case 'tile': { const x = m.x | 0, y = m.y | 0; if (x >= 0 && y >= 0 && x < W && y < H) send(c.ws, { t: 'tile', x, y, tt: G.tiles[y * W + x], n: G.res[y * W + x], own: G.moatOwner[y * W + x] === gp.id ? 1 : 0 }); break; }
+    case 'delTile': reply(c, G.cmdDelTile(gp, m.x, m.y)); break;
+    case 'light': reply(c, G.cmdLight(gp, m.id, m.on)); break;
+    case 'dragon': reply(c, G.cmdDragon(gp, m.id, m.a)); break;
+    case 'banner': reply(c, G.cmdBanner(gp, m.id, m.text)); break; // #12: how much is left here
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
     case 'moveDeco': reply(c, game.cmdMoveDeco(p, m.id, m.x, m.y)); break;
     case 'giftDeco': { const r = game.cmdGiftDeco(p, m.to, m.d); reply(c, r); if (r && r.ack) sendMe(c, p); break; }
@@ -449,7 +472,7 @@ async function handle(c, m) {
 }
 // the world a client sees: the public world, or the match it is playing in
 function worldOf(c) { return c.match && c.match.state !== 'lobby' ? c.match.game : game; }
-function worldList() { return WORLDS.map(W => ({ id: W.id, name: W.name, max: MAX_PER_WORLD, n: [...W.game.players.values()].filter(q => !q.sys && !q.defeated).length, on: [...clients].filter(o => o.W === W).length })); }
+function worldList() { return WORLDS.map(W => ({ id: W.id, name: W.name, max: MAX_PER_WORLD, wipeAt: W.game.wipeAt || 0, wipeDays: wipeRule(W) ? wipeRule(W).everyDays : 0, n: [...W.game.players.values()].filter(q => !q.sys && !q.defeated).length, on: [...clients].filter(o => o.W === W).length })); }
 function sendMenu(c) { // the screen after login: GEO 1 / GEO 2 / matches
   const a = c.acc; c.p = null; c.W = null; c.match = null; c.mp = null;
   const room = MATCHES.roomOf(a);
@@ -526,7 +549,7 @@ function puView(p, G = game) {
 }
 function sendMe(c, p) {
   send(c.ws, { t: 'me', owned: p.owned || [], look: p.look || {}, vip: Math.max(0, (p.vipUntil || 0) - Date.now()), req: p.shopReq ? p.shopReq.item : null, coins: p.coins || 0, ads: RULES.adsOn, adLeft: adLeft(p), donateUrl: SETTINGS.donateUrl,
-    cat: SHOP.pub(), shards: p.shards || 0, bought: p.bought || {}, nameCol: p.nameCol || null, fw: p.fireworks || 0, decoExtra: p.decoExtra || 0, townName: p.townName || '',
+    cat: SHOP.pub(), bought: p.bought || {}, nameCol: p.nameCol || null, fw: p.fireworks || 0, decoExtra: p.decoExtra || 0, townName: p.townName || '',
     boxes: (p.boxes || []).map(b => [b.t, b.src, b.at]), daily: game.dailyLeft(p), pending: p.boxPending ? p.boxPending.list.length : 0, pendingT: p.boxPending ? p.boxPending.t : '', loot: LOOT.pub(), streak: p.streak || 0, pity: (p.pity || {}).n || 0, pityN: LOOT.settings.pityN,
     serverEvLeft: Math.max(0, (game.serverEvAt || 0) + SETTINGS.serverEvMin * 60e3 - Date.now()) });
 }
@@ -547,6 +570,7 @@ function soundUpload(url, req, res) {
   });
   req.on('error', () => done(400, { err: 'sndFail' }));
 }
+function adminLog(c, line) { const l = `${new Date().toISOString()} ${c.acc ? c.acc.name : '?'}: ${line}`; console.log('[admin]', l); try { fs.appendFileSync(path.join(DATA, 'adminlog.log'), l + '\n'); } catch { } }
 function adminCmd(c, p, m) {
   const who = m.pid ? game.players.get(m.pid | 0) : null;
   const ok = (msg) => send(c.ws, { t: 'r', ack: 'adm', msg2: msg });
@@ -555,7 +579,21 @@ function adminCmd(c, p, m) {
     case 'kick': if (who && !who.admin) { for (const o of clients) if (o.acc && o.acc.id === who.id) o.ws.close(4003, 'kicked'); ok('kick'); } break;
     case 'ban': if (who && !who.admin) { who.banned = true; for (const o of clients) if (o.acc && o.acc.id === who.id) o.ws.close(4003, 'banned'); ok('ban'); } break;
     case 'unban': if (who) { who.banned = false; ok('unban'); } break;
-    case 'players': send(c.ws, { t: 'admPlayers', list: [...game.players.values()].filter(q => !q.sys).map(q => ({ id: q.id, name: q.name, on: q.online ? 1 : 0, ban: q.banned ? 1 : 0, g: Math.floor(q.res.g), f: Math.floor(q.res.f), w: Math.floor(q.res.w), s: Math.floor(q.res.s), coins: q.coins || 0, towns: q.tcCount || 0, home: q.home, team: q.team || 0, admin: q.admin ? 1 : 0, prot: Math.round(game.protLeft(q) / 60000) })),
+    case 'xp': if (who) { // 2.3 (D12): view / set / add / remove XP or set the level; every change is logged
+      const before = [who.xp || 0, who.lvl || 0];
+      if (m.op === 'lvl') who.xp = xpForLevel(Math.max(0, Math.min(BAL.xp.maxLevel, m.v | 0)));
+      else if (m.op === 'set') who.xp = Math.max(0, Math.min(1e9, Math.floor(+m.v || 0)));
+      else if (m.op === 'add') who.xp = Math.max(0, Math.min(1e9, (who.xp || 0) + Math.floor(+m.v || 0)));
+      who.lvl = levelOf(who.xp || 0);
+      adminLog(c, `${c.W ? c.W.name : ''} XP ${who.name}: ${before[0]} (L${before[1]}) → ${who.xp} (L${who.lvl}) [${m.op} ${m.v}]`); ok('xp'); send(c.ws, { t: 'admXp', id: who.id, xp: who.xp, lvl: who.lvl });
+    } break;
+    case 'rwReset': if (who) { // reset reward usages: lighthouse free hour and free dragon flights, dragon rest
+      const before = `lighthouse ${Math.floor((who.lhSec || 0) / 60)} min, dragon ${who.dragonUses || 0} flights`;
+      who.lhSec = 0; who.dragonUses = 0; for (const id of game.bset(who)) { const b = game.ents.get(id); if (b && b.type === 'dragonnest') b.cdUntil = 0; }
+      adminLog(c, `${c.W ? c.W.name : ''} rewards reset ${who.name} (was ${before})`); ok('rwReset');
+    } break;
+    case 'admLog': { let l = ''; try { l = fs.readFileSync(path.join(DATA, 'adminlog.log'), 'utf8'); } catch { } send(c.ws, { t: 'admLog', text: l.split('\n').slice(-60).join('\n') }); break; }
+    case 'players': send(c.ws, { t: 'admPlayers', list: [...game.players.values()].filter(q => !q.sys).map(q => ({ id: q.id, name: q.name, xp: Math.floor(q.xp || 0), lvl: q.lvl || 0, lh: Math.floor((q.lhSec || 0) / 60), du: q.dragonUses || 0, on: q.online ? 1 : 0, ban: q.banned ? 1 : 0, g: Math.floor(q.res.g), f: Math.floor(q.res.f), w: Math.floor(q.res.w), s: Math.floor(q.res.s), coins: q.coins || 0, towns: q.tcCount || 0, home: q.home, team: q.team || 0, admin: q.admin ? 1 : 0, prot: Math.round(game.protLeft(q) / 60000) })),
       stat: { worlds: worldList(), here: c.W ? c.W.name : '', online: [...clients].filter(o => o.acc).length, players: game.players.size, ents: game.ents.size, tickMs: Math.round(tickAvg * 10) / 10, tickMaxMs: Math.round(tickMax), mem: Math.round(process.memoryUsage().rss / 1048576), version: VERSION, wx: game.wx.k, wxLeft: game.wx.until ? Math.max(0, Math.round((game.wx.until - Date.now()) / 60000)) : -1, autoWeather: SETTINGS.autoWeather, donateUrl: SETTINGS.donateUrl, trNew: TEXTS.newCount(), event: game.event ? game.event.k : null, wipeAt: game.wipeAt, ideasNew: (game.sugg || []).filter(x => x.st === 'new').length } }); break;
     case 'coins': if (who) { game.addCoins(who, Math.max(-10000, Math.min(10000, m.n | 0)), 'admin'); ok('coins'); } break;
     case 'suggSet': { const r = game.suggSet(m.id | 0, String(m.st || '')); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else { ok('sugg'); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); } break; }
@@ -564,7 +602,7 @@ function adminCmd(c, p, m) {
     case 'see': p.seeAll = !p.seeAll; send(c.ws, { t: 'seeAll', v: p.seeAll ? 1 : 0 }); break;
     case 'save': save(); ok('save'); break;
     case 'restart': ok('restart'); setTimeout(shutdown, 500); break;
-    case 'wipe': doWipe(); ok('wipe'); break;
+    case 'wipe': { const W = c.W || WORLDS[0]; doWipe(W, 'admin ' + (c.acc && c.acc.name)); ok('wipe'); break; } // resets the server the admin is on
     case 'event': { const r = game.startEvent(String(m.k || ''), Math.max(5, Math.min(240, m.min | 0 || 60)), { target: m.target | 0, str: m.str | 0, gold: m.gold | 0, where: ['random', 'map', 'region', 'player'].includes(m.where) ? m.where : 'player', x: +m.x, y: +m.y, region: String(m.region || ''), groups: m.groups | 0 }); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('event'); break; }
     case 'boss': { const r = game.bossCmd(String(m.b || ''), m); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else ok('boss'); break; }
     case 'eventEnd': game.endEvent(); ok('end'); break;
@@ -666,7 +704,8 @@ setInterval(() => {
     const ms = performance.now() - t0;
     tickAvg += (ms - tickAvg) * 0.02; tickMax = Math.max(tickMax * 0.999, ms);
     if (ms > 80) { slowTicks++; if (Date.now() - lastSlowLog > 60000) { lastSlowLog = Date.now(); console.warn(`slow ticks in last minute: ${slowTicks}, last ${ms.toFixed(0)} ms, entities ${game.ents.size}`); slowTicks = 0; } }
-    if (Date.now() >= WORLDS[0].game.wipeAt) doWipe();
+    for (const W of WORLDS) if (W.game.wipeAt && Date.now() >= W.game.wipeAt) doWipe(W);
+    if (Date.now() >= (SETTINGS.weekAt || (SETTINGS.weekAt = nextWipe()))) weeklyTitles();
   }
 }, 25);
 setInterval(() => { for (const c of clients) c.msgs = 0; }, 1000);
@@ -708,6 +747,10 @@ function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of 
   if (tickN % 10 === 0 || G.weatherNews) msg.wx = [G.wx.k, Math.round(G.wx.ang * 100) / 100];
   if (tickN % 10 === 0 && wp._idle) msg.idl = wp._idle;
   if (tickN % 10 === 0 && wp._types) msg.uty = wp._types;
+  if (tickN % 10 === 0 && game.worldId) { // 2.3: XP, level and level-reward state
+    let nest = null; for (const id of game.bset(wp)) { const b = game.ents.get(id); if (b && b.type === 'dragonnest') { nest = b; break; } }
+    msg.rw = [Math.floor(wp.xp || 0), wp.lvl || 0, Math.floor(wp.lhSec || 0), wp.dragonUses || 0, nest ? Math.max(0, Math.ceil(((nest.cdUntil || 0) - Date.now()) / 1000)) : 0, nest && nest.fly ? 1 : 0];
+  }
   if (wp.exDirty) { msg.ex = Game.packBits(wp.explored); wp.exDirty = false; } // 2.2: a teammate's explored map was merged in
   if (tickN % 10 === 0) msg.cn = [p.coins || 0, p.decoTokens || {}];
   if (G.boss && tickN % 10 === 0) { const b = G.boss, l = G.ents.get(b.lord); msg.bs = [b.k, b.ids.size, l ? Math.round(l.hp / UNITS[l.type].hp * 100) : 0, (G.players.get(b.target) || {}).name || '', b.str, b.retreat ? 1 : 0]; }

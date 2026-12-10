@@ -158,16 +158,37 @@ export class Renderer {
     }
   }
 
+  drawMoatAnim(g, x, y) { // 2.3: moving light on moat water (drawn every frame over the cached ground)
+    const [cx, cy] = iso(x + 0.5, y + 0.5), t = this.time, ph = hash(x, y) * 6.28;
+    g.strokeStyle = 'rgba(210,235,245,0.5)'; g.lineWidth = 1;
+    for (let k = 0; k < 2; k++) { const o = Math.sin(t * 1.6 + ph + k * 2.1) * 6, a = 0.25 + 0.25 * Math.sin(t * 2.3 + ph + k); g.globalAlpha = a; g.beginPath(); g.moveTo(cx - 9 + o, cy - 2 + k * 5); g.quadraticCurveTo(cx - 3 + o, cy - 4 + k * 5, cx + 3 + o, cy - 2 + k * 5); g.stroke(); }
+    g.globalAlpha = 1;
+  }
   drawDetail(g, x, y) {
     const t = this.tile(x, y);
     const [sx, sy0] = iso(x + 0.5, y + 0.5), sy = sy0 - HH; // sy = top corner
     const r = hash(x + 7, y + 3);
-    if (t === T.MOAT) { // თხრილი: a muddy ditch with water, sharpened stakes on the banks and a plank crossing
-      g.fillStyle = 'rgba(60,40,24,0.55)'; g.beginPath(); g.ellipse(sx, sy0, 26, 11, 0, 0, 7); g.fill();
-      g.fillStyle = 'rgba(70,110,130,0.9)'; g.beginPath(); g.ellipse(sx, sy0 + 1, 20, 8, 0, 0, 7); g.fill();
-      g.strokeStyle = 'rgba(200,225,235,0.45)'; g.lineWidth = 1; g.beginPath(); g.ellipse(sx - 5, sy0 + 1, 6, 2, 0, 0, 7); g.stroke();
-      g.strokeStyle = '#5a3a1e'; g.lineWidth = 1.6; for (let k = 0; k < 4; k++) { const px = sx - 18 + k * 8, py = sy0 - 7 + k * 1; g.beginPath(); g.moveTo(px, py + 3); g.lineTo(px + 3, py - 5); g.stroke(); }
-      g.fillStyle = '#8a6a40'; g.fillRect(sx + 6, sy0 - 3, 4, 9); g.fillStyle = '#6a4a28'; g.fillRect(sx + 6, sy0 + 1, 4, 1); // plank bridge for own units
+    if (t === T.MOAT) { // თხრილი (2.3): a water channel that joins its moat neighbours, with earth banks where it meets land
+      const isM = (xx, yy) => this.tile(xx, yy) === T.MOAT;
+      const P = (fx, fy) => iso(x + fx, y + fy); // tile-local point
+      const N = isM(x, y - 1), E = isM(x + 1, y), S_ = isM(x, y + 1), Wm = isM(x - 1, y);
+      const ins = 0.2; // water inset from the edges that touch land
+      const x0 = Wm ? 0 : ins, x1 = E ? 1 : 1 - ins, y0 = N ? 0 : ins, y1 = S_ ? 1 : 1 - ins;
+      // bank (muddy slope) under the whole tile
+      g.fillStyle = '#6b5233'; g.beginPath(); [P(0, 0), P(1, 0), P(1, 1), P(0, 1)].forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill();
+      g.fillStyle = '#5a4329'; g.beginPath(); [P(0.08, 0.08), P(0.92, 0.08), P(0.92, 0.92), P(0.08, 0.92)].forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill();
+      // water body, joined to neighbouring moat tiles
+      const wq = [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
+      const gr = g.createLinearGradient(wq[0][0], wq[0][1] - 4, wq[2][0], wq[2][1] + 4); gr.addColorStop(0, '#2f6f8c'); gr.addColorStop(1, '#1f4e66');
+      g.fillStyle = gr; g.beginPath(); wq.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill();
+      // light rim where water meets the bank
+      g.strokeStyle = 'rgba(190,220,230,0.35)'; g.lineWidth = 1;
+      const rim = (a, b) => { g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); };
+      if (!N) rim(wq[0], wq[1]); if (!E) rim(wq[1], wq[2]); if (!S_) rim(wq[2], wq[3]); if (!Wm) rim(wq[3], wq[0]);
+      // sharpened stakes on land-facing banks
+      g.strokeStyle = '#4a2e16'; g.lineWidth = 1.5;
+      const stakes = (ax, ay, bx, by) => { for (let k = 0.2; k < 0.95; k += 0.3) { const [px, py] = P(ax + (bx - ax) * k, ay + (by - ay) * k); g.beginPath(); g.moveTo(px, py + 2); g.lineTo(px + 2, py - 6); g.stroke(); } };
+      if (!N) stakes(0.05, 0.05, 0.95, 0.05); if (!Wm) stakes(0.05, 0.05, 0.05, 0.95);
       return;
     }
     if (this.tiles[y * this.W + x] === T.FISH) { // a shoal: dark fish shapes under rippling rings

@@ -82,8 +82,8 @@ p.boxCount = 0; p.boxDay = new Date().toISOString().slice(0, 10);
 g.giveBox(p, 'upgrade'); const d = g.cmdBoxOpen(p, p.boxes.findIndex(b => b.t === 'upgrade')); ok(d.pick === 3, 'upgrade box: pick 1 of 3');
 ok(g.cmdBoxPick(p, 1).boxResult.picked === 1, 'picked');
 // duplicates
-L.setType('test', { rewards: [{ k: 'cosmetic', item: 'fx_glow', w: 100 }] }); L.setSettings({ dupe: 'shards', dupeShards: 2 });
-const sh = p.shards || 0; g.giveBox(p, 'test'); g.cmdBoxOpen(p, p.boxes.findIndex(b => b.t === 'test')); ok(p.shards === sh + 2, 'duplicate cosmetic → shards');
+L.setType('test', { rewards: [{ k: 'cosmetic', item: 'fx_glow', w: 100 }] }); L.setSettings({ dupe: 'shards', dupeCoins: 7 }); // 2.3: 'shards' is no longer accepted, duplicates always give coins
+const sh = p.coins || 0; g.giveBox(p, 'test'); g.cmdBoxOpen(p, p.boxes.findIndex(b => b.t === 'test')); ok(p.coins === sh + 7 && !p.shards, 'duplicate cosmetic → coins (no shards)');
 // inventory limit
 L.setSettings({ inventory: 3 }); p.boxes = []; for (let i = 0; i < 5; i++) g.giveBox(p, 'common', 'admin'); ok(p.boxes.length === 3, 'box inventory limit');
 // streak + dated

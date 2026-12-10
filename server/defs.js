@@ -1,4 +1,6 @@
 // Shared game definitions — served to the browser too (/defs.js).
+import { BAL } from './balance.js';
+export { BAL, xpForLevel, levelOf } from './balance.js';
 // Balance numbers live here; change them and restart the server.
 
 // cls: civ | inf | arch | cav | siege | animal ; bonus: extra damage vs a class ; armor: base damage reduction
@@ -38,6 +40,7 @@ export const UNITS = {
   devi: { cls: 'inf', hp: 2600, atk: 40, range: 1.5, cd: 2.2, speed: 1.3, sight: 9, bvs: 4, armor: 5, boss: true, lord: true },
   kaji: { cls: 'inf', hp: 40, atk: 6, range: 0.9, cd: 1.1, speed: 2.0, sight: 7, bvs: 1, boss: true },
   veshapi: { cls: 'cav', hp: 1500, atk: 16, range: 4, cd: 2, speed: 1.8, sight: 9, bvs: 2.5, armor: 3, boss: true, firebreath: true },
+  dragon: { cls: 'siege', hp: BAL.dragon.hp, atk: 1, range: BAL.dragon.breathRange, cd: BAL.dragon.breathEvery, speed: BAL.dragon.speed, sight: 10, armor: 2, fly: true, noTrain: true }, // 2.3: the player's dragon in flight
 };
 export const WILD = ['deer', 'boar', 'wolf', 'bear', 'bandit'];
 export const MILITARY_TYPES = ['swordsman', 'archer', 'horseman', 'spearman', 'slinger', 'khevsur', 'aznauri', 'ram', 'warboat', 'fireboat', 'catapult', 'sapper'];
@@ -57,7 +60,10 @@ export const BUILDINGS = {
   stable: { size: 3, hp: 900, cost: { w: 175, g: 30 }, time: 35, trains: ['horseman', 'aznauri'], wood: true },
   market: { size: 3, hp: 1200, cost: { w: 175 }, time: 40, market: true, needs: 'palace', wood: true },
   palace: { size: 4, hp: 4000, cost: { w: 400, s: 600, g: 300 }, time: 120, pop: 10, limit: 1, researches: ['banners', 'royalsteel', 'irrigation', 'wheelbarrow', 'mapshare'] },
-  fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram', 'catapult'], atk: 9, range: 7, cd: 1.5, gar: 20 },
+  fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram', 'catapult'], atk: 9, range: 7, cd: 1.5, gar: 20, researches: ['fort1', 'fort2', 'fort3'] },
+  banner: { size: 1, hp: 150, cost: BAL.banner.cost, time: 6, deco: true, banner: true, limit: BAL.banner.limit, small: true, wood: true }, // 2.3 ბანერი: text anyone can read
+  lighthouse: { size: BAL.lighthouse.size, hp: BAL.lighthouse.hp, cost: BAL.lighthouse.cost, time: BAL.lighthouse.time, limit: BAL.lighthouse.limit, coast: true, lvl: BAL.lighthouse.level, sight: 8 }, // 2.3 შუქურა (LVL 1)
+  dragonnest: { size: BAL.dragon.size, hp: BAL.dragon.hp, cost: {}, time: 1, limit: BAL.dragon.limit, lvl: BAL.dragon.level, nest: true }, // 2.3 დრაკონი (LVL 2): rests here as a decoration
   smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'longbow1', 'longbow2', 'spikes', 'burnarrows'], wood: true },
   church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
   tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2, sight: 9, gar: 5 },
@@ -143,13 +149,16 @@ export const TECHS = {
   longbow1: { cost: { w: 200, g: 100 }, time: 40 },      // archers +1 range and sight
   longbow2: { cost: { w: 400, g: 250 }, time: 50, req: 'longbow1' },
   burnarrows: { cost: { w: 250, g: 150 }, time: 40 },
-  taming: { cost: { w: 200, g: 100 }, time: 45 },      // ფერმა: villagers lead deer and boars into the farm    // ცეცხლოვანი ისრები: archers and towers do 3× damage to wooden buildings
+  taming: { cost: { w: 200, g: 100 }, time: 45 },
+  fort1: { cost: BAL.fort.fort1.cost, time: BAL.fort.fort1.time },                  // 2.3 fortress: +10 buildings
+  fort2: { cost: BAL.fort.fort2.cost, time: BAL.fort.fort2.time, req: 'fort1' },   // +20 population
+  fort3: { cost: BAL.fort.fort3.cost, time: BAL.fort.fort3.time, req: 'fort2' },   // რუკის გახსნა      // ფერმა: villagers lead deer and boars into the farm    // ცეცხლოვანი ისრები: archers and towers do 3× damage to wooden buildings
 };
 export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'ranch', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc'];
+export const BUILD_MENU = ['house', 'farm', 'ranch', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc', 'lighthouse', 'dragonnest'];
 // the ბაზარი page of the villager's build list (needs a finished market)
 export const MARKET_BUILDS = ['road', 'bridge', 'well', 'fence', 'campfire', 'sign'];
 export const FLOWERS = ['d_roses', 'd_poppies', 'd_tulips', 'd_flowerpot'];

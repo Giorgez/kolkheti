@@ -1,6 +1,6 @@
 // Coin shop (Admin → მაღაზია): the built-in catalogue below, plus the admin's changes and own items in DATA_DIR/shop.json.
 //   shop.json = { items: { id: { ...overrides or a whole own item } }, removed: [ids of the admin's own items that were deleted] }
-// Item fields: k (kind), coins (price), shards (optional price in shards), on, sale { pct, until }, stock (null = unlimited),
+// Item fields: k (kind), coins (price), on, sale { pct, until }, stock (null = unlimited),
 //   limit (per player, null = unlimited), name/desc (only for the admin's own items; built-ins use the text keys shop.items.<id>)
 import fs from 'fs';
 import path from 'path';
@@ -50,7 +50,9 @@ export class Shop {
     this.file = dataDir ? path.join(dataDir, 'shop.json') : null; // no folder: in memory only (tests)
     this.data = { items: {}, removed: [] };
     try { this.data = { items: {}, removed: [], ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }; } catch { }
+    let ch = false; for (const it of Object.values(this.data.items || {})) if ('shards' in it) { delete it.shards; ch = true; } // 2.3: no shard prices any more
     this.rebuild();
+    if (ch) try { this.save(); } catch { }
   }
   rebuild() {
     const all = {};
@@ -73,7 +75,7 @@ export class Shop {
   pub() {
     if (this._pub && this._pubAt > Date.now() - 30e3) return this._pub;
     const o = {};
-    for (const [id, it] of Object.entries(this.all)) if (it.on) o[id] = { k: it.k, coins: this.price(it), was: this.price(it) !== it.coins ? it.coins : undefined, saleUntil: it.sale && it.sale.until || undefined, shards: it.shards || undefined, stock: it.stock, limit: it.limit, d: it.d, fx: it.fx, c: it.c, n: it.n, ev: it.ev, str: it.str, min: it.min, pct: it.pct, name: it.builtin ? undefined : it.name, desc: it.builtin ? undefined : it.desc };
+    for (const [id, it] of Object.entries(this.all)) if (it.on) o[id] = { k: it.k, coins: this.price(it), was: this.price(it) !== it.coins ? it.coins : undefined, saleUntil: it.sale && it.sale.until || undefined, stock: it.stock, limit: it.limit, d: it.d, fx: it.fx, c: it.c, n: it.n, ev: it.ev, str: it.str, min: it.min, pct: it.pct, name: it.builtin ? undefined : it.name, desc: it.builtin ? undefined : it.desc };
     this._pub = o; this._pubAt = Date.now(); return o;
   }
   // admin: change a built-in item or create / change an own item
@@ -87,7 +89,6 @@ export class Shop {
     const it = { ...cur };
     if (!base) it.k = k;
     if ('coins' in f) it.coins = num(f.coins, 0, 100000) ?? 0;
-    if ('shards' in f) it.shards = num(f.shards, 0, 100000) || undefined;
     if ('on' in f) it.on = !!f.on;
     if ('stock' in f) it.stock = num(f.stock, 0, 1e6);
     if ('limit' in f) it.limit = num(f.limit, 1, 1e6);

@@ -6,7 +6,7 @@ import path from 'path';
 
 export const TIERS = ['c', 'r', 'e', 'l']; // ჩვეულებრივი, იშვიათი, ეპიკური, ლეგენდარული
 export const LOOKS = ['wood', 'iron', 'silver', 'gold', 'royal'];
-export const REWARD_KINDS = ['res', 'coins', 'shards', 'cosmetic', 'deco', 'card', 'box', 'pu', 'villagers', 'soldiers'];
+export const REWARD_KINDS = ['res', 'coins', 'cosmetic', 'deco', 'card', 'box', 'pu', 'villagers', 'soldiers'];
 export const PU_KINDS = ['gather', 'build', 'train', 'combat', 'instant', 'units', 'shield', 'scout'];
 const COSMETIC_KINDS = ['skin', 'banner', 'color', 'frame', 'fx'];
 
@@ -29,12 +29,12 @@ const DEFAULT_TYPES = {
     R('pu', 12, 'c', { pu: 'gather' }), R('pu', 8, 'r', { pu: 'build' }), R('pu', 8, 'r', { pu: 'train' }), R('pu', 7, 'r', { pu: 'combat' }),
     R('pu', 6, 'c', { pu: 'instant' }), R('pu', 6, 'r', { pu: 'shield' }), R('pu', 5, 'c', { pu: 'scout' }), R('card', 6, 'e', {}) ] },
   decor: { look: 'royal', tier: 'e', on: true, n: 1, pick: false, rewards: [
-    R('cosmetic', 45, 'e', { item: '' }), R('deco', 40, 'r', { d: '' }), R('shards', 15, 'r', { min: 1, max: 3 }) ] },
+    R('cosmetic', 50, 'e', { item: '' }), R('deco', 50, 'r', { d: '' }) ] }, // 2.3: ნამსხვრევი removed
 };
 // boxes of the old kinds still in someone's inventory open as the new kind
 export const LEGACY = { common: 'upgrade', rare: 'upgrade', epic: 'upgrade', legendary: 'decor', streak: 'decor', newyear: 'decor', giorgoba: 'decor' };
 const DEFAULT_SETTINGS = {
-  inventory: 20, pityN: 10, pityTier: 'r', dupe: 'shards', dupeCoins: 5, dupeShards: 1, streakDays: 7, streakBox: 'decor',
+  inventory: 20, pityN: 10, pityTier: 'r', dupe: 'coins', dupeCoins: 5, streakDays: 7, streakBox: 'decor',
   sources: { daily: 'daily', event: 'upgrade', boss: 'upgrade', top10: 'decor', sugg: 'decor', pass: 'daily', camp: 'upgrade', tc: 'upgrade', ad: 'daily' },
 };
 const tierRank = (t) => Math.max(0, TIERS.indexOf(t));
@@ -47,7 +47,14 @@ export class Loot {
     this.data = { types: {}, removed: [], pu: {}, settings: {} };
     try { this.data = { types: {}, removed: [], pu: {}, settings: {}, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }; } catch { }
     this.log = []; try { this.log = JSON.parse(fs.readFileSync(this.logFile, 'utf8')); } catch { }
+    { // 2.3 migration: ნამსხვრევი no longer exist (saved box settings may still name them)
+      let ch = false; const st = this.data.settings || {};
+      if (st.dupe === 'shards') { st.dupe = 'coins'; ch = true; } if ('dupeShards' in st) { delete st.dupeShards; ch = true; }
+      for (const t of Object.values(this.data.types || {})) if (Array.isArray(t.rewards) && t.rewards.some(r => r.k === 'shards')) { t.rewards = t.rewards.filter(r => r.k !== 'shards'); ch = true; }
+      this.migrated = ch;
+    }
     this.rebuild();
+    if (this.migrated) try { this.save(); } catch { }
   }
   rebuild() {
     const types = {};
@@ -99,7 +106,7 @@ export class Loot {
   resolve(entry, shopItems, decos) {
     const r = { k: entry.k, tier: entry.tier || 'c' };
     if (entry.k === 'res') { r.r = entry.r || 'all'; r.n = rint(entry.min, entry.max); }
-    else if (['coins', 'shards', 'villagers', 'soldiers'].includes(entry.k)) r.n = Math.max(1, rint(entry.min || 1, entry.max || entry.min || 1));
+    else if (['coins', 'villagers', 'soldiers'].includes(entry.k)) r.n = Math.max(1, rint(entry.min || 1, entry.max || entry.min || 1));
     else if (entry.k === 'cosmetic') { const pool = entry.item ? [entry.item] : Object.entries(shopItems).filter(([, it]) => COSMETIC_KINDS.includes(it.k) && it.on !== false).map(([id]) => id); r.item = pool[Math.floor(Math.random() * pool.length)] || ''; }
     else if (entry.k === 'deco') r.d = entry.d || decos[Math.floor(Math.random() * decos.length)];
     else if (entry.k === 'box') r.box = entry.box || 'common';
@@ -157,7 +164,7 @@ export class Loot {
     const s = { ...this.data.settings };
     for (const key of ['inventory', 'pityN', 'dupeCoins', 'dupeShards', 'streakDays']) if (key in f) s[key] = Math.max(0, Math.min(1000, f[key] | 0));
     if ('pityTier' in f && TIERS.includes(f.pityTier)) s.pityTier = f.pityTier;
-    if ('dupe' in f && ['coins', 'shards'].includes(f.dupe)) s.dupe = f.dupe;
+    if ('dupe' in f && f.dupe === 'coins') s.dupe = f.dupe;
     if ('streakBox' in f) s.streakBox = String(f.streakBox).slice(0, 30);
     if (f.sources && typeof f.sources === 'object') { s.sources = { ...(s.sources || {}) }; for (const k of Object.keys(DEFAULT_SETTINGS.sources)) if (k in f.sources) s.sources[k] = String(f.sources[k]).slice(0, 30); }
     this.data.settings = s; this.rebuild(); this.save(); return { ok: 1 };
