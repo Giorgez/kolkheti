@@ -2057,7 +2057,7 @@ export class Game {
       const key = u.goal.join(',') + '|' + (sx >> 2) + ',' + (sy >> 2) + '|' + u.owner + (UNITS[u.type].naval ? 'n' : '');
       let p = cache.get(key);
       if (p === undefined) {
-        const limit = u.type === 'villager' && (u.failN || 0) > 0 ? 12000 : 5000;
+        const limit = u.trade ? 120000 : u.type === 'villager' && (u.failN || 0) > 0 ? 12000 : 5000; // 2.6: caravans cross 50-130 tiles; 5000 nodes was not enough and they stalled forever
         p = findPath(sx, sy, x0, y0, x1, y1, r, this.walkOf(u), limit);
         nodeBudget -= pathStats.expanded + 50;
         cache.set(key, p);
