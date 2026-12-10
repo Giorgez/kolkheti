@@ -20,7 +20,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '2.3';
+const VERSION = '2.4';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -405,6 +405,7 @@ async function handle(c, m) {
     case 'sugg': reply(c, game.cmdSuggest(p, String(m.kind || ''), m.text)); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'suggList': send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'like': game.cmdLike(p, m.id | 0); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
+    case 'suggHide': game.cmdSuggHide(p, m.id | 0); send(c.ws, { t: 'suggList', ...game.suggFor(p) }); break;
     case 'me': sendMe(c, p); break;
     case 'adm': if (p.admin) adminCmd(c, p, m); break;
     case 'build': reply(c, G.cmdBuild(gp, m.ids, String(m.type), +m.x, +m.y, !!m.q)); break;
@@ -424,6 +425,7 @@ async function handle(c, m) {
     case 'delTile': reply(c, G.cmdDelTile(gp, m.x, m.y)); break;
     case 'light': reply(c, G.cmdLight(gp, m.id, m.on)); break;
     case 'dragon': reply(c, G.cmdDragon(gp, m.id, m.a)); break;
+    case 'dragonLine': reply(c, G.cmdDragonLine(gp, m.id, m.x1, m.y1, m.x2, m.y2)); break;
     case 'banner': reply(c, G.cmdBanner(gp, m.id, m.text)); break; // #12: how much is left here
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
     case 'moveDeco': reply(c, game.cmdMoveDeco(p, m.id, m.x, m.y)); break;
@@ -598,6 +600,7 @@ function adminCmd(c, p, m) {
     case 'coins': if (who) { game.addCoins(who, Math.max(-10000, Math.min(10000, m.n | 0)), 'admin'); ok('coins'); } break;
     case 'suggSet': { const r = game.suggSet(m.id | 0, String(m.st || '')); if (r && r.err) send(c.ws, { t: 'r', err: r.err }); else { ok('sugg'); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); } break; }
     case 'suggAll': send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); break;
+    case 'suggDel': { const ids = (Array.isArray(m.ids) ? m.ids : [m.id]).map(x => x | 0); const n = game.suggDel(ids); adminLog(c, `ideas: deleted ${n}`); send(c.ws, { t: 'suggAll', list: (game.sugg || []).map(x => ({ ...x, likes: x.likes.length })) }); break; }
     case 'give': if (who) { for (const k of ['f', 'w', 'g', 's']) who.res[k] = Math.max(0, who.res[k] + Math.max(-1e6, Math.min(1e6, +(m.res || {})[k] || 0))); ok('give'); } break;
     case 'see': p.seeAll = !p.seeAll; send(c.ws, { t: 'seeAll', v: p.seeAll ? 1 : 0 }); break;
     case 'save': save(); ok('save'); break;
@@ -747,6 +750,7 @@ function snapshot(c, G, p, wp, ev, tc, cache, wxNews) { // one client's view of 
   if (tickN % 10 === 0 || G.weatherNews) msg.wx = [G.wx.k, Math.round(G.wx.ang * 100) / 100];
   if (tickN % 10 === 0 && wp._idle) msg.idl = wp._idle;
   if (tickN % 10 === 0 && wp._types) msg.uty = wp._types;
+  if (tickN % 10 === 0) msg.hh = [...game.players.values()].filter(o => game.lends(o.id, wp)).map(o => o.id); // 2.4 ხელი-ხელს ბანს: whose villagers/boats I may command
   if (tickN % 10 === 0 && game.worldId) { // 2.3: XP, level and level-reward state
     let nest = null; for (const id of game.bset(wp)) { const b = game.ents.get(id); if (b && b.type === 'dragonnest') { nest = b; break; } }
     msg.rw = [Math.floor(wp.xp || 0), wp.lvl || 0, Math.floor(wp.lhSec || 0), wp.dragonUses || 0, nest ? Math.max(0, Math.ceil(((nest.cdUntil || 0) - Date.now()) / 1000)) : 0, nest && nest.fly ? 1 : 0];

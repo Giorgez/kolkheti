@@ -653,3 +653,4 @@ body.in-match #lvl-pill { display: none; }
 .adm-xp span { font-size: 12.5px; }
 .srv-wipe { display: block; font-size: 11.5px; opacity: .85; margin-top: 2px; }
 #actions button.locked { opacity: .6; }
+.sg-x { float: right; background: none; border: 0; color: #9a7a4a; font-size: 14px; cursor: pointer; padding: 0 4px; } .sg-x:hover { color: #c8463a; }

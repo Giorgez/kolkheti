@@ -7,9 +7,17 @@ export const BAL = {
   // B4 fortress upgrades (researched at a ციხე-სიმაგრე, in order 1 → 2 → 3)
   fort: {
     fort1: { cost: { w: 1200, s: 1500, g: 600 }, time: 90, bld: 10 },          // +10 building limit
-    fort2: { cost: { f: 2000, w: 1500, s: 1500, g: 1200 }, time: 120, pop: 20 }, // +20 population limit
+    fort2: { cost: { f: 2000, w: 1500, s: 1500, g: 1200 }, time: 120, pop: 30 }, // +30 population limit (2.4: was 20)
     fort3: { cost: { f: 6000, w: 6000, s: 6000, g: 8000 }, time: 300 },        // რუკის გახსნა: the whole map explored
   },
+
+  // 2.4 ხელი-ხელს ბანს (palace research): teammates may command your villagers and boats, fill your farms/mines, upgrade your towers
+  teamHand: { cost: { f: 400, g: 300 }, time: 60 },
+
+  // 2.4 level rewards 3–5
+  royalStable: { level: 3, size: 3, hp: 1400, cost: { w: 500, g: 300 }, time: 60, limit: 1, cavTime: 0.7, cavArmor: 1 }, // სამეფო თავლა
+  caravan: { level: 4, hp: 120, speed: 1.6, cost: { w: 150, g: 100 }, time: 30, max: 3, minDist: 40, goldPerTile: 0.8 },   // ქარავანი
+  amirani: { level: 5, hp: 600, atk: 18, armor: 3, speed: 1.7, cost: { f: 800, g: 600 }, time: 60, respawnMin: 5, healR: 4, healPerSec: 2 }, // ამირანი
 
   // B7 server resets
   wipe: {
@@ -42,7 +50,10 @@ export const BAL = {
   // D11 level rewards
   lighthouse: {                       // LVL 1: შუქურა
     level: 1, size: 3, hp: 2500, cost: { s: 600, w: 300, g: 200 }, time: 120, limit: 1,
-    sight: 26,                        // what it reveals while lit (tiles)
+    sight: 26,                        // what it reveals around itself while lit (tiles)
+    beamSpeed: 0.16,                  // 2.4: the beam turns this many radians a second (a full turn ≈ 40 s)
+    beamHalf: 0.09,                   // half the beam's width (radians)
+    beamLen: 420,                     // the beam reaches this far (tiles) — to the edge of the map
     freeMin: 60,                      // the first hour of light is free
     goldPerMin: 25,                   // then it burns this much gold per minute while lit
   },
@@ -52,7 +63,8 @@ export const BAL = {
     cooldownSec: 300,                 // rest between flights (5 minutes)
     freeUses: 3,                      // the first 3 flights are free
     useCost: { f: 2500 },             // then each flight costs this
-    speed: 3.2, breathEvery: 2.5, breathRange: 3, breathRadius: 1.6,
+    speed: 3.2, breathEvery: 2.5, breathRange: 3, breathRadius: 1.6, sight: 14, // 2.4: it sees far from the air
+    lineBreathEvery: 0.35, lineMax: 60, // 2.4 fly-by: a breath every 0.35 s along the line, line up to 60 tiles
     bldDmg: 0.20, unitDmg: 0.30,      // each breath: share of the target's full health
   },
 };

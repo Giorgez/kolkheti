@@ -43,7 +43,7 @@ ok(BAL.moatBoatSpeed === 0.5, 'boats move at 50 % in a moat (config)');
 const fort = place(A, 'fortress', ...free(tcA.x, tcA.y, 4, 10));
 ok(g.cmdResearch(A, fort.id, 'fort2').err === 'needTech', 'upgrade 2 needs upgrade 1 first');
 const base = g.maxBld(A); A.tech.push('fort1'); ok(g.maxBld(A) === base + 10, '+10 building limit');
-g.recalcPop(A); const cap0 = A.popCap; A.tech.push('fort2'); g.recalcPop(A); ok(A.popCap === cap0 + 20, `+20 population (${cap0} → ${A.popCap})`);
+g.recalcPop(A); const cap0 = A.popCap; A.tech.push('fort2'); g.recalcPop(A); ok(A.popCap === cap0 + 30, `+30 population (${cap0} → ${A.popCap})`);
 A.explored = new Uint8Array(W * H); fort.q.push({ tech: 'fort3', t: 0.01 }); run(1);
 ok(A.tech.includes('fort3') && A.explored.every(v => v === 1) && A.exDirty, 'რუკის გახსნა reveals the whole map');
 

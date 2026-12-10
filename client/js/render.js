@@ -3,9 +3,9 @@
 export const HW = 32, HH = 16;                // half tile width / height in world px
 export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13, FISH: 14, MOAT: 15 };
 export const WALLS = new Set(['fence', 'wall', 'gate', 'palisade', 'bastion']);
-const HUGE = new Set(['devi', 'veshapi', 'b_lord', 'transport', 'warboat', 'fireboat']);
+const HUGE = new Set(['devi', 'veshapi', 'b_lord', 'transport', 'warboat', 'fireboat', 'dragon']);
 const SHIPS = new Set(['fishboat', 'transport', 'warboat', 'fireboat']);
-const BIG = new Set(['catapult', 'horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout', 'b_cav', 'b_lord', 'b_arch', 'devi', 'veshapi']);
+const BIG = new Set(['amirani', 'caravan', 'catapult', 'horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout', 'b_cav', 'b_lord', 'b_arch', 'devi', 'veshapi']);
 
 // ---- view rotation (0..3 quarter turns) ----
 export const VIEW = { r: 0, W: 320, H: 280 };
@@ -169,7 +169,7 @@ export class Renderer {
     const [sx, sy0] = iso(x + 0.5, y + 0.5), sy = sy0 - HH; // sy = top corner
     const r = hash(x + 7, y + 3);
     if (t === T.MOAT) { // თხრილი (2.3): a water channel that joins its moat neighbours, with earth banks where it meets land
-      const isM = (xx, yy) => this.tile(xx, yy) === T.MOAT;
+      const isM = (xx, yy) => { const q = this.tile(xx, yy); return q === T.MOAT || q === T.WATER || q === T.SEA || q === T.FISH || q === T.FORD; }; // 2.4: a moat flows into rivers and the sea
       const P = (fx, fy) => iso(x + fx, y + fy); // tile-local point
       const N = isM(x, y - 1), E = isM(x + 1, y), S_ = isM(x, y + 1), Wm = isM(x - 1, y);
       const ins = 0.2; // water inset from the edges that touch land
@@ -492,6 +492,14 @@ export class Renderer {
         g.fillStyle = '#9a2a20'; g.beginPath(); g.moveTo(cx - 10, ty - 22); g.lineTo(cx, ty - 34); g.lineTo(cx + 10, ty - 22); g.closePath(); g.fill(); // roof
         g.fillStyle = '#d8b850'; g.beginPath(); g.arc(cx, ty - 35, 2, 0, 7); g.fill();
         if (this._anch) this._anch.push({ k: 'beam', x: cx, y: ty - 14 });
+        break;
+      }
+      case 'royalstable': { // 2.4 სამეფო თავლა: a long stable with a golden roof ridge, horse heads at the half-doors and a banner
+        this.box(g, x + 0.1, y + 0.4, 2.8, 0, 22, '#b08a5a', '#9a7448', '#7a5634', 'wood');
+        this.pyramid(g, x + 0.1, y + 0.4, 2.8, 0, 22, 16, '#7a2a20', '#5e1e16');
+        const [rx, ry] = P(x + 1.5, y + 1.8); g.strokeStyle = '#e0b040'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(rx - 22, ry - 44); g.lineTo(rx + 22, ry - 44); g.stroke(); // golden ridge
+        for (let k = 0; k < 3; k++) { const [hx, hy] = this.facePt(x + 0.1, y + 0.4, 2.8, 0, 'L', 0.2 + k * 0.3); g.fillStyle = '#3a2416'; g.fillRect(hx - 4, hy - 14, 8, 9); g.fillStyle = ['#6a4a2e', '#e8e0d0', '#2a1a12'][k]; g.beginPath(); g.ellipse(hx, hy - 15, 3, 4, 0.3, 0, 7); g.fill(); }
+        const [fx, fy] = P(x + 2.9, y + 0.5); this.flag(g, fx, fy, 34, color);
         break;
       }
       case 'dragonnest': { // 2.3 დრაკონის ბუდე: a ring of dark rocks with bones, scorched earth and a heap of gold (the dragon itself is drawn per frame)
@@ -1565,12 +1573,36 @@ export class Renderer {
         g.restore();
         return true;
       }
-      case 'dragon': { // 2.3: the player's dragon in flight — a big veshapi high above its shadow, in the owner's colour
-        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(0, 0, 24, 7, 0, 0, 7); g.fill();
-        g.save(); g.translate(0, -26 + Math.sin(t * 2) * 3); g.scale(1.35, 1.35);
-        this.drawExtra(g, { ...u, type: 'veshapi' }, color, t, walk, work);
-        g.fillStyle = color; g.fillRect(-4, -14, 8, 2.4);
-        g.restore();
+      case 'dragon': { // 2.4: the player's dragon — a big winged drake high in the air, wings beating, fire when it breathes
+        this.drawDragon(g, color, t, work);
+        return true;
+      }
+      case 'amirani': { // 2.4 ამირანი: a giant hero — red cloak, golden helm, a great sword, a broken chain on his wrist
+        const st = walk * 2.2, h = -2;
+        g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.ellipse(0, 0, 12, 4, 0, 0, 7); g.fill();
+        g.fillStyle = '#3a2a1e'; g.fillRect(-5 + st, -14, 4, 14); g.fillRect(1 - st, -14, 4, 14); // legs
+        g.fillStyle = '#9b1f1a'; g.beginPath(); g.moveTo(-9, -36 + h); g.lineTo(-11, -10); g.lineTo(-2, -12); g.closePath(); g.fill(); // cloak
+        g.fillStyle = '#8a8f98'; g.fillRect(-7, -36 + h, 14, 22); g.fillStyle = '#b8bec8'; g.fillRect(-6, -34 + h, 4, 18); // mail
+        g.fillStyle = color; g.fillRect(-7, -26 + h, 14, 3); // sash in the owner's colour
+        g.fillStyle = '#e0b88a'; g.beginPath(); g.arc(0, -42 + h, 6, 0, 7); g.fill(); // face
+        g.fillStyle = '#3a2416'; g.beginPath(); g.moveTo(-5, -38 + h); g.quadraticCurveTo(0, -30 + h, 5, -38 + h); g.fill(); // beard
+        g.fillStyle = '#e0b040'; g.beginPath(); g.moveTo(-7, -44 + h); g.quadraticCurveTo(0, -56 + h, 7, -44 + h); g.closePath(); g.fill(); g.fillRect(-1, -58 + h, 2, 5); // golden helm
+        const sw = work ? -0.9 + work * 0.9 : -0.3;
+        g.save(); g.translate(7, -30 + h); g.rotate(sw); g.fillStyle = '#d8dce4'; g.fillRect(-1.5, -30, 3, 30); g.fillStyle = '#c8a040'; g.fillRect(-5, -2, 10, 3); g.restore(); // great sword
+        g.strokeStyle = '#6a6a72'; g.lineWidth = 1.5; for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(-9 - k * 3, -22 + h + k * 2, 1.6, 0, 7); g.stroke(); } // broken chain
+        return true;
+      }
+      case 'caravan': { // 2.4 ქარავანი: a covered wagon pulled by an ox
+        const bob = walk * 0.8;
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(0, 0, 18, 5, 0, 0, 7); g.fill();
+        g.fillStyle = '#6a4a2e'; g.fillRect(-14, -10, 20, 6); // wagon bed
+        g.fillStyle = '#efe2c4'; g.beginPath(); g.moveTo(-15, -10); g.quadraticCurveTo(-4, -26, 7, -10); g.closePath(); g.fill(); // cloth cover
+        g.strokeStyle = '#b8a888'; g.lineWidth = 1; for (const k of [-10, -4, 2]) { g.beginPath(); g.moveTo(k, -10); g.lineTo(k + 1, -20); g.stroke(); }
+        g.fillStyle = color; g.fillRect(-8, -16, 8, 3);
+        for (const wx of [-11, 3]) { g.fillStyle = '#3a2414'; g.beginPath(); g.arc(wx, -3, 3.6, 0, 7); g.fill(); g.fillStyle = '#8a6a44'; g.beginPath(); g.arc(wx, -3, 1.4, 0, 7); g.fill(); }
+        g.fillStyle = '#8a6a4a'; g.beginPath(); g.ellipse(14, -8 + bob, 7, 4.5, 0, 0, 7); g.fill(); // ox
+        g.fillStyle = '#6a4a32'; g.beginPath(); g.ellipse(20, -10 + bob, 3.5, 3, 0, 0, 7); g.fill(); g.strokeStyle = '#e8e0c8'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(19, -12 + bob); g.lineTo(17, -15 + bob); g.moveTo(21, -12 + bob); g.lineTo(23, -15 + bob); g.stroke();
+        g.fillStyle = '#4a3020'; g.fillRect(9 + walk, -5, 2, 5); g.fillRect(17 - walk, -5, 2, 5);
         return true;
       }
       case 'veshapi': { // ვეშაპი: green dragon, wings beating, breathes fire when it attacks
@@ -1764,14 +1796,55 @@ export class Renderer {
     if (on && hi && Math.sin(t * 6) > 0.9) { g.fillStyle = '#ffe9a0'; g.fillRect(ex - 2 + Math.sin(t * 40) * 5, ey - 6, 1.5, 1.5); } // pick sparks
     // 2.1 (#21): no worker badge over the mine — the info panel shows it
   }
-  lighthouseBeam(g, x, y, t) { // a slowly turning cone of light, flattened to the ground plane
-    const a = t * 0.9, L = 260, half = 0.16;
+  lighthouseBeam(g, x, y, b) { // a turning cone of light along the ground to the map edge, pointing where the server lights the map
+    const B = this.beam || { beamSpeed: 0.16, beamHalf: 0.09, beamLen: 420 }, a = (Date.now() / 1000 * B.beamSpeed) % (Math.PI * 2), half = B.beamHalf, L = B.beamLen, t = this.time;
+    const cx = b.x + b.size / 2, cy = b.y + b.size / 2;
     g.save(); g.globalCompositeOperation = 'lighter';
-    const tip = (ang) => [x + Math.cos(ang) * L, y + 30 + Math.sin(ang) * L * 0.5];
-    const p1 = tip(a - half), p2 = tip(a + half), gr = g.createRadialGradient(x, y, 2, x, y, L);
-    gr.addColorStop(0, 'rgba(255,240,170,0.55)'); gr.addColorStop(0.5, 'rgba(255,230,150,0.18)'); gr.addColorStop(1, 'rgba(255,230,150,0)');
+    const tip = (ang) => iso(cx + Math.cos(ang) * L, cy + Math.sin(ang) * L);
+    const p1 = tip(a - half), p2 = tip(a + half), far = Math.hypot(p1[0] - x, p1[1] - y), gr = g.createRadialGradient(x, y, 2, x, y, far);
+    gr.addColorStop(0, 'rgba(255,240,170,0.6)'); gr.addColorStop(0.08, 'rgba(255,232,150,0.3)'); gr.addColorStop(0.5, 'rgba(255,230,150,0.12)'); gr.addColorStop(1, 'rgba(255,230,150,0.03)');
     g.fillStyle = gr; g.beginPath(); g.moveTo(x, y); g.lineTo(p1[0], p1[1]); g.lineTo(p2[0], p2[1]); g.closePath(); g.fill();
     g.fillStyle = 'rgba(255,245,200,0.9)'; g.beginPath(); g.arc(x, y, 5 + Math.sin(t * 3) * 0.8, 0, 7); g.fill();
+    g.restore();
+  }
+  drawDragon(g, color, t, fire) { // 2.4: drawn facing right, centred on its shadow; the body flies ~48 px up
+    g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(0, 0, 30, 8, 0, 0, 7); g.fill();
+    const bob = Math.sin(t * 3) * 3, flap = Math.sin(t * 7);
+    g.save(); g.translate(0, -44 + bob); g.scale(1.15, 1.15);
+    const dark = '#5a1410', body = '#a3241c', belly = '#e3b05a', horn = '#efe4c8';
+    const wing = (side, k) => { // side: -1 back wing, +1 front wing — a broad bat wing that keeps its area while it beats
+      const up = -30 - flap * 13 * k, ox = side < 0 ? 5 : 0; // wing tip height; the back wing sits a little behind
+      const sh = [8 + ox, -6], wr = [-2 + ox, up * 0.62], tip = [-30 + ox, up], f1 = [-28 + ox, up * 0.42 + 2], f2 = [-20 + ox, up * 0.2 + 1], rear = [-12 + ox, -3];
+      g.fillStyle = side < 0 ? '#6e1a14' : '#b02a20'; g.strokeStyle = dark; g.lineWidth = 1.4;
+      g.beginPath(); g.moveTo(...sh); g.lineTo(...wr); g.lineTo(...tip);
+      g.quadraticCurveTo(tip[0] + 6, (tip[1] + f1[1]) / 2 + 4, ...f1); g.quadraticCurveTo(f1[0] + 6, (f1[1] + f2[1]) / 2 + 3, ...f2); g.quadraticCurveTo(f2[0] + 5, (f2[1] + rear[1]) / 2 + 3, ...rear);
+      g.closePath(); g.fill(); g.stroke();
+      g.save(); g.clip(); g.fillStyle = color; g.globalAlpha = side < 0 ? 0.3 : 0.45; g.beginPath(); g.moveTo(...wr); g.lineTo(...tip); g.lineTo(...f1); g.lineTo(...f2); g.closePath(); g.fill(); g.restore(); // owner's colour on the outer membrane
+      g.strokeStyle = dark; g.lineWidth = 2; g.beginPath(); g.moveTo(...sh); g.lineTo(...wr); g.lineTo(...tip); g.stroke(); // arm
+      g.lineWidth = 1; g.beginPath(); g.moveTo(...wr); g.lineTo(...f1); g.moveTo(...wr); g.lineTo(...f2); g.stroke(); // fingers
+      g.fillStyle = horn; g.beginPath(); g.moveTo(wr[0], wr[1]); g.lineTo(wr[0] + 2, wr[1] - 5); g.lineTo(wr[0] + 3, wr[1] + 1); g.fill(); // wrist claw
+    };
+    wing(-1, 0.8);
+    g.strokeStyle = body; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(-14, 2); g.quadraticCurveTo(-30, 10 + Math.sin(t * 4) * 3, -42, 2); g.stroke(); // tail
+    g.fillStyle = dark; g.beginPath(); g.moveTo(-42, 2); g.lineTo(-50, -3); g.lineTo(-47, 5); g.closePath(); g.fill(); // tail spade
+    g.fillStyle = body; g.beginPath(); g.ellipse(-2, 0, 17, 9, -0.1, 0, 7); g.fill(); // body
+    g.fillStyle = belly; g.beginPath(); g.ellipse(0, 4, 13, 4.5, -0.1, 0, Math.PI); g.fill();
+    g.strokeStyle = '#c08a40'; g.lineWidth = 0.8; for (let k = -8; k <= 8; k += 4) { g.beginPath(); g.moveTo(k, 3); g.lineTo(k + 1, 8); g.stroke(); }
+    g.fillStyle = dark; for (let k = -12; k <= 8; k += 5) { g.beginPath(); g.moveTo(k, -8); g.lineTo(k + 2, -13); g.lineTo(k + 4, -8); g.fill(); } // back spikes
+    g.fillStyle = dark; g.fillRect(-8, 6, 3, 6); g.fillRect(4, 6, 3, 6); // tucked legs
+    g.strokeStyle = body; g.lineWidth = 7; g.beginPath(); g.moveTo(10, -4); g.quadraticCurveTo(20, -14, 26, -14); g.stroke(); // neck
+    g.save(); g.translate(29, -14); // head
+    g.fillStyle = body; g.beginPath(); g.ellipse(0, 0, 8, 5, 0.1, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(4, -2); g.lineTo(13, 0); g.lineTo(4, 3); g.closePath(); g.fill(); // snout
+    g.fillStyle = fire ? '#ffd040' : '#ffe080'; g.beginPath(); g.arc(1, -2, 1.6, 0, 7); g.fill(); // eye
+    g.fillStyle = horn; g.beginPath(); g.moveTo(-3, -3); g.lineTo(-10, -11); g.lineTo(-1, -5); g.fill(); g.beginPath(); g.moveTo(0, -4); g.lineTo(-4, -13); g.lineTo(2, -5); g.fill();
+    if (fire) { // breathing: a flame from the jaws down towards the ground
+      g.globalCompositeOperation = 'lighter';
+      for (let k = 0; k < 9; k++) { const q = k / 8, fx = 12 + q * 26, fy = 2 + q * 30 + Math.sin(t * 30 + k) * 2, r = 2 + q * 7; g.fillStyle = `rgba(255,${Math.round(220 - q * 140)},40,${0.75 - q * 0.45})`; g.beginPath(); g.arc(fx, fy, r, 0, 7); g.fill(); }
+      g.globalCompositeOperation = 'source-over';
+    }
+    g.restore();
+    wing(1, 1);
     g.restore();
   }
   sleepingDragon(g, x, y, color, t) { // the dragon curled up on its nest, breathing slowly, a wisp of smoke
@@ -1794,7 +1867,7 @@ export class Renderer {
       const x = bx + a.x, y = by + a.y;
       if (a.k === 'flag') this.cloth(g, x, y, a.color, t, banner);
       else if (a.k === 'geoflag') this.geoFlag(g, x, y, t);
-      else if (a.k === 'beam' && b.progress >= 100 && (b.mw || 0) > 0) this.lighthouseBeam(g, x, y, this.time); // 2.3: the rotating light
+      else if (a.k === 'beam' && b.progress >= 100 && (b.mw || 0) > 0) this.lighthouseBeam(g, x, y, b); // the rotating light (2.4: reaches the map edge)
       else if (a.k === 'nest' && b.progress >= 100 && !(b.mw || 0)) this.sleepingDragon(g, x, y, a.color, this.time + (b.id % 5));
       else if (a.k === 'bell') { const sw = this.ringing && b.owner === this.ringing ? Math.sin(t * 9) * 0.5 : Math.sin(t) * 0.04; g.save(); g.translate(x, y); g.rotate(sw); g.fillStyle = '#c8a040'; g.beginPath(); g.moveTo(-6, 13); g.quadraticCurveTo(0, -3, 6, 13); g.closePath(); g.fill(); g.fillStyle = '#9a7a20'; g.fillRect(-6.5, 12, 13, 2); g.fillStyle = '#5a4a20'; g.beginPath(); g.arc(0, 15, 1.6, 0, 7); g.fill(); g.restore(); }
       else if (a.k === 'water') { for (let k = 0; k < 6; k++) { const ph = (t * 1.2 + k / 6) % 1, ang = k / 6 * 6.283; g.fillStyle = `rgba(170,215,255,${0.85 - ph * 0.6})`; g.beginPath(); g.arc(x + Math.cos(ang) * ph * 11, y - Math.sin(ph * Math.PI) * 9 + ph * 16 + Math.sin(ang) * ph * 3, 1.5, 0, 7); g.fill(); } }

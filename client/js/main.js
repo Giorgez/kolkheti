@@ -186,7 +186,9 @@ function updateIdleBar() {
 function renderIdeas() {
   if ($('ideas').classList.contains('hidden') || !S.sugg) return;
   const row = (x) => `<div class="sg-row ${x.st}"><div class="sg-top"><b>${esc(x.name)}</b> <span class="sg-st ${x.st}">${x.kind === 'bug' ? '🐞 ' : ''}${KA.sugg.st[x.st]}</span>${x.kind === 'idea' && (x.st === 'planned' || x.st === 'done') ? `<button class="sg-like ${x.liked ? 'on' : ''}" data-like="${x.id}">👍 ${x.likes}</button>` : ''}</div><div class="sg-text">${esc(x.text)}</div></div>`;
-  $('ideas-body').innerHTML = `<h3>${KA.sugg.board}</h3>${S.sugg.pub.length ? S.sugg.pub.map(row).join('') : `<p class="muted">${KA.sugg.empty}</p>`}` + (S.sugg.mine.length ? `<h3>${KA.sugg.mine}</h3>${S.sugg.mine.map(row).join('')}` : '');
+  const mrow = (x) => row(x).replace('<div class="sg-top">', `<div class="sg-top"><button class="sg-x" data-hide="${x.id}" title="${KA.sugg.hide}">✕</button>`); // 2.4: clear your own entries
+  $('ideas-body').innerHTML = (S.sugg.mine.length ? `<h3>${KA.sugg.mine}</h3>${S.sugg.mine.map(mrow).join('')}` : '') + `<h3>${KA.sugg.board}</h3>${S.sugg.pub.length ? S.sugg.pub.map(row).join('') : `<p class="muted">${KA.sugg.empty}</p>`}`;
+  $('ideas-body').querySelectorAll('[data-hide]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'suggHide', id: +b.dataset.hide }); });
   $('ideas-body').querySelectorAll('[data-like]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'like', id: +b.dataset.like }); });
 }
 function tileState(id, on, txt) { const b = $(id); if (!b) return; b.classList.toggle('off', !on); const st = b.querySelector('.mstate'); if (st) st.textContent = txt || (on ? KA.menu.on : KA.menu.off); }
@@ -317,6 +319,7 @@ function onSnap(m) {
   if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : m.nr === 'stone' ? KA.alarm.stoneReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
   if (m.uty) { S.uty = m.uty; renderTypeBar(); }
+  if (m.hh) S.hh = m.hh;
   if (m.rw) { const old = S.rw; S.rw = m.rw; renderLevel(); if (!old || old[4] !== m.rw[4] || old[5] !== m.rw[5] || old[2] !== m.rw[2]) updatePanel(true); }
   if (m.ex) { const b = Uint8Array.from(atob(m.ex), c => c.charCodeAt(0)); for (let i = 0; i < S.explored.length; i++) if ((b[i >> 3] >> (i & 7)) & 1) S.explored[i] = 1; S.mmDirty = true; } // 2.2: teammates' explored map
   if (m.pu) { const was = S.al; S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; S.al = m.al || 0; S.gr = m.gr || null; R.ringing = S.al > 0 ? S.me : 0; if (S.al) S.pu = S.pu.concat([['alarm', S.al, 0]]); updatePuBar(); if (!!was !== !!S.al) updatePanel(true); }
@@ -353,6 +356,7 @@ function onSnap(m) {
   if (m.n && m.n.e === 'survived') { sfx('victory'); toast(t('lvl.survived', { n: m.n.xp }), 'big'); }
   if (m.n && m.n.e === 'tcReward') { sfx('coins'); toast(t('lvl.tcReward', { c: m.n.coins, x: m.n.xp, n: m.n.name }), 'big'); }
   if (m.n && m.n.e === 'lhOut') toast(KA.lh.out, 'warn');
+  if (m.n && m.n.e === 'heroBack') { sfx('horn'); toast(KA.hero.back, 'big'); }
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
   if (m.n && m.n.e === 'coins') { sfx('coins'); toast(KA.coin.got.replace('{n}', m.n.n) + (KA.coin.why[m.n.why] ? ' — ' + KA.coin.why[m.n.why] : ''), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'suggOk') { sfx('victory'); toast(KA.sugg.ok, 'big'); $('btn-gift').classList.add('hot'); }
@@ -393,6 +397,7 @@ function onEvent(ev) {
   if (ev.e === 'fire') S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 900 });
   if (ev.e === 'breath') { S.fx.push({ k: 'breath', x: ev.x, y: ev.y, x2: ev.tx, y2: ev.ty, t: now, d: 900 }); sfxAt('crackle', ev.tx, ev.ty); } // 2.3: dragon fire
   if (ev.e === 'dragonUp') sfxAt('horn', ev.x, ev.y);
+  if (ev.e === 'trade' && ev.o === S.me) { S.fx.push({ k: 'pop', x: ev.x, y: ev.y, t: now, d: 1600, text: '+' + ev.n + ' 🪙' }); sfxAt('coins', ev.x, ev.y); }
   if (ev.e === 'arrow' || ev.e === 'stone') {
     const wx = WX.k === 'wind' ? [Math.cos(WX.ang), Math.sin(WX.ang)] : null, miss = ev.m && wx ? 1.4 : 0;
     S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2 + (wx ? wx[0] * miss : 0), y2: ev.y2 + (wx ? wx[1] * miss : 0), wind: wx, t: now, d: 300 });
@@ -452,6 +457,7 @@ cv.addEventListener('mousedown', e => {
   if (e.button === 1) { mdrag = { x: e.clientX, y: e.clientY, cx: S.cam.x, cy: S.cam.y }; e.preventDefault(); return; }
   if (e.button === 2) { onRightClick(e.clientX, e.clientY); return; }
   if (e.button === 0) {
+    if (S.dline) { const [tx, ty] = screenToTile(e.clientX, e.clientY); dlineClick(tx, ty); return; } // 2.4 dragon fly-by
     if (S.admPick) { const [tx, ty] = screenToTile(e.clientX, e.clientY); S.admPick = false; S.admSpot = [Math.floor(tx), Math.floor(ty)]; toast(KA.adm.invPicked.replace('{x}', S.admSpot[0]).replace('{y}', S.admSpot[1])); S.pings.push({ x: tx, y: ty, t: performance.now() }); openDlg('admin'); return; }
     if (S.build) {
       if (isLine(S.build) && !S.lineStart) { const [tx, ty] = screenToTile(e.clientX, e.clientY); S.lineStart = [Math.floor(tx), Math.floor(ty)]; S.lineDrag = true; sfx('click'); return; }
@@ -574,7 +580,8 @@ function boxSelect(d, add) {
 
 const BOSS_ID = -3;
 const BIG_UNITS = new Set(['horseman', 'aznauri', 'scout', 'b_cav', 'b_arch']);
-const mine = (e) => e.owner === S.me || (S.bossCtl && e.owner === BOSS_ID && e.k === 'u');
+const lent = (e) => !!(S.hh && S.hh.includes(e.owner) && (e.k === 'u' ? (e.type === 'villager' || (UNITS[e.type] && UNITS[e.type].naval)) : (BUILDINGS[e.type].workers || e.type === 'tower' || e.type === 'post'))); // 2.4 ხელი-ხელს ბანს
+const mine = (e) => e.owner === S.me || (S.bossCtl && e.owner === BOSS_ID && e.k === 'u') || lent(e);
 function selectedOwn() { return [...S.sel].map(id => S.ents.get(id)).filter(e => e && mine(e)); }
 
 function onRightClick(px, py) {
@@ -602,6 +609,11 @@ function lineTiles(a, b) {
   else if (ady > 2 * adx) for (let i = 0; i <= ady; i++) out.push([a[0], a[1] + i * sy]);
   else for (let i = 0; i <= Math.min(adx, ady); i++) out.push([a[0] + i * sx, a[1] + i * sy]);
   return out.slice(0, S.build === 'bridge' ? RULES.maxBridge : RULES.maxWallLine);
+}
+function dlineClick(tx, ty) { // first tap = where the fire starts, second = where it ends
+  const d = S.dline; sfx('click');
+  if (!d.a) { d.a = [tx, ty]; toast(KA.dr.lineEnd); return; }
+  send({ t: 'dragonLine', id: d.id, x1: d.a[0], y1: d.a[1], x2: tx, y2: ty }); S.dline = null; sfx('horn');
 }
 function placeBuilding(keep) {
   const vills = selectedOwn().filter(e => e.k === 'u' && e.type === 'villager');
@@ -762,6 +774,7 @@ cv.addEventListener('touchcancel', () => { if (tch) clearTimeout(tch.timer); tch
 
 function onTap(px, py) {
   mouse = { x: px, y: py, over: false };
+  if (S.dline) { const [tx, ty] = screenToTile(px, py); dlineClick(tx, ty); return; }
   if (S.build) {
     const [tx, ty] = screenToTile(px, py);
     if (isLine(S.build)) { mouse.over = true; S.touchGhost = null; placeBuilding(false); if (S.lineStart) S.touchGhost = [tx, ty]; else S.touchGhost = null; return; }
@@ -959,11 +972,11 @@ function openRewards() {
   for (let n = 1; n <= BAL.xp.maxLevel; n++) {
     const r = KA.lvl.reward[n], open = L >= n;
     if (!r) { rows.push(`<div class="rw-row soon"><span class="rw-lv">${t('lvl.short', { n })}</span><div class="rw-blur"><b>??????</b><span>?????????????</span></div></div>`); continue; }
-    rows.push(`<div class="rw-row ${open ? 'open' : 'locked'}"><span class="rw-lv">${t('lvl.short', { n })}</span><img src="${icon(n === 1 ? 'lighthouse' : 'dragonnest')}"><div><b>${open ? '✅ ' : '🔒 '}${r[0]}</b><span>${r[1]}</span><small>${t('lvl.atXp', { x: xpForLevel(n) })}</small></div></div>`);
+    rows.push(`<div class="rw-row ${open ? 'open' : 'locked'}"><span class="rw-lv">${t('lvl.short', { n })}</span><img src="${icon(['', 'lighthouse', 'dragonnest', 'royalstable', 'caravan', 'amirani'][n] || 'tc')}"><div><b>${open ? '✅ ' : '🔒 '}${r[0]}</b><span>${r[1]}</span><small>${t('lvl.atXp', { x: xpForLevel(n) })}</small></div></div>`);
   }
   box.innerHTML = `<div class="rw-card"><h3>⭐ ${KA.lvl.title}</h3><div class="rw-me">${t('lvl.me', { n: L, x: xp })}</div>
     <div class="rw-how">${t('lvl.how', { a: BAL.xp.tcKill, b: BAL.xp.survive, c: BAL.xp.unit })}</div>
-    <div class="rw-list">${rows.slice(0, 2).join('')}<div class="rw-soon">🔒 ${KA.lvl.soon}</div><div class="rw-more">${rows.slice(2).join('')}</div></div>
+    <div class="rw-list">${rows.slice(0, 5).join('')}<div class="rw-soon">🔒 ${KA.lvl.soon}</div><div class="rw-more">${rows.slice(5).join('')}</div></div>
     <small class="muted">${S.wipeAt ? KA.lvl.resetNote : KA.lvl.keepNote}</small></div>`;
 }
 function bannerPopup() { // 2.3 (C5): clicking a banner shows its text (plain text, never HTML)
@@ -1002,7 +1015,7 @@ function updatePanel(force) {
     if (e.k === 'b' && e.burn) h += `<div class="burnline">🔥 ${t('fire.left', { n: e.burn })}<small>${KA.fire.help}</small></div>`;
     if (e.k === 'b' && e.upg) h += `<div class="queue"><img class="qtech" src="${art('rock')}"><div class="bar small"><b style="width:${e.upg}%"></b></div></div>`;
     if (e.k === 'u') {
-      h += `<div class="sel-state">${e.task === 8 && e.st === 0 ? KA.autoOn : (KA.states[e.st] || '')}${e.carry ? ` · ${KA.carrying} ${ico(e.carry)}` : ''}</div>`;
+      h += `<div class="sel-state">${e.type === 'dragon' ? '🐉 ' + KA.dr.flying + (S.dline && S.dline.id === e.id ? ' · ' + (S.dline.a ? KA.dr.lineEnd : KA.dr.lineStart) : '') : e.task === 8 && e.st === 0 ? KA.autoOn : (KA.states[e.st] || '')}${e.carry ? ` · ${KA.carrying} ${ico(e.carry)}` : ''}</div>`;
       h += `<div class="sel-desc">${KA.desc[e.type]}</div>`;
     } else {
       if (e.progress < 100) h += `<div class="sel-state">${KA.underConstruction}: ${e.progress}%</div>`;
@@ -1120,6 +1133,7 @@ function updatePanel(force) {
     if (out) btn(KA.dr.back, icon('dragonnest'), '', () => send({ t: 'dragon', id: nb.id, a: 'back' }));
     else if (rest <= 0) btn(KA.dr.fly, icon('dragonnest'), freeLeft > 0 ? KA.dr.freeTag : costStr(BAL.dragon.useCost), () => { send({ t: 'dragon', id: nb.id, a: 'fly' }); sfx('horn'); });
   }
+  if (own.length === 1 && own[0].k === 'u' && own[0].type === 'dragon') btn(KA.dr.line, icon('dragon'), '', () => { S.dline = { id: own[0].id, a: null }; toast(KA.dr.lineStart); }, KA.dr.lineHelp);
   if (own.length === 1 && own[0].k === 'u' && own[0].type === 'dragon') btn(KA.dr.back, icon('dragonnest'), '', () => { const nest = [...S.ents.values()].find(e => e.k === 'b' && e.type === 'dragonnest' && e.owner === S.me); if (nest) send({ t: 'dragon', id: nest.id, a: 'back' }); });
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'banner' && own[0].progress >= 100) { // 2.3 ბანერი: write its text
     const bn = own[0];
@@ -1133,6 +1147,8 @@ function updatePanel(force) {
   if (own.length === 1 && own[0].k === 'b' && own[0].progress >= 100 && BUILDINGS[own[0].type].trains) {
     const bb = own[0];
     for (const t of BUILDINGS[bb.type].trains) {
+      if (UNITS[t].lvl && (S.match || bb.owner !== S.me)) continue; // level rewards: public servers, own buildings
+      if (UNITS[t].lvl && myLevel() < UNITS[t].lvl) { const lb = btn(`🔒 ${KA.units[t]}`, icon(t), KA.lvl.need.replace('{n}', UNITS[t].lvl), () => openRewards(), KA.desc[t]); lb.classList.add('locked'); continue; } // 2.4 (t is the unit type here)
       const b = btn(KA.units[t], icon(t), costStr(UNITS[t].cost), (ev) => { S.lastTrain = t; send({ t: 'train', id: bb.id, type: t, n: ev && ev.shiftKey ? 5 : 1 }); }, KA.desc[t], KA.batchHint);
       if (bb.rep === t) b.classList.add('repeat');
     }
@@ -1143,7 +1159,10 @@ function updatePanel(force) {
   if (own.length === 1 && own[0].k === 'b' && own[0].progress >= 100 && BUILDINGS[own[0].type].researches) {
     for (const t of BUILDINGS[own[0].type].researches) {
       if (S.tech.has(t) || S.researching.has(t)) continue;
-      if (TECHS[t].req && !S.tech.has(TECHS[t].req)) continue;
+      if (TECHS[t].req && !S.tech.has(TECHS[t].req)) { // 2.4: show the next step locked instead of hiding it, so players know it exists
+        const [nm, ds] = KA.techs[t], rq = KA.techs[TECHS[t].req][0];
+        const lb = btn(`🔒 ${nm}`, art(t), costStr(TECHS[t].cost), () => toast(KA.techFirst.replace('{n}', rq), 'warn'), ds, KA.techFirst.replace('{n}', rq)); lb.classList.add('tech', 'locked'); continue;
+      }
       const [nm, ds] = KA.techs[t];
       const b = btn(nm, art(t), costStr(TECHS[t].cost), () => send({ t: 'research', id: own[0].id, tech: t }), ds);
       b.classList.add('tech'); if (TIER[t]) b.insertAdjacentHTML('beforeend', `<span class="tier">${TIER[t]}</span>`);
@@ -1159,6 +1178,7 @@ function updatePanel(force) {
   if (own.length === 1 && own[0].type === 'tower' && own[0].progress >= 100 && !own[0].up && !own[0].upg) { const b = btn(KA.techs.rock[0], art('rock'), costStr(RULES.rockCost), () => send({ t: 'rock', id: own[0].id }), KA.techs.rock[1]); b.classList.add('tech'); }
   if (own.length === 1 && own[0].k === 'b' && BUILDINGS[own[0].type].deco) btn(KA.moveDeco, icon(own[0].type), costStr(RULES.decoMove), () => { S.moveDeco = own[0].id; S.build = own[0].type; S.lineStart = null; toast(KA.moveDecoHint); }, KA.moveDecoHelp); // 2.2
   if (own.some(e => e.k === 'u')) btn(KA.stop, null, '', () => send({ t: 'stop', ids: own.map(e => e.id) }));
+  if (own.some(e => e.owner !== S.me)) return; // a teammate's things: no delete
   const del = btn(KA.del, null, '', () => { for (const e of own) send({ t: 'del', id: e.id }); }); del.classList.add('danger'); delete del.dataset.hot; (del.querySelector('kbd') || del.appendChild(document.createElement('kbd'))).textContent = 'Del'; hot--;
 }
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1180,7 +1200,8 @@ function icon(type) {
     g.translate(48, 92); g.scale(sc, sc); g.translate(-bx, -by);
     R.drawBuilding(g, { type, x: 0, y: 0, size: s, progress: 100, links: [[1, -1], [-1, 1]] }, color, false);
   } else {
-    g.translate(48, 84); g.scale(3, 3);
+    const sc = { dragon: 1.15, amirani: 1.45, caravan: 2.1 }[type] || 3; // 2.4: big units drawn smaller so they fit
+    g.translate(type === 'dragon' ? 46 : 48, type === 'dragon' ? 90 : 84); g.scale(sc, sc);
     R.drawUnit(g, { type, rx: 0, ry: 0, id: 1, face: 1 }, color, false);
   }
   VIEW.r = savedR;
@@ -1400,10 +1421,13 @@ function admXpInfo() {
   $('adm-xpinfo').textContent = p ? t('adm.xpInfo', { l: p.lvl || 0, x: p.xp || 0, h: p.lh || 0, d: p.du || 0 }) : '';
 }
 function renderAdminSugg() {
-  const only = $('adm-ideas-new').checked, l = (S.suggAll || []).filter(x => !only || x.st === 'new').sort((a, b) => b.at - a.at).slice(0, 100);
+  const only = $('adm-ideas-new').checked, l = (S.suggAll || []).filter(x => !only || x.st === 'new').sort((a, b) => (a.st === 'new' ? 0 : 1) - (b.st === 'new' ? 0 : 1) || b.at - a.at).slice(0, 150); // 2.4: new ones always on top
   $('adm-ideas').innerHTML = l.length ? l.map(x => `<div class="sg-row ${x.st}"><div class="sg-top"><b>${esc(x.name)}</b> <span class="sg-st ${x.st}">${x.kind === 'bug' ? '🐞 ' + KA.sugg.bug : '💡 ' + KA.sugg.idea} · ${KA.sugg.st[x.st]}</span> <span class="muted">👍 ${x.likes} · ${new Date(x.at).toLocaleDateString('ka-GE')}</span></div><div class="sg-text">${esc(x.text)}</div>
-    <div class="adm-row"><button data-sg="${x.id}" data-st="planned">✓ ${KA.adm.approveIdea}</button><button data-sg="${x.id}" data-st="done" class="secondary">${KA.sugg.st.done}</button><button data-sg="${x.id}" data-st="rejected" class="danger-btn">${KA.adm.reject}</button></div></div>`).join('') : `<p class="muted">${KA.sugg.empty}</p>`;
+    <div class="adm-row"><button data-sg="${x.id}" data-st="planned">✓ ${KA.adm.approveIdea}</button><button data-sg="${x.id}" data-st="done" class="secondary">${KA.sugg.st.done}</button><button data-sg="${x.id}" data-st="rejected" class="danger-btn">${KA.adm.reject}</button><button data-sgdel="${x.id}" class="danger-btn">🗑 ${KA.adm.ideaDel}</button></div></div>`).join('') : `<p class="muted">${KA.sugg.empty}</p>`;
   $('adm-ideas').querySelectorAll('[data-sg]').forEach(b => b.onclick = () => send({ t: 'adm', a: 'suggSet', id: +b.dataset.sg, st: b.dataset.st }));
+  $('adm-ideas').querySelectorAll('[data-sgdel]').forEach(b => b.onclick = () => send({ t: 'adm', a: 'suggDel', id: +b.dataset.sgdel }));
+  const old = (S.suggAll || []).filter(x => x.st !== 'new'); // one button clears everything already handled
+  if (old.length) { const b = document.createElement('button'); b.className = 'danger-btn'; b.textContent = t('adm.ideaDelOld', { n: old.length }); b.onclick = () => { if (confirm(t('adm.ideaDelOld', { n: old.length }) + '?')) send({ t: 'adm', a: 'suggDel', ids: old.map(x => x.id) }); }; $('adm-ideas').prepend(b); }
 }
 $('adm-ideas-new').onchange = renderAdminSugg; $('adm-ideas-refresh').onclick = () => send({ t: 'adm', a: 'suggAll' });
 $('adm-search').oninput = renderAdmTable; $('adm-online').onchange = renderAdmTable; $('adm-refresh').onclick = () => send({ t: 'adm', a: 'players' });
@@ -2661,6 +2685,7 @@ function giftTo(id, name) {
   box.querySelectorAll('[data-gd]').forEach(b => b.onclick = () => { if (confirm(t('th.giftSure', { d: KA.blds[b.dataset.gd] || b.dataset.gd, n: name }))) { send({ t: 'giftDeco', to: id, d: b.dataset.gd }); sfx('chest'); $('thdlg').classList.add('hidden'); } });
 }
 $('lvl-pill').onclick = () => { sfx('click'); openRewards(); };
+R.beam = BAL.lighthouse; // 2.4: the renderer draws the beam where the server lights the map
 setInterval(() => { for (const el of document.querySelectorAll('.srv-wipe[data-wipe]')) { const at = +el.dataset.wipe; if (at) el.textContent = t('srv.every', { d: (+el.dataset.days || 14) / 7 }) + ' · ' + t('srv.left', { t: fmtLong(at - Date.now()) }); } }, 1000); // 2.3: countdown under GEO 1
 function fmtLong(ms) { ms = Math.max(0, ms); const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4); return d ? t('srv.dhm', { d, h, m }) : h ? t('srv.hm', { h, m }) : t('srv.m', { m }); }
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };

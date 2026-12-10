@@ -526,10 +526,12 @@ export class Game {
   }
   suggFor(p) { // public board (approved ideas) + your own entries
     const pub = (this.sugg || []).filter(x => x.kind === 'idea' && (x.st === 'planned' || x.st === 'done'));
-    const mine = (this.sugg || []).filter(x => x.by === p.id && !pub.includes(x));
+    const mine = (this.sugg || []).filter(x => x.by === p.id && !pub.includes(x) && !x.hidden); // 2.4: entries the author removed are hidden
     const map = x => ({ id: x.id, name: x.name, kind: x.kind, text: x.text, at: x.at, st: x.st, likes: x.likes.length, liked: x.likes.includes(p.id), mine: x.by === p.id });
     return { pub: pub.sort((a, b) => b.likes.length - a.likes.length || b.at - a.at).slice(0, 80).map(map), mine: mine.slice(-20).reverse().map(map) };
   }
+  cmdSuggHide(p, id) { const x = (this.sugg || []).find(s => s.id === id && s.by === p.id); if (x) x.hidden = true; } // 2.4: the author clears an entry from their list
+  suggDel(ids) { const set = new Set(ids); const n = (this.sugg || []).length; this.sugg = (this.sugg || []).filter(x => !set.has(x.id)); return n - this.sugg.length; } // 2.4: admin deletes entries
   cmdLike(p, id) {
     const x = (this.sugg || []).find(s => s.id === id); if (!x || x.kind !== 'idea' || !(x.st === 'planned' || x.st === 'done')) return;
     const i = x.likes.indexOf(p.id); if (i >= 0) x.likes.splice(i, 1); else x.likes.push(p.id);
@@ -822,10 +824,25 @@ export class Game {
     }
     for (const g of [...this.visList.keys()]) if (!groups.has(g)) this.visList.delete(g);
     for (const g of [...this.vis.keys()]) if (!groups.has(g)) this.vis.delete(g);
+    this.beamList = this.beamList || new Map(); // 2.4: lighthouse beams light their direction to the map edge, only while the beam is there (not added to the explored map)
+    for (const [g, l] of this.beamList) { const v = this.vis.get(g); if (v) for (const k of l) if (v[k] === 2) v[k] = 0; }
+    this.beamList.clear();
     for (const e of this.ents.values()) {
       const g = ownerG.get(e.owner); if (!g) continue;
       if (e.k === 'b') this.stamp(this.vis.get(g), e.x + e.size / 2, e.y + e.size / 2, this.sightOf(e) + e.size / 2, this.visList.get(g));
       else this.stamp(this.vis.get(g), e.x, e.y, this.sightOf(e, this.players.get(e.owner)), this.visList.get(g));
+    }
+    { const L = BAL.lighthouse, ang = this.beamAngle(Date.now());
+      for (const b of this.ents.values()) {
+        if (b.k !== 'b' || b.type !== 'lighthouse' || !b.lit || b.progress < 1) continue;
+        const g = ownerG.get(b.owner); if (!g) continue; const v = this.vis.get(g); if (!this.beamList.has(g)) this.beamList.set(g, []); const list = this.beamList.get(g);
+        const cx = b.x + b.size / 2, cy = b.y + b.size / 2, ca = Math.cos(ang), sa = Math.sin(ang);
+        for (let r = b.size; r < L.beamLen; r += 0.9) {
+          const half = Math.max(1, r * Math.tan(L.beamHalf)), px = cx + ca * r, py = cy + sa * r;
+          if (px < -half || py < -half || px > W + half || py > H + half) break;
+          for (let w = -half; w <= half; w += 0.9) { const tx = Math.floor(px - sa * w), ty = Math.floor(py + ca * w); if (tx >= 0 && ty >= 0 && tx < W && ty < H) { const k = ty * W + tx; if (!v[k]) { v[k] = 2; list.push(k); } } }
+        }
+      }
     }
     const now = Date.now();
     for (const [g, members] of groups) {
@@ -970,7 +987,7 @@ export class Game {
   // ---------- შურდული: per-tower rock upgrade ----------
   cmdRockUpgrade(p, id) {
     const b = this.ents.get(id);
-    if (!b || b.k !== 'b' || b.owner !== p.id || (b.type !== 'tower' && b.type !== 'post') || b.progress < 1) return { err: 'bad' };
+    if (!b || b.k !== 'b' || (b.owner !== p.id && !this.lends(b.owner, p)) || (b.type !== 'tower' && b.type !== 'post') || b.progress < 1) return { err: 'bad' }; // 2.4: teammates may upgrade (and pay for) your towers
     if (b.rock || b.stone || b.upgT > 0) return { err: 'done' };
     const cost = b.type === 'post' ? RULES.stoneTowerCost : RULES.rockCost; // a lookout post becomes a stone tower that shoots
     if (!this.canAfford(p, cost)) return { err: 'res' };
@@ -1075,6 +1092,7 @@ export class Game {
 
   onBuilt(b) {
     b.builtAt = Date.now(); if (b.type === 'lighthouse') b.lit = true;
+    if (b.type === 'royalstable') { const o = this.players.get(b.owner); if (o) o.rstable = true; }
     if (!BUILDINGS[b.type].tile && !WALLSET.has(b.type)) this.events.push({ e: 'built', x: b.x + b.size / 2, y: b.y + b.size / 2, o: b.owner });
     const p = this.players.get(b.owner);
     const d = BUILDINGS[b.type];
@@ -1114,8 +1132,10 @@ export class Game {
       for (const it of e.q) if (it.tech) p.researching = (p.researching || []).filter(t => t !== it.tech);
       p.nb--; if (BUILDINGS[e.type].deco) p.nd = Math.max(0, (p.nd || 0) - 1); this.bset(p).delete(e.id); this.recalcPop(p);
       if (e.type === 'dragonnest' && e.fly && this.ents.has(e.fly)) this.removeEnt(this.ents.get(e.fly), 0, true);
+      if (e.type === 'royalstable') p.rstable = this.countType(p, 'royalstable') > 0;
       if (!quiet) this.events.push({ e: 'bd', x: e.x + e.size / 2, y: e.y + e.size / 2, ko: killerOwner > 0 ? killerOwner : undefined });
     } else {
+      if (e.type === 'amirani' && this.worldId) p.heroAt = Date.now() + BAL.amirani.respawnMin * 60e3; // 2.4: the hero comes back at the town hall
       if (e.type === 'dragon') { p.pop++; const nest = this.ents.get(e.nest); if (nest) { nest.fly = 0; nest.cdUntil = Date.now() + BAL.dragon.cooldownSec * 1000; } } // 2.3: back on its nest (or shot down): it rests
       p.pop--; if (killerOwner > 0 && killerOwner !== e.owner) p.lost = (p.lost || 0) + 1;
       this.events.push({ e: 'ud', x: e.x, y: e.y, t: e.type, ko: killerOwner > 0 ? killerOwner : undefined });
@@ -1183,11 +1203,12 @@ export class Game {
   }
   cmdMineFill(p, id) { // send the nearest villagers (idle ones first) to fill the mine's free places
     const b = this.ents.get(id);
-    if (!b || b.owner !== p.id || !BUILDINGS[b.type].workers || b.progress < 1) return;
+    if (!b || (b.owner !== p.id && !this.lends(b.owner, p)) || !BUILDINGS[b.type].workers || b.progress < 1) return;
+    const wo = b.owner; // 2.4: a teammate fills it with the owner's own villagers
     let free = BUILDINGS[b.type].workers - this.minersOf(b);
     if (free <= 0) return { err: 'mineFullErr' };
     const cx = b.x + 1, cy = b.y + 1;
-    const vs = [...this.ents.values()].filter(e => e.k === 'u' && e.owner === p.id && e.type === 'villager' && !(e.task && e.task.mine) && e.st !== ST.build && Math.hypot(e.x - cx, e.y - cy) < 40)
+    const vs = [...this.ents.values()].filter(e => e.k === 'u' && e.owner === wo && e.type === 'villager' && !(e.task && e.task.mine) && e.st !== ST.build && Math.hypot(e.x - cx, e.y - cy) < 40)
       .sort((a, c) => (a.st === ST.idle ? 0 : 1000) + Math.hypot(a.x - cx, a.y - cy) - ((c.st === ST.idle ? 0 : 1000) + Math.hypot(c.x - cx, c.y - cy)));
     let n = 0; for (const v of vs) { if (free <= 0) break; v.auto = null; if (this.setMine(v, b, true)) { free--; n++; } }
     return n ? { ack: 'gather' } : { err: 'noVillagers' };
@@ -1212,10 +1233,14 @@ export class Game {
   }
 
   // ---------- commands (from network) ----------
+  lends(ownerId, p) { // 2.4 ხელი-ხელს ბანს: the owner researched it and p is in the owner's team
+    if (!p || ownerId === p.id) return false; const o = this.players.get(ownerId);
+    return !!(o && !o.sys && o.team && o.team === p.team && (o.tech || []).includes('teamhand'));
+  }
   ownUnits(p, ids) {
     const out = [];
     if (!Array.isArray(ids)) return out;
-    for (const id of ids.slice(0, 200)) { const e = this.ents.get(id); if (e && e.k === 'u' && e.owner === p.id) out.push(e); }
+    for (const id of ids.slice(0, 200)) { const e = this.ents.get(id); if (e && e.k === 'u' && (e.owner === p.id || (this.lends(e.owner, p) && (e.type === 'villager' || UNITS[e.type].naval)))) out.push(e); } // 2.4: a teammate's villagers and boats with ხელი-ხელს ბანს
     return out;
   }
 
@@ -1227,6 +1252,8 @@ export class Game {
     return { ack: 'attack' };
   }
   cmdRightClick(p, ids, x, y, targetId, form = 0) {
+    { const t = targetId && this.ents.get(targetId); if (t && t.type === 'market' && t.k === 'b') { const r = this.cmdTrade(p, ids, targetId); if (r) return r; } } // 2.4 ქარავანი
+    for (const u of this.ownUnits(p, ids)) if (u.trade) u.trade = null; // any other order ends a trade run
     if (Array.isArray(ids)) for (const id of ids.slice(0, 200)) { const u = this.ents.get(id); if (u && u.owner === p.id) u.amove = null; }
     if (p.admin && this.boss && Array.isArray(ids)) {
       const bu = ids.slice(0, 200).map(id => this.ents.get(id)).filter(e => e && e.k === 'u' && e.owner === BOSS);
@@ -1269,7 +1296,7 @@ export class Game {
       for (const u of units) this.setAttack(u, target);
       return { ack: 'attack' };
     }
-    if (target && target.owner === p.id) {
+    if (target && (target.owner === p.id || (units.length && units.every(u => u.owner === target.owner) && this.lends(target.owner, p)))) { // 2.4: a teammate's villagers work at that teammate's own buildings
       const nuns = units.filter(u => u.type === 'nun');
       for (const u of nuns) this.setHeal(u, target);
       if (target.k === 'u') { for (const u of units) if (u.type !== 'nun') this.setMove(u, target.x, target.y); return { ack: 'move' }; }
@@ -1743,8 +1770,12 @@ export class Game {
       if (b.q.length >= RULES.maxQueue) { if (!added) return { err: 'queueFull' }; break; }
       const c = UNITS[type].cost;
       if (!this.canAfford(p, c)) { if (!added) return { err: 'noRes' }; break; }
+      const ud = UNITS[type];
+      if (ud.lvl && (!this.worldId || (p.lvl || 0) < ud.lvl)) return { err: 'needLevel', lvl: ud.lvl }; // 2.4: LVL rewards
+      if (ud.max && this.countUnits(p, type) + this.queued(p, type) >= ud.max) { if (!added) return { err: 'unitMax', n: ud.max }; break; }
+      if (ud.hero && p.heroAt) return { err: 'heroWait' };
       this.pay(p, c);
-      b.q.push({ type, t: UNITS[type].time });
+      b.q.push({ type, t: ud.time * (ud.cls === 'cav' && p.rstable ? BAL.royalStable.cavTime : 1) });
       added++;
     }
     return { ack: 'train' };
@@ -1773,6 +1804,8 @@ export class Game {
 
   cmdStop(p, ids) { for (const u of this.ownUnits(p, ids)) { u.st = ST.idle; u.path = null; u.task = null; u.target = 0; u.amove = null; } }
 
+  countUnits(p, type) { let n = 0; for (const e of this.ents.values()) if (e.k === 'u' && e.owner === p.id && e.type === type) n++; return n; }
+  queued(p, type) { let n = 0; for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.q) for (const q of b.q) if (q.type === type) n++; } return n; }
   maxBld(p) { return ((this.opts && this.opts.maxBld) || RULES.maxBuildings) + ((p.tech || []).includes('fort1') ? BAL.fort.fort1.bld : 0); }
   // ---------- 2.3 XP and levels ----------
   addXP(p, n, why) {
@@ -1780,6 +1813,34 @@ export class Game {
     p.xp = (p.xp || 0) + n; const L = levelOf(p.xp);
     if (L > (p.lvl || 0)) { p.lvl = L; p.notify = { e: 'levelUp', lvl: L }; this.events.push({ e: 'lvlup', o: p.id }); }
     p.xpGain = (p.xpGain || 0) + n; p.xpWhy = why;
+  }
+  heroTick(now) { // 2.4 ამირანი: back at the town hall after his rest; heals soldiers around him
+    const A = BAL.amirani;
+    for (const p of this.players.values()) if (p.heroAt && now >= p.heroAt) { const tc = this.townHall(p); if (!tc) continue; p.heroAt = 0; const h = this.spawnUnitNear(tc, 'amirani'); if (h) p.notify = { e: 'heroBack' }; }
+    for (const u of this.ents.values()) if (u.k === 'u' && u.type === 'amirani') this.query(u.x - A.healR, u.y - A.healR, u.x + A.healR, u.y + A.healR, (e) => {
+      if (e.k === 'u' && e !== u && e.owner === u.owner && MILITARY.has(e.type) && e.hp < UNITS[e.type].hp && Math.hypot(e.x - u.x, e.y - u.y) <= A.healR) e.hp = Math.min(UNITS[e.type].hp, e.hp + A.healPerSec);
+    });
+  }
+  cmdTrade(p, ids, targetId) { // 2.4 ქარავანი: right-click a friendly market far away → back and forth, gold for each trip home
+    const t = this.ents.get(+targetId), C = BAL.caravan; if (!t || t.type !== 'market' || t.progress < 1 || !this.allies(p.id, t.owner)) return null;
+    const cars = this.ownUnits(p, ids).filter(u => UNITS[u.type].trade); if (!cars.length) return null;
+    let home = null, bd = 1e9; for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.type === 'market' && b.progress >= 1 && b !== t) { const d = Math.hypot(b.x - cars[0].x, b.y - cars[0].y); if (d < bd) { bd = d; home = b; } } }
+    if (!home) return { err: 'needMarket' };
+    if (Math.hypot(home.x - t.x, home.y - t.y) < C.minDist) return { err: 'tradeNear', n: C.minDist };
+    for (const u of cars) { u.trade = { home: home.id, dest: t.id, leg: 1 }; u.st = ST.move; u.path = null; u.task = null; }
+    return { ack: 'trade' };
+  }
+  caravanStep(u, dt) {
+    const tr = u.trade, home = this.ents.get(tr.home), dest = this.ents.get(tr.dest), p = this.players.get(u.owner);
+    if (!home || !dest || !this.allies(u.owner, dest.owner)) { u.trade = null; u.st = ST.idle; return; }
+    const t = tr.leg ? dest : home;
+    if (this.distTo(u, t) <= 1.3) {
+      if (!tr.leg && p) { const g = Math.round(Math.hypot(home.x - dest.x, home.y - dest.y) * BAL.caravan.goldPerTile * (p.mods.trade || 1)); p.res.g += g; this.events.push({ e: 'trade', x: u.x, y: u.y, o: u.owner, n: g }); }
+      tr.leg = tr.leg ? 0 : 1; u.path = null; return;
+    }
+    u.moving = true;
+    if (!u.path && !u.inQ) this.reqPathRect(u, t.x, t.y, t.x + t.size - 1, t.y + t.size - 1, 1);
+    else if (u.path) this.follow(u, dt);
   }
   surviveTick(now) { // an attack is over (quiet for a while) and the town hall still stands → XP
     const X = BAL.xp;
@@ -1800,6 +1861,7 @@ export class Game {
     k.notify = { e: 'tcReward', coins: C.coins, xp: BAL.xp.tcKill, name: victim.name };
   }
   // ---------- 2.3 lighthouse (LVL 1) ----------
+  beamAngle(ms) { return (ms / 1000 * BAL.lighthouse.beamSpeed) % (Math.PI * 2); } // the same angle the browsers draw
   coastOK(x, y, size) { for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) { if (xx >= x && xx < x + size && yy >= y && yy < y + size) continue; if (xx >= 0 && yy >= 0 && xx < W && yy < H && this.tiles[yy * W + xx] === T.SEA) return true; } return false; }
   lighthouseTick() {
     const L = BAL.lighthouse;
@@ -1832,7 +1894,7 @@ export class Game {
     const D = BAL.dragon, p = this.players.get(u.owner), nest = this.ents.get(u.nest);
     u.cd = Math.max(0, u.cd - dt); u.moving = false; u.working = u.cd > D.breathEvery - 0.9; // fire shows for a moment after each breath
     const go = (tx, ty, stop) => { const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy); if (d <= stop + 0.05) return true; const m = Math.min(d - stop, D.speed * dt); u.x += dx / d * m; u.y += dy / d * m; u.x = Math.max(0, Math.min(W - 0.01, u.x)); u.y = Math.max(0, Math.min(H - 0.01, u.y)); u.face = dx > 0 ? 1 : -1; u.moving = true; this.rebucket(u); return false; };
-    if (!nest || this.time >= u.flyEnd) u.home = true;
+    if (!nest || this.time >= u.flyEnd) { u.home = true; u.line = null; }
     if (u.home) {
       if (!nest) { this.removeEnt(u, 0, true); return; }
       if (go(nest.x + nest.size / 2, nest.y + nest.size / 2, 0.3)) this.removeEnt(u, 0, true); // landed: removeEnt starts the rest
@@ -1855,7 +1917,37 @@ export class Game {
       return;
     }
     if (u.st === ST.attack) u.st = ST.idle;
-    if (u.dest && u.st === ST.move) { if (go(u.dest[0], u.dest[1], 0.1)) { u.st = ST.idle; u.dest = null; } }
+    if (u.line) { // 2.4 fly-by: to the start of the line, then along it breathing fire on everything below
+      const L = u.line;
+      if (!L.on) { if (go(L.x1, L.y1, 0.2)) { L.on = true; L.hit = new Set(); } return; }
+      u.cd2 = (u.cd2 || 0) - dt;
+      const done = go(L.x2, L.y2, 0.1);
+      if (u.cd2 <= 0) { u.cd2 = D.lineBreathEvery; this.dragonBurn(u, u.x + (L.x2 - L.x1) / (L.len || 1) * 0.8, u.y + (L.y2 - L.y1) / (L.len || 1) * 0.8, L.hit); }
+      u.working = true;
+      if (done) { u.line = null; u.st = ST.idle; }
+      return;
+    }
+    if (u.st === ST.move && u.goal) { const gx = (u.goal[0] + u.goal[2]) / 2 + 0.5, gy = (u.goal[1] + u.goal[3]) / 2 + 0.5; if (go(gx, gy, 0.1)) { u.st = ST.idle; u.goal = null; } } // 2.4: right-click moves it anywhere (straight over land and sea)
+    u.moving = true; // always flapping in the air
+  }
+  dragonBurn(u, x, y, hit) { // one breath on the ground at x,y; each target is hit once per fly-by
+    const D = BAL.dragon, R = D.breathRadius;
+    this.events.push({ e: 'fire', x, y }); this.events.push({ e: 'breath', x: u.x, y: u.y, tx: x, ty: y });
+    this.query(x - R - 2, y - R - 2, x + R + 2, y + R + 2, (e) => {
+      if (e === u || hit.has(e.id) || !this.ents.has(e.id) || e.owner === u.owner || (e.owner !== NATURE && !this.hostile(u.owner, e.owner))) return;
+      const ex = e.k === 'b' ? e.x + e.size / 2 : e.x, ey = e.k === 'b' ? e.y + e.size / 2 : e.y;
+      if (Math.hypot(ex - x, ey - y) > R + (e.k === 'b' ? e.size / 2 : 0)) return;
+      hit.add(e.id); this.damage(u, e, (e.k === 'b' ? BUILDINGS[e.type].hp * D.bldDmg : UNITS[e.type].hp * D.unitDmg), u.owner);
+    });
+  }
+  cmdDragonLine(p, id, x1, y1, x2, y2) { // 2.4: the player draws a line; the dragon flies along it breathing fire
+    const u = this.ents.get(+id), D = BAL.dragon;
+    if (!u || u.type !== 'dragon' || u.owner !== p.id || u.home) return { err: 'bad' };
+    const c = (v, m) => Math.max(0, Math.min(m - 0.01, +v || 0)); x1 = c(x1, W); y1 = c(y1, H); x2 = c(x2, W); y2 = c(y2, H);
+    let len = Math.hypot(x2 - x1, y2 - y1); if (len < 1) return { err: 'bad' };
+    if (len > D.lineMax) { x2 = x1 + (x2 - x1) / len * D.lineMax; y2 = y1 + (y2 - y1) / len * D.lineMax; len = D.lineMax; }
+    u.line = { x1, y1, x2, y2, len, on: false }; u.target = null; u.st = ST.idle; u.goal = null;
+    return { ack: 'dragonLine' };
   }
   cmdBanner(p, id, text) { // 2.3 (C5): text on a banner; plain text only, anyone can read it
     const b = this.ents.get(+id);
@@ -2017,6 +2109,7 @@ export class Game {
     }
     if (target.k === 'u' && UNITS[target.type].fly && att && att.k === 'u' && UNITS[att.type].range <= 1.2) return; // melee can't reach a dragon in the air
     if (tp && !tp.sys && attackerOwner && attackerOwner !== NATURE && attackerOwner !== tp.id && !this.allies(attackerOwner, tp.id) && this.worldId) { const now = Date.now(); tp.atkRec = tp.atkRec || { dmg: 0, start: now }; tp.atkRec.dmg += amount; tp.atkRec.last = now; } // 2.3: for 'survived an attack' XP
+    if (target.k === 'u' && UNITS[target.type].cls === 'cav' && tp && tp.rstable) amount = Math.max(1, amount - BAL.royalStable.cavArmor); // 2.4 სამეფო თავლა
     if (target.k === 'u') {
       const td = UNITS[target.type];
       if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
@@ -2172,7 +2265,7 @@ export class Game {
     this.auraTick();
     this.capitalTick(now);
     this.fireTick();
-    this.surviveTick(now); this.lighthouseTick();
+    this.surviveTick(now); this.lighthouseTick(); this.heroTick(now);
     for (const p of this.players.values()) if (!p.sys && p.res && !p.res.__g) Game.guardRes(p);
     this.ranchTick(); this.campTick(now);
     this.weatherTick(now);
@@ -2328,7 +2421,8 @@ export class Game {
 
   updateUnit(u, dt) {
     const def = UNITS[u.type];
-    if (def.fly) { this.dragonStep(u, dt); return; } // 2.3: the dragon flies straight over everything
+    if (def.fly) { this.dragonStep(u, dt); return; }
+    if (def.trade && u.trade) { this.caravanStep(u, dt); return; } // 2.4 ქარავანი // 2.3: the dragon flies straight over everything
     u.cd = Math.max(0, u.cd - dt);
     u.moving = false;
     const p = this.players.get(u.owner);

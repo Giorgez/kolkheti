@@ -37,7 +37,7 @@ for (const b of g.ents.values()) if (b.k === 'b' && b.owner === A.id && b.progre
 let trained = 0, researched = 0;
 for (const b of [...g.ents.values()].filter(e => e.k === 'b' && e.owner === A.id && e.progress >= 1)) {
   const d = BUILDINGS[b.type];
-  for (const u of d.trains || []) { fill(A); A.popCap = 9999; const r = g.cmdTrain(A, b.id, u, 1); if (r && r.err && r.err !== 'needShore') errs.push(`train ${u} at ${b.type}: ${r.err}`); else trained++; }
+  for (const u of d.trains || []) { fill(A); A.popCap = 9999; const r = g.cmdTrain(A, b.id, u, 1); if (r && r.err && !['needShore', 'unitMax', 'heroWait'].includes(r.err)) errs.push(`train ${u} at ${b.type}: ${r.err}`); else trained++; }
 }
 for (let round = 0; round < 6; round++) { // researches in rounds: queues hold 5, some need an earlier one
   for (const b of [...g.ents.values()].filter(e => e.k === 'b' && e.owner === A.id && e.progress >= 1)) for (const t of BUILDINGS[b.type].researches || []) {
