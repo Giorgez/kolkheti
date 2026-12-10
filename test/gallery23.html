@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#5f8a43">
+<canvas id="c" width="1500" height="760"></canvas>
+<script type="module">
+import { Renderer, T } from '../client/js/render.js';
+const cv = document.getElementById('c'), R = new Renderer(cv), g = R.ctx;
+const W = 40, H = 40; const tiles = new Uint8Array(W * H).fill(2);
+for (let x = 2; x < 9; x++) tiles[14 * W + x] = T.MOAT; for (let y = 14; y < 19; y++) tiles[y * W + 8] = T.MOAT; tiles[13 * W + 4] = T.MOAT; // a moat channel with a corner and a branch
+for (let y = 0; y < 40; y++) for (let x = 0; x < 3; x++) tiles[y * W + x] = T.SEA;
+R.setMap(tiles, W, H); R.time = 1.7;
+g.setTransform(1.5, 0, 0, 1.5, 700, -40);
+for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) { R.drawTile(g, x, y); R.drawDetail(g, x, y); }
+for (let y = 10; y < 20; y++) for (let x = 0; x < 12; x++) if (tiles[y * W + x] === T.MOAT) R.drawMoatAnim(g, x, y);
+const col = '#2a6fd6';
+const items = [['lighthouse', 3, 3, 3, 1], ['dragonnest', 12, 4, 3, 0], ['banner', 10, 10, 1, 0], ['banner', 11, 12, 1, 0]];
+items.sort((a, b) => (a[1] + a[2]) - (b[1] + b[2])).forEach(([type, x, y, size, mw], i) => R.drawBuildingFast(g, { id: i + 1, type, x, y, size, progress: 100, hp: 100, mw }, col, false));
+g.setTransform(2.5, 0, 0, 2.5, 0, 0);
+const u = { id: 9, k: 'u', type: 'dragon', rx: 0, ry: 0, hp: 100, owner: 1, working: true, moving: true, animT: 0.75 };
+g.save(); g.translate(500, 260); R.drawUnit(g, u, col, false); g.restore();
+document.title = 'done';
+</script>

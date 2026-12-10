@@ -5,6 +5,7 @@
 // client/audio/sfx (names in the README there). Missing files fall back to the generated sound.
 // Files smaller than 4 KB are treated as placeholders and ignored.
 import { KA } from './ka.js';
+import { section as section16 } from './music16.js';
 
 let ctx = null, master = null, comp = null, sfxBus = null, ambBus = null, voiceBus = null;
 export const audio = { muted: false, voiceOn: true };
@@ -322,8 +323,15 @@ function doli(t, vol, low = true) { // drum: pitch-dropping skin + slap
   n.buffer = b; n.connect(hp); hp.connect(ng); ng.connect(mOut); n.start(t);
 }
 
-// one phrase: melody (top voice), middle voice in 4ths/5ths with tense 2nds, bass (bani) drone, plus instruments
+// 2.3: the music is the 16-bit engine in music16.js (the old procedural phrase below is kept only as a fallback)
+const M16 = { peaceIx: Math.floor(Math.random() * 4), part: -1, track: '', started: false };
 function phrase(t0) {
+  const pg = ctx.createGain(); pg.gain.value = 1; pg.connect(musicGain); mOut = pg; live.push({ g: pg, end: 0 });
+  try { const len = section16(ctx, musicGain, pg, t0, mood, M16); live[live.length - 1].end = t0 + len + 3; return len; }
+  catch (e) { console.warn('music16', e); live.pop(); return phraseOld(t0); }
+}
+// one phrase: melody (top voice), middle voice in 4ths/5ths with tense 2nds, bass (bani) drone, plus instruments
+function phraseOld(t0) {
   const name = mood === 'battle' || mood === 'boss' ? 'battle' : ORDER[styleIx], st = STYLES[name], fq = fqOf(st);
   if (mood === 'peace' && Math.random() < 0.34) styleIx = (styleIx + 1) % ORDER.length; // rotate regions every few phrases
   const pg = ctx.createGain(); pg.gain.value = 1; pg.connect(musicGain); mOut = pg; live.push({ g: pg, end: 0 });
