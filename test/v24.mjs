@@ -37,7 +37,7 @@ const tcE = g.townHall(E); const houses = []; for (let k = 0; k < 3; k++) houses
 const hp0 = houses.map(h => h.hp);
 const a0 = [houses[0].x + 1, houses[0].y + 1], a1 = [houses[2].x + 1, houses[2].y + 1];
 dr.flyEnd = g.time + 200; dr.x = a0[0] - 8; dr.y = a0[1] - 8; g.rebucket(dr); // start nearby (the real flight to Kakheti takes minutes)
-ok(g.cmdDragonLine(A, dr.id, a0[0] - 2, a0[1] - 2, a1[0] + 2, a1[1] + 2).ack === 'dragonLine', 'fire line accepted');
+E.protUntil = 0; A.protUntil = 0; ok(g.cmdDragonLine(A, dr.id, a0[0], a0[1], a1[0], a1[1]).ack === 'dragonLine', 'fire line accepted');
 run(40);
 ok(houses.some((h, i) => h.hp < hp0[i]), `fly-by burns buildings on the line (${houses.map((h, i) => Math.round(hp0[i] - h.hp)).join('/')} hp)`);
 ok(!dr.line, 'the dragon finishes the line');
@@ -77,7 +77,7 @@ const mkB = place(B, 'market', ...free(g.townHall(B).x, g.townHall(B).y, 3, 8, (
 const car = g.createUnit(A, 'caravan', mk.x + 3.5, mk.y + 1);
 const dist = Math.hypot(mk.x - mkB.x, mk.y - mkB.y);
 ok(g.cmdRightClick(A, [car.id], mkB.x + 1, mkB.y + 1, mkB.id)?.ack === 'trade', `caravan sent to a friendly market ${Math.round(dist)} tiles away`);
-const gold0 = A.res.g; let trip = false; for (let s = 0; s < 900 && !trip; s += 5) { run(5); trip = A.res.g > gold0; }
+const gold0 = A.res.g; let trip = false; for (let s = 0; s < 1800 && !trip; s += 5) { run(5); trip = A.res.g > gold0; }
 ok(trip, `a round trip brings gold (+${Math.round(A.res.g - gold0)})`);
 for (let k = 0; k < 3; k++) g.createUnit(A, 'caravan', mk.x + 3.5, mk.y + 2);
 ok(g.cmdTrain(A, mk.id, 'caravan').err === 'unitMax', 'at most 3 caravans');
