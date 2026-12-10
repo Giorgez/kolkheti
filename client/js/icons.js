@@ -150,6 +150,7 @@ Object.assign(SVG, {
 SVG.atk1 = SVG.atk2 = SVG.atk3 = SVG.atk;
 SVG.banners = SVG.flag; SVG.mapshare = SVG.map; SVG.royalsteel = SVG.atk; SVG.irrigation = SVG.plough; SVG.wheelbarrow = SVG.basket;
 SVG.arm1 = SVG.arm2 = SVG.arm3 = SVG.arm;
+SVG.rsguard = SVG.arm; // 2.5.1 სამეფო გვარდია
 
 const cache = new Map();
 export function icon(name) {

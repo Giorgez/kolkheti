@@ -1841,7 +1841,7 @@ export class Renderer {
     // 2.1 (#21): no worker badge over the mine — the info panel shows it
   }
   lighthouseBeam(g, x, y, b) { // a turning cone of light along the ground to the map edge, pointing where the server lights the map
-    const B = this.beam || { beamSpeed: 0.16, beamHalf: 0.09, beamLen: 420 }, a = (Date.now() / 1000 * B.beamSpeed) % (Math.PI * 2), half = B.beamHalf, L = B.beamLen, t = this.time;
+    const B = this.beam || { beamSpeed: 0.16, beamHalf: 0.09, beamLen: 230 }, a = (Date.now() / 1000 * B.beamSpeed) % (Math.PI * 2), half = B.beamHalf, L = B.beamLen, t = this.time;
     const cx = b.x + b.size / 2, cy = b.y + b.size / 2;
     g.save(); g.globalCompositeOperation = 'lighter';
     const tip = (ang) => iso(cx + Math.cos(ang) * L, cy + Math.sin(ang) * L);

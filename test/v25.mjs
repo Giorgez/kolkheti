@@ -109,7 +109,7 @@ ok(g.tiles[bank[1] * W + bank[0]] === T.MOAT, 'the moat tile is made');
 const boat = g.createUnit(A, 'transport', bank[0] + 1.5, bank[1] + 0.5);
 g.cmdRightClick(A, [boat.id], bank[0] + 0.5, bank[1] + 0.5, 0); run(10);
 ok(Math.floor(boat.x) === bank[0] && Math.floor(boat.y) === bank[1], 'a boat sails from the river into the moat');
-const land = [[-1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1]].map(([dx, dy]) => [bank[0] + dx, bank[1] + dy]).find(([x, y]) => g.walk(y * W + x) && g.tiles[y * W + x] !== T.MOAT && !g.occ[y * W + x]);
+let land = null; for (let r = 1; r <= 5 && !land; r++) for (let dy = -r; dy <= r && !land; dy++) for (let dx = -r; dx <= r && !land; dx++) { const x = bank[0] + dx, y = bank[1] + dy; if (Math.max(Math.abs(dx), Math.abs(dy)) === r && g.walk(y * W + x) && g.tiles[y * W + x] !== T.MOAT && !g.occ[y * W + x]) land = [x, y]; }
 const walker = g.createUnit(A, 'swordsman', land[0] + 0.5, land[1] + 0.5);
-g.cmdRightClick(A, [walker.id], bank[0] + 0.5, bank[1] + 0.5, 0); run(6);
+g.cmdRightClick(A, [walker.id], bank[0] + 0.5, bank[1] + 0.5, 0); run(10);
 ok(Math.hypot(walker.x - bank[0] - 0.5, walker.y - bank[1] - 0.5) < 1.2, `your soldiers still walk onto the moat by the river (${walker.x.toFixed(1)},${walker.y.toFixed(1)} vs ${bank}, st ${walker.st}, alive ${g.ents.has(walker.id)})`);

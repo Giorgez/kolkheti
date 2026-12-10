@@ -1178,7 +1178,8 @@ function updatePanel(force) {
       const b = btn(KA.units[t], icon(t), costStr(UNITS[t].cost), (ev) => { S.lastTrain = t; send({ t: 'train', id: bb.id, type: t, n: ev && ev.shiftKey ? 5 : 1 }); }, KA.desc[t], KA.batchHint);
       if (bb.rep === t) b.classList.add('repeat');
     }
-    const rt = bb.rep || (BUILDINGS[bb.type].trains.includes(S.lastTrain) ? S.lastTrain : BUILDINGS[bb.type].trains[0]);
+    const canRep = (u) => UNITS[u] && !UNITS[u].hero && UNITS[u].max !== 1; // 2.5.1: Amirani and other one-of-a-kind units are never repeated
+    const rt = bb.rep || (BUILDINGS[bb.type].trains.includes(S.lastTrain) && canRep(S.lastTrain) ? S.lastTrain : BUILDINGS[bb.type].trains.find(canRep) || BUILDINGS[bb.type].trains[0]);
     const rb = btn(`↻ ${KA.repeat}`, icon(rt), '', () => { send({ t: 'repeat', id: bb.id, type: bb.rep ? null : rt }); toast(bb.rep ? KA.repeatOff : KA.repeatOn.replace('{u}', KA.units[rt])); }, KA.repeatHelp);
     rb.classList.toggle('on', !!bb.rep);
   }
@@ -2138,7 +2139,7 @@ function draw(now) {
       const tx = e.x + e.vx * ahead, ty = e.y + e.vy * ahead;
       e.rx += e.vx * fdt * (ahead < 0.9 ? 1 : 0) + (tx - e.rx) * kc;
       e.ry += e.vy * fdt * (ahead < 0.9 ? 1 : 0) + (ty - e.ry) * kc;
-      objs.push({ e, depth: depthOf(e.rx, e.ry) });
+      objs.push({ e, depth: UNITS[e.type] && UNITS[e.type].fly ? 1e7 : depthOf(e.rx, e.ry) }); // 2.5.1: the dragon flies above everything
     } else objs.push({ e, depth: depthOf(e.x + e.size / 2, e.y + e.size / 2) + e.size - 1.2 });
   }
   // wall connections: each wall piece links to neighbouring wall pieces

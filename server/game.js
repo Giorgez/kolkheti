@@ -838,9 +838,9 @@ export class Game {
         const g = ownerG.get(b.owner); if (!g) continue; const v = this.vis.get(g); if (!this.beamList.has(g)) this.beamList.set(g, []); const list = this.beamList.get(g);
         const cx = b.x + b.size / 2, cy = b.y + b.size / 2, ca = Math.cos(ang), sa = Math.sin(ang);
         for (let r = b.size; r < L.beamLen; r += 0.9) {
-          const half = Math.max(1, r * Math.tan(L.beamHalf)), px = cx + ca * r, py = cy + sa * r;
+          const half = Math.max(1, r * Math.tan(L.beamHalf)), lead = r * Math.tan(L.beamSpeed * 0.6), px = cx + ca * r, py = cy + sa * r; // 2.5.1: lit a little ahead, so the light keeps up with the drawn beam until the next update (every 0.5 s)
           if (px < -half || py < -half || px > W + half || py > H + half) break;
-          for (let w = -half; w <= half; w += 0.9) { const tx = Math.floor(px - sa * w), ty = Math.floor(py + ca * w); if (tx >= 0 && ty >= 0 && tx < W && ty < H) { const k = ty * W + tx; if (!v[k]) { v[k] = 2; list.push(k); } } }
+          for (let w = -half; w <= half + lead; w += 0.9) { const tx = Math.floor(px - sa * w), ty = Math.floor(py + ca * w); if (tx >= 0 && ty >= 0 && tx < W && ty < H) { const k = ty * W + tx; if (!v[k]) { v[k] = 2; list.push(k); } } }
         }
       }
     }
@@ -1799,6 +1799,7 @@ export class Game {
     const b = this.ents.get(bid);
     if (!b || b.k !== 'b' || b.owner !== p.id) return;
     const d = BUILDINGS[b.type];
+    if (type && UNITS[type] && (UNITS[type].hero || UNITS[type].max === 1)) return { err: 'noRepeat' }; // 2.5.1: a one-of-a-kind unit can't be repeated
     b.rep = type && d.trains && d.trains.includes(type) ? type : null;
     return { ack: 'repeat' };
   }
@@ -1961,6 +1962,7 @@ export class Game {
     const c = (v, m) => Math.max(0, Math.min(m - 0.01, +v || 0)); x1 = c(x1, W); y1 = c(y1, H); x2 = c(x2, W); y2 = c(y2, H);
     let len = Math.hypot(x2 - x1, y2 - y1); if (len < 1) return { err: 'bad' };
     if (len > D.lineMax) { x2 = x1 + (x2 - x1) / len * D.lineMax; y2 = y1 + (y2 - y1) / len * D.lineMax; len = D.lineMax; }
+    if (this.isProt(p.id)) { p.protUntil = 0; this.breakTruce(p); } // 2.5.1: a fire line is an attack: it ends your own protection (with it on, the fire hit nobody)
     u.line = { x1, y1, x2, y2, len, on: false }; u.target = null; u.st = ST.idle; u.goal = null;
     return { ack: 'dragonLine' };
   }
@@ -1990,6 +1992,10 @@ export class Game {
     const f = this.ents.get(p.rflag), F = BAL.royalFlag;
     if (!f || f.progress < 1) return 1;
     return Math.hypot(b.x + b.size / 2 - f.x - 0.5, b.y + b.size / 2 - f.y - 0.5) <= F.radius ? 1 - F.dmgCut : 1;
+  }
+  rsGuard(u) { // 2.5.1: cavalry holding ground (დაცვა stance) once the owner has the royal stable upgrade
+    if (!u || u.k !== 'u' || u.stance !== 1 || UNITS[u.type].cls !== 'cav') return false;
+    const o = this.players.get(u.owner); return !!(o && (o.tech || []).includes('rsguard'));
   }
   tunnelOf(p, type) { for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.type === type) return b; } return null; }
   cmdTunnelExit(p, id, x, y) { // the entrance's owner picks where the exit comes up; it digs itself out
@@ -2171,7 +2177,9 @@ export class Game {
     }
     if (target.k === 'u' && UNITS[target.type].fly && att && att.k === 'u' && UNITS[att.type].range <= 1.2) return; // melee can't reach a dragon in the air
     if (tp && !tp.sys && attackerOwner && attackerOwner !== NATURE && attackerOwner !== tp.id && !this.allies(attackerOwner, tp.id) && this.worldId) { const now = Date.now(); tp.atkRec = tp.atkRec || { dmg: 0, start: now }; tp.atkRec.dmg += amount; tp.atkRec.last = now; } // 2.3: for 'survived an attack' XP
+    if (this.rsGuard(att)) amount += BAL.royalStable.guard.atk; // 2.5.1 სამეფო თავლა upgrade
     if (target.k === 'u' && UNITS[target.type].cls === 'cav' && tp && tp.rstable) amount = Math.max(1, amount - BAL.royalStable.cavArmor); // 2.4 სამეფო თავლა
+    if (this.rsGuard(target)) amount = Math.max(1, amount - BAL.royalStable.guard.armor);
     if (target.k === 'u') {
       const td = UNITS[target.type];
       if (att && att.k === 'u' && UNITS[att.type].bonus && UNITS[att.type].bonus[td.cls]) amount += UNITS[att.type].bonus[td.cls];
@@ -2457,7 +2465,7 @@ export class Game {
       }
     } else {
       b.housed = false;
-      if (b.rep) { const p = this.players.get(b.owner); if (p && p.pop < p.popCap && this.canAfford(p, UNITS[b.rep].cost)) { this.pay(p, UNITS[b.rep].cost); b.q.push({ type: b.rep, t: UNITS[b.rep].time }); } }
+      if (b.rep) { const p = this.players.get(b.owner); if (p && p.pop < p.popCap && this.canAfford(p, UNITS[b.rep].cost)) this.cmdTrain(p, b.id, b.rep, 1); } // 2.5.1: through the normal checks (limits, level, hero rest)
     }
     if (b.upgT > 0) { b.upgT -= dt; if (b.upgT <= 0) { b.upgT = 0; if (b.type === 'post') b.stone = true; else b.rock = true; const op = this.players.get(b.owner); if (op) op.notifyTech = b.type === 'post' ? 'stone' : 'rock'; } }
     if (b.progress >= 1) this.defenceTick(b, d, dt);

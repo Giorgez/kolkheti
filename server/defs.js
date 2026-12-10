@@ -65,7 +65,7 @@ export const BUILDINGS = {
   fortress: { size: 4, hp: 3600, cost: { s: 450, w: 100 }, time: 80, trains: ['khevsur', 'ram', 'catapult'], atk: 9, range: 7, cd: 1.5, gar: 20, researches: ['fort1', 'fort2', 'fort3'] },
   banner: { size: 1, hp: 150, cost: BAL.banner.cost, time: 6, deco: true, banner: true, limit: BAL.banner.limit, small: true, wood: true }, // 2.3 ბანერი: text anyone can read
   lighthouse: { size: BAL.lighthouse.size, hp: BAL.lighthouse.hp, cost: BAL.lighthouse.cost, time: BAL.lighthouse.time, limit: BAL.lighthouse.limit, coast: true, lvl: BAL.lighthouse.level, sight: 8 }, // 2.3 შუქურა (LVL 1)
-  royalstable: { size: BAL.royalStable.size, hp: BAL.royalStable.hp, cost: BAL.royalStable.cost, time: BAL.royalStable.time, limit: BAL.royalStable.limit, lvl: BAL.royalStable.level, wood: true }, // 2.4 სამეფო თავლა (LVL 3)
+  royalstable: { size: BAL.royalStable.size, hp: BAL.royalStable.hp, cost: BAL.royalStable.cost, time: BAL.royalStable.time, limit: BAL.royalStable.limit, lvl: BAL.royalStable.level, wood: true, trains: ['horseman', 'aznauri'], researches: ['rsguard'] }, // 2.4 სამეფო თავლა (LVL 3)
   dragonnest: { size: BAL.dragon.size, hp: BAL.dragon.hp, cost: {}, time: 1, limit: BAL.dragon.limit, lvl: BAL.dragon.level, nest: true }, // 2.3 დრაკონი (LVL 2): rests here as a decoration
   tunnel: { size: BAL.tunnel.size, hp: BAL.tunnel.hp, cost: BAL.tunnel.cost, time: BAL.tunnel.time, limit: 1, lvl: BAL.tunnel.level, indestr: true, nearOwn: true }, // 2.5 გვირაბი (LVL 6): the entrance
   tunnelout: { size: BAL.tunnel.size, hp: BAL.tunnel.hp, cost: {}, time: BAL.tunnel.digSec, limit: 1, lvl: BAL.tunnel.level, indestr: true, dug: true }, // 2.5 გვირაბის გასასვლელი: placed from the entrance, digs itself out
@@ -159,6 +159,7 @@ export const TECHS = {
   fort1: { cost: BAL.fort.fort1.cost, time: BAL.fort.fort1.time },                  // 2.3 fortress: +10 buildings
   fort2: { cost: BAL.fort.fort2.cost, time: BAL.fort.fort2.time, req: 'fort1' },   // +20 population
   fort3: { cost: BAL.fort.fort3.cost, time: BAL.fort.fort3.time, req: 'fort2' },   // რუკის გახსნა
+  rsguard: { cost: BAL.royalStable.guard.cost, time: BAL.royalStable.guard.time }, // 2.5.1 სამეფო თავლა: cavalry in the დაცვა stance +5 attack, +5 armor
   teamhand: { cost: BAL.teamHand.cost, time: BAL.teamHand.time },                 // 2.4 ხელი-ხელს ბანს      // ფერმა: villagers lead deer and boars into the farm    // ცეცხლოვანი ისრები: archers and towers do 3× damage to wooden buildings
 };
 export const TECH_LIST = Object.keys(TECHS);

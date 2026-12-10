@@ -15,7 +15,8 @@ export const BAL = {
   teamHand: { cost: { f: 400, g: 300 }, time: 60 },
 
   // 2.4 level rewards 3–5
-  royalStable: { level: 3, size: 3, hp: 1400, cost: { w: 500, g: 300 }, time: 60, limit: 1, cavTime: 0.7, cavArmor: 1 }, // სამეფო თავლა
+  royalStable: { level: 3, size: 3, hp: 1400, cost: { w: 500, g: 300 }, time: 60, limit: 1, cavTime: 0.7, cavArmor: 1,
+    guard: { cost: { f: 600, g: 500 }, time: 60, atk: 5, armor: 5 } }, // სამეფო თავლა; 2.5.1 upgrade „სამეფო გვარდია“: cavalry in the დაცვა stance get +5 attack and +5 armor
   caravan: { level: 4, hp: 120, speed: 1.6, cost: { w: 150, g: 100 }, time: 30, max: 3, minDist: 40, goldPerTile: 0.8 },   // ქარავანი
   amirani: { level: 5, hp: 600, atk: 18, armor: 3, speed: 1.7, cost: { f: 800, g: 600 }, time: 60, respawnMin: 5, healR: 4, healPerSec: 2 }, // ამირანი
 
@@ -66,7 +67,7 @@ export const BAL = {
     sight: 26,                        // what it reveals around itself while lit (tiles)
     beamSpeed: 0.16,                  // 2.4: the beam turns this many radians a second (a full turn ≈ 40 s)
     beamHalf: 0.09,                   // half the beam's width (radians)
-    beamLen: 420,                     // the beam reaches this far (tiles) — to the edge of the map
+    beamLen: 230,                     // 2.5.1: the beam reaches this far (tiles) — about 30% of the map's width (768)
     freeMin: 60,                      // the first hour of light is free
     goldPerMin: 25,                   // then it burns this much gold per minute while lit
   },
