@@ -111,8 +111,8 @@ function onMsg(m) {
     case 'init': onInit(m); break;
     case 's': onSnap(m); break;
     case 'r':
-      if (m.err) { toast(KA.err[m.err] || m.err, 'warn'); sfx('error'); }
-      if (m.msg) { toast(KA.err[m.msg] || m.msg, 'warn'); sfx('error'); }
+      if (m.err) { toast(fillErr(KA.err[m.err] || m.err, m), 'warn'); sfx('error'); }
+      if (m.msg) { toast(fillErr(KA.err[m.msg] || m.msg, m), 'warn'); sfx('error'); }
       if (m.ack === 'adm') { toast(KA.adm.done); break; }
       if (m.ack === 'tr') { onTrAck(m); break; }
       if (m.ack === 'truce') { sfx('bell'); toast(KA.truceOn); }
@@ -358,6 +358,7 @@ function onSnap(m) {
   if (m.n && m.n.e === 'lhOut') toast(KA.lh.out, 'warn');
   if (m.n && m.n.e === 'heroBack') { sfx('horn'); toast(KA.hero.back, 'big'); }
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
+  if (m.n && m.n.e === 'tunnelReady') { toast(KA.tun.readyMsg, 'big', () => centerOn(m.n.x, m.n.y)); sfx('bell'); }
   if (m.n && m.n.e === 'coins') { sfx('coins'); toast(KA.coin.got.replace('{n}', m.n.n) + (KA.coin.why[m.n.why] ? ' — ' + KA.coin.why[m.n.why] : ''), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'suggOk') { sfx('victory'); toast(KA.sugg.ok, 'big'); $('btn-gift').classList.add('hot'); }
   if (m.n && m.n.e === 'bugOk') { sfx('victory'); toast(KA.sugg.bugOk, 'big'); $('btn-gift').classList.add('hot'); }
@@ -458,6 +459,7 @@ cv.addEventListener('mousedown', e => {
   if (e.button === 2) { onRightClick(e.clientX, e.clientY); return; }
   if (e.button === 0) {
     if (S.dline) { const [tx, ty] = screenToTile(e.clientX, e.clientY); dlineClick(tx, ty); return; } // 2.4 dragon fly-by
+    if (S.tunX) { const [tx, ty] = screenToTile(e.clientX, e.clientY); tunXClick(tx, ty, false); return; } // 2.5 გვირაბი
     if (S.admPick) { const [tx, ty] = screenToTile(e.clientX, e.clientY); S.admPick = false; S.admSpot = [Math.floor(tx), Math.floor(ty)]; toast(KA.adm.invPicked.replace('{x}', S.admSpot[0]).replace('{y}', S.admSpot[1])); S.pings.push({ x: tx, y: ty, t: performance.now() }); openDlg('admin'); return; }
     if (S.build) {
       if (isLine(S.build) && !S.lineStart) { const [tx, ty] = screenToTile(e.clientX, e.clientY); S.lineStart = [Math.floor(tx), Math.floor(ty)]; S.lineDrag = true; sfx('click'); return; }
@@ -487,6 +489,7 @@ cv.addEventListener('wheel', e => {
   S.cam.x += before[0] - after[0]; S.cam.y += before[1] - after[1];
 }, { passive: false });
 
+function fillErr(s, m) { return String(s).replace(/\{(\w+)\}/g, (_, k) => m[k] != null ? m[k] : ''); } // 2.5: '{n}' in error texts
 function isTyping() { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); }
 addEventListener('keydown', e => {
   if (document.activeElement === $('chat-input')) {
@@ -499,7 +502,7 @@ addEventListener('keydown', e => {
   if (!S.joined) return;
   keys.add(e.code);
   if (e.key === 'Enter') { $('chat-input').focus(); e.preventDefault(); }
-  else if (e.key === 'Escape') { if (S.build) { S.build = null; S.lineStart = null; } else S.sel.clear(); closeOverlays(); updatePanel(true); }
+  else if (e.key === 'Escape') { if (S.dline || S.tunX) { S.dline = null; S.tunX = null; } else if (S.build) { S.build = null; S.lineStart = null; } else S.sel.clear(); closeOverlays(); updatePanel(true); }
   else if (e.code === 'KeyH') { if (S.home) centerOn(S.home[0], S.home[1]); }
   else if (e.code === 'Period') idleJump(0);
   else if (e.code === 'Comma') idleJump(1);
@@ -585,6 +588,7 @@ const mine = (e) => e.owner === S.me || (S.bossCtl && e.owner === BOSS_ID && e.k
 function selectedOwn() { return [...S.sel].map(id => S.ents.get(id)).filter(e => e && mine(e)); }
 
 function onRightClick(px, py) {
+  if (S.dline || S.tunX) { S.dline = null; S.tunX = null; updatePanel(true); return; } // 2.5
   if (S.build) { S.build = null; S.lineStart = null; updatePanel(true); return; }
   const own = selectedOwn();
   if (!own.length) return;
@@ -614,6 +618,18 @@ function dlineClick(tx, ty) { // first tap = where the fire starts, second = whe
   const d = S.dline; sfx('click');
   if (!d.a) { d.a = [tx, ty]; toast(KA.dr.lineEnd); return; }
   send({ t: 'dragonLine', id: d.id, x1: d.a[0], y1: d.a[1], x2: tx, y2: ty }); S.dline = null; sfx('horn');
+}
+function tunXGhost(tx, ty) { // 2.5: where the tunnel exit would come up, and whether it may
+  const s = BAL.tunnel.size, x = Math.floor(tx - s / 2 + 0.5), y = Math.floor(ty - s / 2 + 0.5);
+  let ok = true;
+  for (let yy = y; yy < y + s; yy++) for (let xx = x; xx < x + s; xx++) if (!tileFree(xx, yy) || (S.explored && !S.explored[yy * S.W + xx])) ok = false;
+  if (ok) for (const e of S.ents.values()) if (e.k === 'b' && e.owner > 0 && e.owner !== S.me && !(S.team && (S.players.get(e.owner) || {}).team === S.team) && Math.hypot(e.x + e.size / 2 - x - s / 2, e.y + e.size / 2 - y - s / 2) - e.size / 2 < BAL.tunnel.enemyDist) { ok = false; break; }
+  return { x, y, s, ok };
+}
+function tunXClick(tx, ty, touch) { // desktop: one click; phone: tap to see it, tap it again to confirm
+  const g = tunXGhost(tx, ty), t = S.tunX;
+  if (touch && !(t.g && tx >= t.g.x - 0.5 && tx < t.g.x + g.s + 0.5 && ty >= t.g.y - 0.5 && ty < t.g.y + g.s + 0.5)) { t.g = g; sfx('click'); toast(KA.tun.tapAgain); return; }
+  send({ t: 'tunnelExit', id: t.id, x: g.x + g.s / 2, y: g.y + g.s / 2 }); S.tunX = null; updatePanel(true);
 }
 function placeBuilding(keep) {
   const vills = selectedOwn().filter(e => e.k === 'u' && e.type === 'villager');
@@ -775,6 +791,7 @@ cv.addEventListener('touchcancel', () => { if (tch) clearTimeout(tch.timer); tch
 function onTap(px, py) {
   mouse = { x: px, y: py, over: false };
   if (S.dline) { const [tx, ty] = screenToTile(px, py); dlineClick(tx, ty); return; }
+  if (S.tunX) { const [tx, ty] = screenToTile(px, py); tunXClick(tx, ty, true); return; }
   if (S.build) {
     const [tx, ty] = screenToTile(px, py);
     if (isLine(S.build)) { mouse.over = true; S.touchGhost = null; placeBuilding(false); if (S.lineStart) S.touchGhost = [tx, ty]; else S.touchGhost = null; return; }
@@ -796,7 +813,8 @@ function onTap(px, py) {
     const hurt = e.hp < 100;
     const cmd = units.length && !S.sel.has(e.id) && (
       (e.k === 'b' && vills && (e.progress < 100 || hurt || BUILDINGS[e.type].farm || (BUILDINGS[e.type].drop && units.some(u => u.carry)))) ||
-      (nuns && hurt));
+      (nuns && hurt) ||
+      (e.k === 'b' && e.type === 'tunnel' && e.progress >= 100 && ((e.mw || 0) & 2))); // 2.5: tap a ready tunnel with units selected = send them in
     if (cmd) { onRightClick(px, py); return; }
     if (e.k === 'u' && lastTap.id === e.id && now - lastTap.t < 400) {
       for (const o of S.ents.values()) if (o.k === 'u' && o.owner === S.me && o.type === e.type) S.sel.add(o.id);
@@ -972,11 +990,11 @@ function openRewards() {
   for (let n = 1; n <= BAL.xp.maxLevel; n++) {
     const r = KA.lvl.reward[n], open = L >= n;
     if (!r) { rows.push(`<div class="rw-row soon"><span class="rw-lv">${t('lvl.short', { n })}</span><div class="rw-blur"><b>??????</b><span>?????????????</span></div></div>`); continue; }
-    rows.push(`<div class="rw-row ${open ? 'open' : 'locked'}"><span class="rw-lv">${t('lvl.short', { n })}</span><img src="${icon(['', 'lighthouse', 'dragonnest', 'royalstable', 'caravan', 'amirani'][n] || 'tc')}"><div><b>${open ? '✅ ' : '🔒 '}${r[0]}</b><span>${r[1]}</span><small>${t('lvl.atXp', { x: xpForLevel(n) })}</small></div></div>`);
+    rows.push(`<div class="rw-row ${open ? 'open' : 'locked'}"><span class="rw-lv">${t('lvl.short', { n })}</span><img src="${icon(['', 'lighthouse', 'dragonnest', 'royalstable', 'caravan', 'amirani', 'tunnel', '', '', '', 'royalflag'][n] || 'tc')}"><div><b>${open ? '✅ ' : '🔒 '}${r[0]}</b><span>${r[1]}</span><small>${t('lvl.atXp', { x: xpForLevel(n) })}</small></div></div>`);
   }
   box.innerHTML = `<div class="rw-card"><h3>⭐ ${KA.lvl.title}</h3><div class="rw-me">${t('lvl.me', { n: L, x: xp })}</div>
     <div class="rw-how">${t('lvl.how', { a: BAL.xp.tcKill, b: BAL.xp.survive, c: BAL.xp.unit })}</div>
-    <div class="rw-list">${rows.slice(0, 5).join('')}<div class="rw-soon">🔒 ${KA.lvl.soon}</div><div class="rw-more">${rows.slice(5).join('')}</div></div>
+    <div class="rw-list">${rows.join('')}${rows.some(r => r.includes('rw-row soon')) ? `<div class="rw-soon rw-soon-end">🔒 ${KA.lvl.soon}</div>` : ''}</div>
     <small class="muted">${S.wipeAt ? KA.lvl.resetNote : KA.lvl.keepNote}</small></div>`;
 }
 function bannerPopup() { // 2.3 (C5): clicking a banner shows its text (plain text, never HTML)
@@ -1133,6 +1151,14 @@ function updatePanel(force) {
     if (out) btn(KA.dr.back, icon('dragonnest'), '', () => send({ t: 'dragon', id: nb.id, a: 'back' }));
     else if (rest <= 0) btn(KA.dr.fly, icon('dragonnest'), freeLeft > 0 ? KA.dr.freeTag : costStr(BAL.dragon.useCost), () => { send({ t: 'dragon', id: nb.id, a: 'fly' }); sfx('horn'); });
   }
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'tunnel' && own[0].progress >= 100) { // 2.5 გვირაბი
+    const tb = own[0], st = tb.mw || 0, placed = st & 1, ready = st & 2, inside = st >> 2;
+    const info = document.createElement('div'); info.className = 'mineinfo';
+    info.innerHTML = `<b>🕳️ ${ready ? KA.tun.ready : placed ? KA.tun.digging : KA.tun.noExit}</b><span>${ready ? t('tun.use', { s: BAL.tunnel.travelSec }) : placed ? t('tun.digInfo', { m: Math.max(1, Math.round(BAL.tunnel.digSec / 60)) }) : t('tun.rule', { n: BAL.tunnel.enemyDist })}</span>${inside ? `<span>${t('tun.inside', { n: inside })}</span>` : ''}`;
+    act.appendChild(info);
+    if (!placed) btn(KA.tun.place, icon('tunnelout'), '', () => { S.tunX = { id: tb.id, g: null, x: tb.x + tb.size / 2, y: tb.y + tb.size / 2 }; S.build = null; toast(TOUCH ? KA.tun.tapPick : KA.tun.pick); updatePanel(true); }, KA.tun.placeHelp);
+  }
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'royalflag' && own[0].progress >= 100) { const info = document.createElement('div'); info.className = 'mineinfo'; info.innerHTML = `<b>🚩 ${KA.blds.royalflag}</b><span>${t('rf.info', { r: BAL.royalFlag.radius, p: Math.round(BAL.royalFlag.dmgCut * 100) })}</span>`; act.appendChild(info); }
   if (own.length === 1 && own[0].k === 'u' && own[0].type === 'dragon') btn(KA.dr.line, icon('dragon'), '', () => { S.dline = { id: own[0].id, a: null }; toast(KA.dr.lineStart); }, KA.dr.lineHelp);
   if (own.length === 1 && own[0].k === 'u' && own[0].type === 'dragon') btn(KA.dr.back, icon('dragonnest'), '', () => { const nest = [...S.ents.values()].find(e => e.k === 'b' && e.type === 'dragonnest' && e.owner === S.me); if (nest) send({ t: 'dragon', id: nest.id, a: 'back' }); });
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'banner' && own[0].progress >= 100) { // 2.3 ბანერი: write its text
@@ -1209,7 +1235,7 @@ function icon(type) {
 }
 
 // leaderboard / help / login
-function closeOverlays() { for (const id of ['matches', 'board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg', 'ideas']) $(id).classList.add('hidden'); hideTip(); }
+function closeOverlays() { const th = $('thdlg'); if (th) th.classList.add('hidden'); for (const id of ['matches', 'board', 'help', 'surrender', 'georgia', 'market', 'teamdlg', 'boxdlg', 'donate', 'admin', 'shop', 'menu', 'logdlg', 'keysdlg', 'ideas']) $(id).classList.add('hidden'); hideTip(); }
 $('btn-board').onclick = () => {
   const rows = [...S.players.values()].sort((a, b) => b.glory - a.glory);
   const myTeam = S.team;
@@ -2261,6 +2287,35 @@ function draw(now) {
     g.drawImage(resImgs[cost[0]], lx + 18, ly - 31, 16, 16);
     g.fillStyle = S.res['fwgs'.indexOf(cost[0])] < n * cost[1] ? '#ff8a7a' : '#fff'; g.fillText(txt, lx + 38, ly - 18);
   }
+  // 2.5: previews — dragon fire line, tunnel exit, royal flag reach
+  const ring = (cx, cy, r, col) => { g.beginPath(); for (let k = 0; k <= 48; k++) { const a = k / 48 * 6.2832, [px, py] = iso(cx + Math.cos(a) * r, cy + Math.sin(a) * r); k ? g.lineTo(px, py) : g.moveTo(px, py); } g.strokeStyle = col; g.lineWidth = 2; g.setLineDash([6, 5]); g.stroke(); g.setLineDash([]); };
+  const mt = mouse.over ? screenToTile(mouse.x, mouse.y) : null;
+  if (S.dline) {
+    const D = BAL.dragon, a = S.dline.a;
+    if (a) {
+      const [sx, sy] = iso(a[0], a[1]); g.fillStyle = 'rgba(255,120,30,0.9)'; g.beginPath(); g.ellipse(sx, sy, 9, 4.5, 0, 0, 7); g.fill();
+      ring(a[0], a[1], D.lineMax, 'rgba(255,150,60,0.35)');
+      if (mt) {
+        let [bx, by] = mt; const len = Math.hypot(bx - a[0], by - a[1]);
+        if (len > D.lineMax) { bx = a[0] + (bx - a[0]) / len * D.lineMax; by = a[1] + (by - a[1]) / len * D.lineMax; }
+        const [ex, ey] = iso(bx, by), fl = 0.6 + 0.4 * Math.sin(now / 90);
+        g.strokeStyle = `rgba(255,${Math.round(90 + 60 * fl)},20,0.9)`; g.lineWidth = 5; g.setLineDash([12, 7]); g.lineDashOffset = -now / 25;
+        g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke(); g.setLineDash([]); g.lineDashOffset = 0;
+        g.fillStyle = 'rgba(255,200,80,0.9)'; g.beginPath(); g.ellipse(ex, ey, 7, 3.5, 0, 0, 7); g.fill();
+      }
+    } else if (mt) { const [sx, sy] = iso(mt[0], mt[1]); g.strokeStyle = 'rgba(255,140,40,0.9)'; g.lineWidth = 2; g.beginPath(); g.ellipse(sx, sy, 10, 5, 0, 0, 7); g.stroke(); }
+  }
+  if (S.tunX) {
+    const tg = (TOUCH && S.tunX.g) ? S.tunX.g : mt ? tunXGhost(mt[0], mt[1]) : null;
+    if (tg) {
+      const pts = [iso(tg.x, tg.y), iso(tg.x + tg.s, tg.y), iso(tg.x + tg.s, tg.y + tg.s), iso(tg.x, tg.y + tg.s)];
+      g.fillStyle = tg.ok ? 'rgba(80,255,80,0.35)' : 'rgba(255,60,60,0.4)'; g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.closePath(); g.fill();
+      const [ax, ay] = iso(S.tunX.x, S.tunX.y), [bx, by] = iso(tg.x + tg.s / 2, tg.y + tg.s / 2);
+      g.strokeStyle = 'rgba(120,80,40,0.8)'; g.lineWidth = 3; g.setLineDash([4, 6]); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); g.setLineDash([]);
+    }
+  }
+  { const sf = S.build === 'royalflag' && gh ? [gh.x + 0.5, gh.y + 0.5] : null, sel = sf ? null : [...S.sel].map(id => S.ents.get(id)).find(e => e && e.k === 'b' && e.type === 'royalflag');
+    const c = sf || (sel ? [sel.x + 0.5, sel.y + 0.5] : null); if (c) ring(c[0], c[1], BAL.royalFlag.radius, 'rgba(240,200,70,0.7)'); }
   // drag box
   g.setTransform(d, 0, 0, d, 0, 0);
   // soft vignette for depth

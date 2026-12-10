@@ -86,7 +86,7 @@ ok(g.cmdTrain(A, mk.id, 'caravan').err === 'unitMax', 'at most 3 caravans');
 ok(!g.cmdTrain(A, tcA.id, 'amirani')?.err, 'Amirani training'); run(UNITS.amirani.time + 3);
 const hero = [...g.ents.values()].find(e => e.type === 'amirani' && e.owner === A.id); ok(!!hero, 'Amirani appears');
 ok(g.cmdTrain(A, tcA.id, 'amirani').err === 'unitMax', 'only one Amirani');
-const hurt = g.createUnit(A, 'swordsman', hero.x + 1, hero.y); hurt.hp = 20; run(3); ok(hurt.hp > 24, 'he heals soldiers near him');
+const hurt = g.createUnit(A, 'swordsman', hero.x + 0.6, hero.y); hurt.hp = 20; hero.st = ST.idle; hero.path = null; run(4); ok(hurt.hp > 24, `he heals soldiers near him (${hurt.hp.toFixed(0)} hp, ${Math.hypot(hurt.x - hero.x, hurt.y - hero.y).toFixed(1)} tiles)`);
 g.removeEnt(hero, E.id); ok(A.heroAt > Date.now(), 'killed: he rests'); ok(g.cmdTrain(A, tcA.id, 'amirani').err === 'heroWait', 'cannot be trained while resting');
 A.heroAt = Date.now() - 1; g.heroTick(Date.now()); ok([...g.ents.values()].some(e => e.type === 'amirani' && e.owner === A.id) && told(A, 'heroBack'), 'he returns at the town hall');
 

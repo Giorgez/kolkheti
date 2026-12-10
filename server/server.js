@@ -20,7 +20,7 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_PLAYERS = +process.env.MAX_PLAYERS || 150;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENT = path.join(__dirname, '..', 'client');
-const VERSION = '2.4';
+const VERSION = '2.5';
 let wssPort = 0;
 let mapCache = null;
 const TICK = 0.1;            // simulation step (s)
@@ -426,6 +426,7 @@ async function handle(c, m) {
     case 'light': reply(c, G.cmdLight(gp, m.id, m.on)); break;
     case 'dragon': reply(c, G.cmdDragon(gp, m.id, m.a)); break;
     case 'dragonLine': reply(c, G.cmdDragonLine(gp, m.id, m.x1, m.y1, m.x2, m.y2)); break;
+    case 'tunnelExit': reply(c, G.cmdTunnelExit(gp, m.id, m.x, m.y)); break; // 2.5 გვირაბი
     case 'banner': reply(c, G.cmdBanner(gp, m.id, m.text)); break; // #12: how much is left here
     case 'invite': reply(c, game.cmdInvite(p, m.name)); break;
     case 'moveDeco': reply(c, game.cmdMoveDeco(p, m.id, m.x, m.y)); break;

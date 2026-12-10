@@ -926,6 +926,7 @@ export class Game {
     this.query(x - rmax, y - rmax, x + rmax, y + rmax, (e) => {
       if (!this.hostile(owner, e.owner)) return;
       if (e.k === 'u' && UNITS[e.type].wild && !UNITS[e.type].hunts) return;
+      if (e.k === 'b' && BUILDINGS[e.type].indestr) return;
       const d = e.k === 'u' ? Math.hypot(e.x - x, e.y - y) : Math.hypot(e.x + e.size / 2 - x, e.y + e.size / 2 - y) - e.size / 2;
       if (d < rmin || d > rmax) return;
       if (e.k === 'u') { if (d < bd) { bd = d; best = e; } } else if (d < bdB && !BUILDINGS[e.type].deco) { bdB = d; bestB = e; }
@@ -1093,6 +1094,8 @@ export class Game {
   onBuilt(b) {
     b.builtAt = Date.now(); if (b.type === 'lighthouse') b.lit = true;
     if (b.type === 'royalstable') { const o = this.players.get(b.owner); if (o) o.rstable = true; }
+    if (b.type === 'royalflag') { const o = this.players.get(b.owner); if (o) o.rflag = b.id; }
+    if (b.type === 'tunnelout') { const o = this.players.get(b.owner); if (o) o.notify = { e: 'tunnelReady', x: b.x + 1, y: b.y + 1 }; }
     if (!BUILDINGS[b.type].tile && !WALLSET.has(b.type)) this.events.push({ e: 'built', x: b.x + b.size / 2, y: b.y + b.size / 2, o: b.owner });
     const p = this.players.get(b.owner);
     const d = BUILDINGS[b.type];
@@ -1121,6 +1124,8 @@ export class Game {
 
   removeEnt(e, killerOwner = 0, quiet = false) {
     if (!this.ents.has(e.id)) return;
+    if (e.trav && e.trav.length) { const c = e.trav; e.trav = []; for (const t of c) { const u = t.u; this.ents.set(u.id, u); u.x = e.x; u.y = e.y; u.bk = this.bucketOf(u); this.buckets[u.bk].add(u.id); this.removeEnt(u, killerOwner, true); } }
+    if (e.k === 'b' && e.type === 'royalflag') { const fo = this.players.get(e.owner); if (fo && fo.rflag === e.id) fo.rflag = 0; }
     if (e.cargo && e.cargo.length) { const c = e.cargo; e.cargo = []; for (const u of c) { this.ents.set(u.id, u); u.x = e.x; u.y = e.y; u.bk = this.bucketOf(u); this.buckets[u.bk].add(u.id); this.removeEnt(u, killerOwner, true); } }
     this.ents.delete(e.id);
     this.auraB.delete(e.id);
@@ -1265,6 +1270,13 @@ export class Game {
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
     const target = targetId ? this.ents.get(targetId) : null;
     for (const u of units) { u.auto = null; u.bad = null; }
+    if (target && target.k === 'b' && target.type === 'tunnel' && target.owner === p.id) { // 2.5 გვირაბი: walk in, come out at the exit
+      if (target.progress < 1) return { msg: 'tunnelBuild' };
+      if (!this.tunnelReady(target)) return { msg: this.ents.get(target.to) ? 'tunnelDig' : 'tunnelNoExit' };
+      const walkers = units.filter(u => !UNITS[u.type].naval && !UNITS[u.type].fly);
+      for (const u of walkers) { u.st = ST.board; u.target = target.id; u.task = null; u.path = null; u.repath = 0; }
+      if (walkers.length) return { ack: 'board' };
+    }
     // walkers clicking their own transport get on board
     if (target && target.k === 'u' && target.type === 'transport' && target.owner === p.id) {
       const riders = units.filter(u => !UNITS[u.type].naval);
@@ -1420,7 +1432,8 @@ export class Game {
     u.st = ST.gather; u.task = { farm: b.id, r: 'f' }; u.target = 0;
     this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1);
   }
-  setAttack(u, t) { if (!UNITS[u.type].atk || (UNITS[u.type].onlyBuildings && t.k !== 'b')) { this.setMove(u, t.k === 'b' ? t.x : t.x, t.k === 'b' ? t.y : t.y); return; } u.st = ST.attack; u.target = t.id; u.task = null; u.path = null; u.repath = 0; u.autoAtk = false; }
+  setAttack(u, t) { if (t.k === 'b' && BUILDINGS[t.type].indestr) { u.st = ST.idle; u.path = null; u.target = 0; return; } // 2.5: a tunnel can't be attacked
+    if (!UNITS[u.type].atk || (UNITS[u.type].onlyBuildings && t.k !== 'b')) { this.setMove(u, t.k === 'b' ? t.x : t.x, t.k === 'b' ? t.y : t.y); return; } u.st = ST.attack; u.target = t.id; u.task = null; u.path = null; u.repath = 0; u.autoAtk = false; }
   setHeal(u, t) { u.st = ST.heal; u.target = t.id; u.task = null; u.path = null; u.repath = 0; }
 
   onShore(x, y, size) { // at least 2 sea/lake tiles touch the building
@@ -1494,6 +1507,7 @@ export class Game {
       return { ack: 'build' };
     }
     if (d.line) return this.cmdBuildLine(p, ids, type, [[x, y]]);
+    if (d.dug) return { err: 'bad' }; // 2.5: the tunnel exit is placed from the entrance
     if (d.lvl && (!this.worldId || (p.lvl || 0) < d.lvl)) return { err: 'needLevel', lvl: d.lvl }; // 2.3: level rewards (public servers)
     if (d.coast && !this.coastOK(Math.floor(x), Math.floor(y), d.size)) return { err: 'needSea' };
     if (d.mine && !this.rocky(Math.floor(x), Math.floor(y), d.size)) return { err: 'needRock' };
@@ -1511,6 +1525,7 @@ export class Game {
     if (d.limit && this.countType(p, type) >= d.limit) return { err: 'onlyOne' };
     if (d.needs && !this.hasDone(p, d.needs)) return { err: d.needs === 'market' ? 'needMarket' : 'needPalace' };
     if (!this.canPlace(x, y, d.size)) return { err: 'badPlace' };
+    if (d.nearOwn && !this.nearOwnBld(p, x + d.size / 2, y + d.size / 2)) return { err: 'nearOwn' }; // 2.5 გვირაბი
     if (d.shore && !this.onShore(x, y, d.size)) return { err: 'needShore' };
     if (!units.some(u => this.canReach(u, x, y, d.size))) return { err: 'noPath' }; // only when it can't be reached at all (another island)
     if (p.nb - (p.nd || 0) >= this.maxBld(p)) return { err: 'bldLimit' };
@@ -1965,7 +1980,52 @@ export class Game {
   }
   cmdDelete(p, id) {
     const e = this.ents.get(id);
+    if (e && e.k === 'b' && BUILDINGS[e.type].indestr) return; // 2.5: a tunnel can't be removed
     if (e && (e.owner === p.id || (p.admin && e.type === 'banner'))) this.removeEnt(e); // 2.3: the admin may remove anyone's banner
+  }
+
+  // ---------- 2.5 გვირაბი (LVL 6) and სამეფო დროშა (LVL 10) ----------
+  nearOwnBld(p, x, y) { for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && !BUILDINGS[b.type].deco && Math.hypot(b.x + b.size / 2 - x, b.y + b.size / 2 - y) < RULES.buildRadius) return true; } return false; }
+  flagMul(p, b) { // your buildings near your finished royal flag take less damage
+    const f = this.ents.get(p.rflag), F = BAL.royalFlag;
+    if (!f || f.progress < 1) return 1;
+    return Math.hypot(b.x + b.size / 2 - f.x - 0.5, b.y + b.size / 2 - f.y - 0.5) <= F.radius ? 1 - F.dmgCut : 1;
+  }
+  tunnelOf(p, type) { for (const id of this.bset(p)) { const b = this.ents.get(id); if (b && b.type === type) return b; } return null; }
+  cmdTunnelExit(p, id, x, y) { // the entrance's owner picks where the exit comes up; it digs itself out
+    const T0 = BAL.tunnel, b = this.ents.get(id | 0);
+    if (!b || b.k !== 'b' || b.owner !== p.id || b.type !== 'tunnel') return { err: 'bad' };
+    if (b.progress < 1) return { err: 'tunnelBuild' };
+    if (this.tunnelOf(p, 'tunnelout')) return { err: 'onlyOne' };
+    const s = T0.size; x = Math.floor(+x - s / 2 + 0.5); y = Math.floor(+y - s / 2 + 0.5);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x + s > W || y + s > H) return { err: 'badPlace' };
+    if (!this.canPlace(x, y, s)) return { err: 'badPlace' };
+    const ex = p.explored; if (ex) for (let yy = y; yy < y + s; yy++) for (let xx = x; xx < x + s; xx++) if (!ex[yy * W + xx]) return { err: 'notExplored' };
+    let near = false; const R = T0.enemyDist + s;
+    this.query(x - R, y - R, x + s + R, y + s + R, (e) => { if (!near && e.k === 'b' && e.owner > 0 && e.owner !== p.id && !this.allies(p.id, e.owner) && Math.hypot(e.x + e.size / 2 - x - s / 2, e.y + e.size / 2 - y - s / 2) - e.size / 2 < T0.enemyDist) near = true; });
+    if (near) return { err: 'tunnelEnemy', n: T0.enemyDist };
+    const o = this.createBuilding(p, 'tunnelout', x, y, false); o.hp = BUILDINGS.tunnelout.hp; o.from = b.id; b.to = o.id;
+    this.query(x, y, x + s, y + s, (e) => { if (e.k === 'u' && e.x >= x && e.x < x + s && e.y >= y && e.y < y + s) { const t = this.freeTileNear(x, y, x + s - 1, y + s - 1); if (t) { e.x = t[0] + 0.5; e.y = t[1] + 0.5; e.path = null; this.rebucket(e); } } });
+    return { ack: 'build' };
+  }
+  tunnelReady(b) { const o = b && this.ents.get(b.to); return o && o.progress >= 1 ? o : null; }
+  enterTunnel(b, u) { // the unit leaves the map and comes out at the exit after travelSec
+    this.ents.delete(u.id); this.buckets[u.bk].delete(u.id);
+    u.st = ST.idle; u.path = null; u.task = null; u.target = 0; u.inQ = false; u.bad = null; u.goal = null; u.amove = null;
+    (b.trav = b.trav || []).push({ u, left: BAL.tunnel.travelSec }); // time left (not a clock time: survives a restart)
+  }
+  tunnelTick(b, dt) {
+    if (!b.trav || !b.trav.length) return;
+    for (const t of b.trav) t.left -= dt;
+    const o = this.ents.get(b.to);
+    while (b.trav.length && b.trav[0].left <= 1e-6) {
+      const { u } = b.trav[0], s = o ? this.freeTileNear(o.x, o.y, o.x + o.size - 1, o.y + o.size - 1) : null;
+      if (!s) break; // no room yet: wait
+      b.trav.shift();
+      u.x = s[0] + 0.3 + Math.random() * 0.4; u.y = s[1] + 0.3 + Math.random() * 0.4; u.st = ST.idle; u.path = null;
+      this.ents.set(u.id, u); u.bk = this.bucketOf(u); this.buckets[u.bk].add(u.id);
+      this.events.push({ e: 'tunnelOut', x: u.x, y: u.y });
+    }
   }
 
   canAfford(p, c) { for (const k in c) if ((p.res[k] || 0) < c[k]) return false; return true; }
@@ -2091,6 +2151,7 @@ export class Game {
       if (!this.hostile(owner, e.owner)) return;
       if (unitsOnly && e.k !== 'u') return;
       if (e.k === 'u' && UNITS[e.type].wild && !UNITS[e.type].hunts) return; // don't auto-chase deer & boars
+      if (e.k === 'b' && BUILDINGS[e.type].indestr) return; // 2.5 გვირაბი can't be attacked
       const d = e.k === 'u' ? Math.hypot(e.x - x, e.y - y) : Math.hypot(e.x + e.size / 2 - x, e.y + e.size / 2 - y) - e.size / 2;
       if (d < bd) { bd = d; best = e; }
     });
@@ -2098,6 +2159,7 @@ export class Game {
   }
 
   damage(att, target, amount, attackerOwner) {
+    if (target.k === 'b' && BUILDINGS[target.type].indestr) return; // 2.5 გვირაბი: never damaged
     if (!Number.isFinite(amount) || amount <= 0) return; // 2.3: a bad number must never reach health (it used to spread to resources via repairs)
     // 2.1 (#10): boss armies may burn town halls too
     const tp = this.players.get(target.owner);
@@ -2117,6 +2179,7 @@ export class Game {
       if (MILITARY.has(target.type) && tp.pu) amount /= this.puMul(tp, 'combat');
     } else if (target.k === 'b') {
       amount *= tp.mods.bdmg;
+      if (tp.rflag && target.type !== 'royalflag') amount *= this.flagMul(tp, target); // 2.5 სამეფო დროშა
       if (tp.mods.spikes && (target.type === 'wall' || target.type === 'gate') && att && att.k === 'u' && UNITS[att.type].range <= 1.2) { att.hp -= 3; if (att.hp <= 0) this.removeEnt(att, target.owner); }
     }
     target.hp -= amount;
@@ -2367,7 +2430,9 @@ export class Game {
 
   updateBuilding(b, dt) {
     const d = BUILDINGS[b.type];
+    if (d.dug && b.progress < 1) { b.progress = Math.min(1, b.progress + dt / BAL.tunnel.digSec); if (b.progress >= 1) this.onBuilt(b); return; } // 2.5: the tunnel exit digs itself out
     if (b.progress < 1) return;
+    if (b.type === 'tunnel') this.tunnelTick(b, dt);
     if (b.q.length) {
       const p = this.players.get(b.owner);
       if (!b.q[0].tech && p.pop >= p.popCap) { b.housed = true; }
@@ -2462,6 +2527,15 @@ export class Game {
       case ST.board: { // walk to the transport and climb in
         const b = this.ents.get(u.target);
         if (!b || b.owner !== u.owner) { u.st = ST.idle; break; }
+        if (b.k === 'b') { // 2.5 გვირაბი
+          if (!this.tunnelReady(b)) { u.st = ST.idle; break; }
+          const bd = Math.hypot(Math.max(b.x - u.x, 0, u.x - (b.x + b.size)), Math.max(b.y - u.y, 0, u.y - (b.y + b.size)));
+          if (bd < 1.2) { this.enterTunnel(b, u); break; }
+          u.repath -= dt;
+          if ((!u.path && !u.inQ) || u.repath <= 0) { u.repath = 2; this.reqPathRect(u, b.x, b.y, b.x + b.size - 1, b.y + b.size - 1, 1); }
+          else if (u.path && this.follow(u, dt) && bd >= 1.2) { u.boardFail = (u.boardFail || 0) + 1; u.path = null; if (u.boardFail > 3) { u.boardFail = 0; u.st = ST.idle; } }
+          break;
+        }
         if (Math.hypot(b.x - u.x, b.y - u.y) < 1.9) { if (!this.loadUnit(b, u)) { u.st = ST.idle; p.notify = { e: 'boatFull', x: b.x, y: b.y }; } break; }
         u.repath -= dt;
         if ((!u.path && !u.inQ) || u.repath <= 0) { u.repath = 1.5; this.reqPathRect(u, Math.floor(b.x), Math.floor(b.y), Math.floor(b.x), Math.floor(b.y), 1); }
@@ -2806,7 +2880,7 @@ export class Game {
         if (e.x + e.size < x0 - 1 || e.x > x1 + 1 || e.y + e.size < y0 - 1 || e.y > y1 + 1) return;
         if (!e.cap && !this.seesBuilding(p, e)) return; // Tbilisi's walls and palace are a landmark everyone sees
         const rec = [e.id, 50 + BLD_TYPES.indexOf(e.type), e.owner, e.x, e.y,
-          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : BUILDINGS[e.type].workers && e.progress >= 1 ? 110 + (e.mw || 0) : e.type === 'ranch' && e.progress >= 1 ? 110 + (e.pen || 0) : e.type === 'lighthouse' && e.progress >= 1 ? 110 + (e.lit ? 1 : 0) : e.type === 'dragonnest' && e.progress >= 1 ? 110 + (e.fly ? 1 : 0) : Math.round(e.progress * 100)];
+          Math.round(e.hp / BUILDINGS[e.type].hp * 100), e.rock || e.stone || (e.progress >= 1 && (e.type === 'wall' || e.type === 'gate') && this.players.get(e.owner).mods.spikes) ? 101 : BUILDINGS[e.type].workers && e.progress >= 1 ? 110 + (e.mw || 0) : e.type === 'ranch' && e.progress >= 1 ? 110 + (e.pen || 0) : e.type === 'lighthouse' && e.progress >= 1 ? 110 + (e.lit ? 1 : 0) : e.type === 'dragonnest' && e.progress >= 1 ? 110 + (e.fly ? 1 : 0) : e.type === 'tunnel' && e.progress >= 1 ? 110 + (this.ents.get(e.to) ? 1 : 0) + (this.tunnelReady(e) ? 2 : 0) + 4 * Math.min(30, e.trav ? e.trav.length : 0) : Math.round(e.progress * 100)];
         if (e.owner === p.id) rec.push(e.q.map(q => q.tech ? 100 + TECH_LIST.indexOf(q.tech) : UNIT_TYPES.indexOf(q.type)),
           e.q.length ? Math.round((1 - e.q[0].t / (e.q[0].tech ? TECHS[e.q[0].tech].time : UNITS[e.q[0].type].time)) * 100) : 0, e.housed ? 1 : 0, e.upgT > 0 ? Math.round((1 - e.upgT / RULES.rockTime) * 100) : 0);
         if ((e.type === 'sign' || e.type === 'banner') && e.label) { while (rec.length < 12) rec.push(rec.length === 7 ? [] : rec.length === 11 ? '' : 0); rec[11] = e.label; } // label always in slot 11 (2.3: also banners)

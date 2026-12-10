@@ -19,6 +19,19 @@ export const BAL = {
   caravan: { level: 4, hp: 120, speed: 1.6, cost: { w: 150, g: 100 }, time: 30, max: 3, minDist: 40, goldPerTile: 0.8 },   // ქარავანი
   amirani: { level: 5, hp: 600, atk: 18, armor: 3, speed: 1.7, cost: { f: 800, g: 600 }, time: 60, respawnMin: 5, healR: 4, healPerSec: 2 }, // ამირანი
 
+  // 2.5 level rewards 6 and 10
+  tunnel: {                           // LVL 6: გვირაბი — one per player, never destroyed or removed, only its owner may use it
+    level: 6, size: 2, hp: 3000, cost: { w: 800, s: 800, g: 400 }, time: 90, // the entrance: built by villagers near your buildings
+    digSec: 120,                      // then the exit digs itself out for this long
+    travelSec: 5,                     // units are underground this long (one way: entrance → exit)
+    enemyDist: 10,                    // the exit must be at least this far from enemy buildings (tiles)
+  },
+  royalFlag: {                        // LVL 10: სამეფო დროშა — your buildings near it take less damage
+    level: 10, size: 1, hp: 900, cost: { w: 300, g: 500 }, time: 60, limit: 1,
+    radius: 12,                       // tiles around the flag
+    dmgCut: 0.25,                     // 25% less damage = about +33% health for those buildings
+  },
+
   // B7 server resets
   wipe: {
     geo1: { everyDays: 14 },          // GEO 1: every 14 days (Monday 00:00 Tbilisi time)

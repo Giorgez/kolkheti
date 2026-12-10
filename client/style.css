@@ -647,6 +647,7 @@ body.in-match #lvl-pill { display: none; }
 .rw-lv { font-weight: 800; color: #7a1e16; min-width: 48px; }
 .rw-more { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .rw-more .rw-row { filter: blur(3px); pointer-events: none; }
+.rw-row.soon .rw-blur { filter: blur(3px); } .rw-soon-end { position: static; } /* 2.5: rewards still to come stay blurred, in their place */
 .rw-soon { position: sticky; top: 0; z-index: 2; text-align: center; font-weight: 800; font-size: 15.5px; color: #5a1a12; background: linear-gradient(#f7e3a8, #ecd08a); border: 2px solid #c89a4a; border-radius: 8px; padding: 6px; margin-top: 2px; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
 .banner-pop { display: flex; flex-direction: column; gap: 6px; } .banner-pop p { font-size: 17px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; } .banner-pop small { color: #9a7a4a; }
 .adm-log { max-height: 50vh; overflow: auto; font-size: 11.5px; white-space: pre-wrap; background: #f6ecd6; padding: 6px; }

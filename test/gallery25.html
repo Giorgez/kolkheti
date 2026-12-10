@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#5f8a43">
+<canvas id="c" width="1500" height="800"></canvas>
+<script type="module">
+// 2.5 art check: tunnel entrance, exit (dug and digging), royal flag; moats meeting a river and the sea
+import { Renderer, T, iso } from '../client/js/render.js';
+const cv = document.getElementById('c'), R = new Renderer(cv), g = R.ctx;
+const W = 40, H = 40; const tiles = new Uint8Array(W * H).fill(2);
+for (let y = 0; y < 40; y++) for (let x = 0; x < 3; x++) tiles[y * W + x] = T.SEA;           // sea on the left
+for (let x = 3; x < 24; x++) { tiles[18 * W + x] = T.WATER; tiles[19 * W + x] = T.WATER; } // a river across
+for (let x = 3; x < 8; x++) tiles[10 * W + x] = T.MOAT;                                     // moat from the sea inland
+for (let y = 11; y < 18; y++) tiles[y * W + 12] = T.MOAT;                                   // moat running down into the river
+for (let x = 12; x < 16; x++) tiles[11 * W + x] = T.MOAT;
+for (let y = 20; y < 23; y++) tiles[y * W + 18] = T.MOAT;                                   // and one leaving the river's other bank
+R.setMap(tiles, W, H); R.time = 1.7;
+const Z = +(new URLSearchParams(location.search).get('z') || 1.4), OX = +(new URLSearchParams(location.search).get('ox') || 720), OY = +(new URLSearchParams(location.search).get('oy') || -60); g.setTransform(Z, 0, 0, Z, OX, OY);
+for (let y = 0; y < 26; y++) for (let x = 0; x < 26; x++) { R.drawTile(g, x, y); R.drawDetail(g, x, y); }
+for (let y = 0; y < 26; y++) for (let x = 0; x < 26; x++) if (tiles[y * W + x] === T.MOAT) R.drawMoatAnim(g, x, y);
+const col = '#2a6fd6';
+const items = [['tunnel', 5, 3, 2, 100], ['tunnelout', 16, 4, 2, 100], ['tunnelout', 20, 9, 2, 50], ['royalflag', 8, 7, 1, 100], ['royalstable', 17, 13, 3, 100]];
+items.sort((a, b) => (a[1] + a[2]) - (b[1] + b[2])).forEach(([type, x, y, size, progress], i) => R.drawBuildingFast(g, { id: i + 1, type, x, y, size, progress, hp: 100, mw: 0 }, col, false));
+if (new URLSearchParams(location.search).get('grid')) { g.strokeStyle = 'rgba(255,0,255,0.6)'; g.lineWidth = 0.5; g.font = '6px sans-serif'; g.fillStyle = '#fff';
+  for (let y = 8; y < 24; y++) for (let x = 2; x < 22; x++) { const p = [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)]; g.beginPath(); p.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.closePath(); g.stroke(); const c = iso(x + 0.5, y + 0.5); g.fillText(x + ',' + y, c[0] - 8, c[1] + 2); } }
+document.title = 'ready';
+</script>

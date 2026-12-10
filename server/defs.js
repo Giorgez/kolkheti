@@ -67,6 +67,9 @@ export const BUILDINGS = {
   lighthouse: { size: BAL.lighthouse.size, hp: BAL.lighthouse.hp, cost: BAL.lighthouse.cost, time: BAL.lighthouse.time, limit: BAL.lighthouse.limit, coast: true, lvl: BAL.lighthouse.level, sight: 8 }, // 2.3 შუქურა (LVL 1)
   royalstable: { size: BAL.royalStable.size, hp: BAL.royalStable.hp, cost: BAL.royalStable.cost, time: BAL.royalStable.time, limit: BAL.royalStable.limit, lvl: BAL.royalStable.level, wood: true }, // 2.4 სამეფო თავლა (LVL 3)
   dragonnest: { size: BAL.dragon.size, hp: BAL.dragon.hp, cost: {}, time: 1, limit: BAL.dragon.limit, lvl: BAL.dragon.level, nest: true }, // 2.3 დრაკონი (LVL 2): rests here as a decoration
+  tunnel: { size: BAL.tunnel.size, hp: BAL.tunnel.hp, cost: BAL.tunnel.cost, time: BAL.tunnel.time, limit: 1, lvl: BAL.tunnel.level, indestr: true, nearOwn: true }, // 2.5 გვირაბი (LVL 6): the entrance
+  tunnelout: { size: BAL.tunnel.size, hp: BAL.tunnel.hp, cost: {}, time: BAL.tunnel.digSec, limit: 1, lvl: BAL.tunnel.level, indestr: true, dug: true }, // 2.5 გვირაბის გასასვლელი: placed from the entrance, digs itself out
+  royalflag: { size: 1, hp: BAL.royalFlag.hp, cost: BAL.royalFlag.cost, time: BAL.royalFlag.time, limit: BAL.royalFlag.limit, lvl: BAL.royalFlag.level }, // 2.5 სამეფო დროშა (LVL 10)
   smithy: { size: 2, hp: 800, cost: { w: 150 }, time: 30, researches: ['atk1', 'atk2', 'atk3', 'arm1', 'arm2', 'arm3', 'range', 'longbow1', 'longbow2', 'spikes', 'burnarrows'], wood: true },
   church: { size: 3, hp: 1600, cost: { w: 120, s: 150 }, time: 50, trains: ['nun', 'priest'], researches: ['prayer', 'balm'] },
   tower: { size: 1, hp: 600, cost: { w: 25, s: 125 }, time: 40, atk: 6, range: 7, cd: 2, sight: 9, gar: 5 },
@@ -162,7 +165,7 @@ export const TECH_LIST = Object.keys(TECHS);
 export const TECH_AT = {};
 for (const [b, d] of Object.entries(BUILDINGS)) for (const t of d.researches || []) TECH_AT[t] = b;
 
-export const BUILD_MENU = ['house', 'farm', 'ranch', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc', 'lighthouse', 'dragonnest', 'royalstable'];
+export const BUILD_MENU = ['house', 'farm', 'ranch', 'camp', 'mine', 'palisade', 'wall', 'gate', 'bastion', 'moat', 'barracks', 'stable', 'smithy', 'port', 'church', 'infirmary', 'marani', 'tower', 'post', 'catplat', 'bell', 'fortress', 'palace', 'market', 'table', 'tc', 'lighthouse', 'dragonnest', 'royalstable', 'tunnel', 'royalflag'];
 // the ბაზარი page of the villager's build list (needs a finished market)
 export const MARKET_BUILDS = ['road', 'bridge', 'well', 'fence', 'campfire', 'sign'];
 export const FLOWERS = ['d_roses', 'd_poppies', 'd_tulips', 'd_flowerpot'];

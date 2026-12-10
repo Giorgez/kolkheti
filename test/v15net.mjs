@@ -1,13 +1,15 @@
-// v1.5 over the network: lobby → match world → surrender → results → back to the public world
+// v1.5 over the network (server with GOOGLE_TEST=1): lobby → match world → surrender → results → back to the public world
 import WebSocket from '../server/node_modules/ws/index.js';
 const URL = process.argv[2] || 'ws://localhost:8099/ws';
 const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FAIL ') + msg); if (!c) process.exitCode = 1; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
-function bot(name) {
-  const b = { ws: new WebSocket(URL), msgs: [], last: {} };
+let botN = 0;
+function bot(name, sameAs) {
+  const id = sameAs ? sameAs.id : 9500 + (++botN); // 2.5: Google-only login: the test server (GOOGLE_TEST=1) accepts 'test|id|email' tokens
+  const b = { id, ws: new WebSocket(URL), msgs: [], last: {} };
   b.send = o => b.ws.send(JSON.stringify(o));
   b.ws.on('message', d => { const m = JSON.parse(d); b.msgs.push(m); b.last[m.t] = m; if (m.t === 'init') b.init = m; });
-  b.open = new Promise(r => b.ws.on('open', () => { b.send({ t: 'join', name, pass: 'pass1234', w: 'geo1' }); r(); }));
+  b.open = new Promise(r => b.ws.on('open', () => { b.send({ t: 'join', g: `test|${id}|v15bot${id}@example.com`, name, w: 'geo1', region: 'imereti' }); r(); }));
   b.until = async (f, ms = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = b.msgs.find(f); if (m) return m; await wait(30); } return null; };
   b.clear = () => { b.msgs = []; };
   return b;
@@ -43,7 +45,7 @@ ok(!C.msgs.some(m => m.t === 'chat' && m.text === 'საიდუმლო'), '
 ok(!C.msgs.some(m => m.t === 's' && m.e && m.e.some(e => e[2] === ia.you)) , 'public world does not get match units');
 // disconnect + rejoin
 B.ws.close(); await wait(300);
-const B2 = bot('სტუმარი'); await B2.open;
+const B2 = bot('სტუმარი', B); // same Google account await B2.open;
 const ib2 = await B2.until(m => m.t === 'init');
 ok(ib2 && ib2.match && ib2.you === ib.you, 'rejoin after a disconnect lands back in the match');
 // trade is blocked inside a match

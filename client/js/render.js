@@ -380,6 +380,14 @@ export class Renderer {
       else { g.strokeStyle = '#6a4424'; g.lineWidth = 2.5; for (const [ox, oy] of [[-10, 0], [10, 0], [0, -5], [0, 5]]) { g.beginPath(); g.moveTo(cx + ox, cy + oy); g.lineTo(cx + ox, cy + oy - 6 - p * 6); g.stroke(); } }
       return;
     }
+    if (b.type === 'tunnelout' && !done) { // 2.5: the exit is being dug: a growing dirt heap with shovels
+      const [cx, cy] = P(x + s / 2, y + s / 2), p = b.progress / 100;
+      g.fillStyle = '#4a3420'; g.beginPath(); g.ellipse(cx, cy + 2, 12 + p * 16, 6 + p * 8, 0, 0, 7); g.fill();
+      g.fillStyle = '#7a5a36'; g.beginPath(); g.moveTo(cx + 6, cy + 4); g.quadraticCurveTo(cx + 18, cy - 6 - p * 14, cx + 30, cy + 4); g.closePath(); g.fill();
+      g.strokeStyle = '#5a3a1e'; g.lineWidth = 2; for (const [ox, a] of [[-14, -0.4], [-4, 0.3]]) { g.beginPath(); g.moveTo(cx + ox, cy - 2); g.lineTo(cx + ox + Math.sin(a) * 14, cy - 2 - Math.cos(a) * 14); g.stroke(); }
+      g.strokeStyle = 'rgba(255,240,200,0.6)'; g.lineWidth = 1.2; g.setLineDash([4, 3]); { const [t, r, bt, l] = this.corners(x, y, s, 0.04); g.beginPath(); g.moveTo(...t); g.lineTo(...r); g.lineTo(...bt); g.lineTo(...l); g.closePath(); g.stroke(); } g.setLineDash([]);
+      return;
+    }
     if (!done) { if (WALLS.has(b.type)) this.drawWall(g, b, color, true); else this.drawScaffold(g, b, color); return; }
     if (WALLS.has(b.type)) { this.drawWall(g, b, color, false); return; }
     switch (b.type) {
@@ -500,6 +508,42 @@ export class Renderer {
         const [rx, ry] = P(x + 1.5, y + 1.8); g.strokeStyle = '#e0b040'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(rx - 22, ry - 44); g.lineTo(rx + 22, ry - 44); g.stroke(); // golden ridge
         for (let k = 0; k < 3; k++) { const [hx, hy] = this.facePt(x + 0.1, y + 0.4, 2.8, 0, 'L', 0.2 + k * 0.3); g.fillStyle = '#3a2416'; g.fillRect(hx - 4, hy - 14, 8, 9); g.fillStyle = ['#6a4a2e', '#e8e0d0', '#2a1a12'][k]; g.beginPath(); g.ellipse(hx, hy - 15, 3, 4, 0.3, 0, 7); g.fill(); }
         const [fx, fy] = P(x + 2.9, y + 0.5); this.flag(g, fx, fy, 34, color);
+        break;
+      }
+      case 'tunnel': case 'tunnelout': { // 2.5 გვირაბი: a grassy mound with a stone arch, timber props and a torch (the exit: a timber-framed shaft)
+        const [cx, cy] = P(x + s / 2, y + s / 2), out = b.type === 'tunnelout';
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx, cy + 3, 34, 16, 0, 0, 7); g.fill();
+        g.fillStyle = '#6a5a3a'; g.beginPath(); g.ellipse(cx, cy, 31, 15, 0, 0, 7); g.fill(); // dirt
+        if (!out) { // mound
+          g.fillStyle = '#5f7a3a'; g.beginPath(); g.moveTo(cx - 30, cy + 2); g.quadraticCurveTo(cx - 20, cy - 34, cx + 4, cy - 30); g.quadraticCurveTo(cx + 28, cy - 26, cx + 30, cy + 2); g.closePath(); g.fill();
+          g.fillStyle = '#7a9a4a'; g.beginPath(); g.moveTo(cx - 24, cy - 6); g.quadraticCurveTo(cx - 16, cy - 30, cx + 2, cy - 27); g.quadraticCurveTo(cx - 10, cy - 20, cx - 24, cy - 6); g.fill();
+          g.fillStyle = '#9a9080'; g.beginPath(); g.moveTo(cx - 15, cy + 6); g.lineTo(cx - 15, cy - 10); g.arc(cx, cy - 10, 15, Math.PI, 0); g.lineTo(cx + 15, cy + 6); g.closePath(); g.fill(); // stone arch
+          g.strokeStyle = '#6e665a'; g.lineWidth = 1; for (let k = 0; k < 7; k++) { const a = Math.PI + k / 6 * Math.PI; g.beginPath(); g.moveTo(cx + Math.cos(a) * 9, cy - 10 + Math.sin(a) * 9); g.lineTo(cx + Math.cos(a) * 15, cy - 10 + Math.sin(a) * 15); g.stroke(); }
+          g.fillStyle = '#14100a'; g.beginPath(); g.moveTo(cx - 9, cy + 6); g.lineTo(cx - 9, cy - 10); g.arc(cx, cy - 10, 9, Math.PI, 0); g.lineTo(cx + 9, cy + 6); g.closePath(); g.fill(); // the dark mouth
+          g.fillStyle = '#3a2a1a'; g.fillRect(cx - 1, cy - 30, 2, 8); g.fillStyle = color; g.fillRect(cx + 1, cy - 30, 9, 6); // small owner pennant
+        } else { // shaft with a timber frame and a ladder
+          g.fillStyle = '#14100a'; g.beginPath(); g.ellipse(cx, cy, 16, 8, 0, 0, 7); g.fill();
+          g.strokeStyle = '#7a5230'; g.lineWidth = 3; g.beginPath(); g.ellipse(cx, cy, 18, 9, 0, 0, 7); g.stroke();
+          g.strokeStyle = '#8a6238'; g.lineWidth = 2.5; for (const ox of [-14, 14]) { g.beginPath(); g.moveTo(cx + ox, cy); g.lineTo(cx + ox * 0.6, cy - 26); g.stroke(); }
+          g.beginPath(); g.moveTo(cx - 10, cy - 24); g.lineTo(cx + 10, cy - 24); g.stroke(); // windlass beam
+          g.strokeStyle = '#c8a46a'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(cx, cy - 24); g.lineTo(cx, cy - 4); g.stroke();
+          g.fillStyle = '#7a5a36'; g.beginPath(); g.moveTo(cx + 14, cy + 8); g.quadraticCurveTo(cx + 24, cy - 4, cx + 32, cy + 6); g.closePath(); g.fill(); // spoil heap
+          g.fillStyle = color; g.fillRect(cx - 9, cy - 30, 7, 5);
+        }
+        const [tx, ty] = P(x + s - 0.25, y + 0.4); g.fillStyle = '#5a3a1e'; g.fillRect(tx - 1, ty - 18, 2, 18); g.fillStyle = '#ffb030'; g.beginPath(); g.ellipse(tx, ty - 21, 3, 4.5, 0, 0, 7); g.fill(); g.fillStyle = '#fff0a0'; g.beginPath(); g.ellipse(tx, ty - 20, 1.4, 2.2, 0, 0, 7); g.fill(); // torch
+        break;
+      }
+      case 'royalflag': { // 2.5 სამეფო დროშა: a stone plinth, a tall gilded pole and a big white flag with the five red crosses
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(cx, cy + 2, 13, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#a49a88'; g.beginPath(); g.moveTo(cx - 11, cy); g.lineTo(cx, cy - 5); g.lineTo(cx + 11, cy); g.lineTo(cx + 11, cy - 6); g.lineTo(cx, cy - 11); g.lineTo(cx - 11, cy - 6); g.closePath(); g.fill();
+        g.fillStyle = '#c4baa6'; g.beginPath(); g.moveTo(cx - 11, cy - 6); g.lineTo(cx, cy - 11); g.lineTo(cx + 11, cy - 6); g.lineTo(cx, cy - 1); g.closePath(); g.fill();
+        g.fillStyle = '#c8a040'; g.fillRect(cx - 1.5, cy - 74, 3, 66); g.beginPath(); g.arc(cx, cy - 76, 3, 0, 7); g.fill(); // gilded pole
+        const fx = cx + 1.5, fy = cy - 72, fw = 30, fh = 20;
+        g.fillStyle = '#f4f0e8'; g.fillRect(fx, fy, fw, fh);
+        g.fillStyle = '#c8202a'; g.fillRect(fx + fw / 2 - 2, fy, 4, fh); g.fillRect(fx, fy + fh / 2 - 2, fw, 4);
+        for (const [qx, qy] of [[fw / 4, fh / 4], [fw * 3 / 4, fh / 4], [fw / 4, fh * 3 / 4], [fw * 3 / 4, fh * 3 / 4]]) { g.fillRect(fx + qx - 0.8, fy + qy - 3, 1.6, 6); g.fillRect(fx + qx - 3, fy + qy - 0.8, 6, 1.6); }
+        g.strokeStyle = color; g.lineWidth = 2; g.strokeRect(fx, fy, fw, fh); // owner's colour border
         break;
       }
       case 'dragonnest': { // 2.3 დრაკონის ბუდე: a ring of dark rocks with bones, scorched earth and a heap of gold (the dragon itself is drawn per frame)
