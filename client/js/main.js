@@ -21,7 +21,6 @@ const R = new Renderer(cv);
 { const weak = TOUCH && ((navigator.deviceMemory || 4) <= 3 || (navigator.hardwareConcurrency || 4) <= 4);
   R.hi = (localStorage.getItem('kolkheti_gfx') || (weak ? 'lo' : 'hi')) === 'hi'; }
 R.maxChunks = TOUCH ? 70 : 140;
-const PASS = new Set([T.GRASS, T.HILL, T.SWAMP, T.SAND, T.FORD]);
 const RES_TILES = { [T.FOREST]: 'w', [T.GOLD]: 'g', [T.STONE]: 's', [T.BERRY]: 'f' };
 
 const S = {
@@ -692,7 +691,6 @@ function idleJump(kind) { // kind 0 = villagers, 1 = soldiers (lists come from t
   S.sel.clear(); if (S.ents.has(id)) S.sel.add(id); else S.pendSel = { ids: [id], until: performance.now() + 2500 };
   centerOn(x, y); updatePanel(true); sfx('click');
 }
-function idleVillager() { idleJump(0); }
 function isOnScreen(e) { const [wx, wy] = iso(e.rx ?? e.x, e.ry ?? e.y), sx = (wx - S.cam.x) * S.cam.z + innerWidth / 2, sy = (wy - 10 - S.cam.y) * S.cam.z + innerHeight / 2; return sx >= 0 && sx <= innerWidth && sy >= 0 && sy <= innerHeight; }
 // #14: one button per unit type you own; click = jump to the next one, double click = select all of that type on screen
 function renderTypeBar() {
@@ -1005,6 +1003,17 @@ function bannerPopup() { // 2.3 (C5): clicking a banner shows its text (plain te
   const box = thBox(); box.innerHTML = '<div class="banner-pop"><b></b><p></p><small></small></div>';
   const q = S.players.get(b.owner); box.querySelector('b').textContent = '🚩 ' + KA.blds.banner;
   box.querySelector('p').textContent = b.label || KA.bnr.empty; box.querySelector('small').textContent = q ? q.name : '';
+}
+// a panel rebuild between press and release used to swallow the click (players had to click twice): remember what was pressed, replay it on the rebuilt button
+{ let dn = null;
+  const act0 = $('actions');
+  act0.addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); dn = b ? { i: [...act0.children].indexOf(b), lbl: b.textContent, t: performance.now(), el: b } : null; }, true);
+  act0.addEventListener('click', (e) => {
+    if (!dn) return;
+    const d = dn; dn = null;
+    if (e.target.closest('button') || performance.now() - d.t > 700 || d.el.isConnected) return; // normal click, too old, or button still alive
+    const nb = act0.children[d.i]; if (nb && nb.textContent === d.lbl) nb.click();
+  });
 }
 function updatePanel(force) {
   bannerPopup();
@@ -1826,8 +1835,9 @@ function loginTexts() {
   $('title').textContent = KA.title; $('subtitle').textContent = KA.subtitle;
   $('name').placeholder = KA.g.namePh; $('play').textContent = KA.g.start; $('name-l').textContent = KA.g.pickName; $('g-note').textContent = KA.g.signIn; $('privacy-link').textContent = KA.g.privacy;
   $('tips').textContent = KA.tips;
-  $('news-title').textContent = KA.whatsNew;
-  $('news').innerHTML = KA.news.map(n => `<li>${n}</li>`).join('');
+  $('hero-badge').textContent = KA.home.badge; $('hero-h').innerHTML = KA.home.h; $('hero-p').textContent = KA.home.p;
+  $('hero-feat').innerHTML = KA.home.feat.map(([i, h, d]) => `<li><span>${i}</span><div><b>${h}</b><small>${d}</small></div></li>`).join('');
+  $('hero-stats').innerHTML = `<div><b id="hs-online">–</b><small>${KA.home.stat.online}</small></div><div><b>0 ₾</b><small>${KA.home.stat.free}</small></div><div><b>⚡</b><small>${KA.home.stat.nodl}</small></div>`;
   $('other').textContent = KA.g.other; if (S.token && S.name) $('continue').textContent = `${KA.continueAs} ${S.name}`;
 }
 function initLogin() {
@@ -1851,7 +1861,7 @@ function initLogin() {
     const w = h[0];
     $('hof').innerHTML = `<h3>${ico('trophy')} ${KA.hof}</h3>` + (w && w.ranking.length ? '<ol>' + w.ranking.slice(0, 5).map(r => `<li><i style="background:${r.color}"></i>${esc(r.name)} <small>${r.glory} ${KA.glory}</small></li>`).join('') + '</ol>' : `<p>${KA.noHof}</p>`);
   }).catch(() => { });
-  fetch('/status').then(r => r.json()).then(st => { $('server-info').innerHTML = `${KA.onlineNow}: <b>${st.online}</b> · v${st.version || ''}`; S.gid = st.gid; S.adc = st.ad; googleButton(); loadAds(); }).catch(() => { });
+  fetch('/status').then(r => r.json()).then(st => { $('server-info').innerHTML = `${KA.onlineNow}: <b>${st.online}</b> · v${st.version || ''}`; const hs = $('hs-online'); if (hs) hs.textContent = st.online; S.gid = st.gid; S.adc = st.ad; googleButton(); loadAds(); }).catch(() => { });
   // background: full map of Georgia with the playable region
   const lm = $('login-map');
   const paintLogin = (data) => {
@@ -2500,7 +2510,6 @@ $('sg-send').onclick = () => { const text = $('sg-text').value.trim(); if (text.
 
 // ---------------- custom games (მატჩები) ----------------
 S.mView = 'list'; S.rooms = []; S.room = null;
-const REGION_IDS = () => Object.keys(KA.regions);
 const opt = (v, label, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${esc(label)}</option>`;
 const mModeLbl = (k) => KA.mt.mode[k] || k;
 const mRegionLbl = (k) => k === 'all' ? KA.mt.allMap : KA.regions[k] || k;

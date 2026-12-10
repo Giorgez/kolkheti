@@ -173,7 +173,6 @@ export const FLOWERS = ['d_roses', 'd_poppies', 'd_tulips', 'd_flowerpot'];
 
 export const UNIT_TYPES = Object.keys(UNITS);          // index 0..5
 export const BLD_TYPES = Object.keys(BUILDINGS);      // encoded as 10 + index
-export const RES_KEYS = ['f', 'w', 'g', 's'];
 
 export const RULES = {
   burnMin: 30, // 2.2: a burning building (below 60 %) collapses after this many minutes while its owner is online; a well nearby puts it out

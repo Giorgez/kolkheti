@@ -4,7 +4,6 @@ export const HW = 32, HH = 16;                // half tile width / height in wor
 export const T = { SEA: 0, WATER: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, HILL: 5, SWAMP: 6, SAND: 7, FORD: 8, GOLD: 9, STONE: 10, BERRY: 11, ROAD: 12, BRIDGE: 13, FISH: 14, MOAT: 15 };
 export const WALLS = new Set(['fence', 'wall', 'gate', 'palisade', 'bastion']);
 const HUGE = new Set(['devi', 'veshapi', 'b_lord', 'transport', 'warboat', 'fireboat', 'dragon']);
-const SHIPS = new Set(['fishboat', 'transport', 'warboat', 'fireboat']);
 const BIG = new Set(['amirani', 'caravan', 'catapult', 'horseman', 'aznauri', 'ram', 'bear', 'boar', 'deer', 'wolf', 'goldram', 'scout', 'b_cav', 'b_lord', 'b_arch', 'devi', 'veshapi']);
 
 // ---- view rotation (0..3 quarter turns) ----
@@ -502,12 +501,19 @@ export class Renderer {
         if (this._anch) this._anch.push({ k: 'beam', x: cx, y: ty - 14 });
         break;
       }
-      case 'royalstable': { // 2.4 სამეფო თავლა: a long stable with a golden roof ridge, horse heads at the half-doors and a banner
-        this.box(g, x + 0.1, y + 0.4, 2.8, 0, 22, '#b08a5a', '#9a7448', '#7a5634', 'wood');
-        this.pyramid(g, x + 0.1, y + 0.4, 2.8, 0, 22, 16, '#7a2a20', '#5e1e16');
-        const [rx, ry] = P(x + 1.5, y + 1.8); g.strokeStyle = '#e0b040'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(rx - 22, ry - 44); g.lineTo(rx + 22, ry - 44); g.stroke(); // golden ridge
-        for (let k = 0; k < 3; k++) { const [hx, hy] = this.facePt(x + 0.1, y + 0.4, 2.8, 0, 'L', 0.2 + k * 0.3); g.fillStyle = '#3a2416'; g.fillRect(hx - 4, hy - 14, 8, 9); g.fillStyle = ['#6a4a2e', '#e8e0d0', '#2a1a12'][k]; g.beginPath(); g.ellipse(hx, hy - 15, 3, 4, 0.3, 0, 7); g.fill(); }
-        const [fx, fy] = P(x + 2.9, y + 0.5); this.flag(g, fx, fy, 34, color);
+      case 'royalstable': { // 2.6 სამეფო თავლა: whitewashed stone hall with golden trim, a blue-green roof, arched stalls with horses, a cupola with a weathervane and a banner
+        this.box(g, x + 0.1, y + 0.4, 2.8, 0, 24, '#ece2c8', '#d8ccae', '#b9aa88');
+        this.pyramid(g, x + 0.1, y + 0.4, 2.8, 0, 24, 18, '#2f6f78', '#22535a');
+        const [rx, ry] = P(x + 1.5, y + 1.8);
+        g.strokeStyle = '#e8b83c'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(rx - 24, ry - 48); g.lineTo(rx + 24, ry - 48); g.stroke(); // golden ridge
+        g.fillStyle = '#d8ccae'; g.fillRect(rx - 5, ry - 62, 10, 15); g.fillStyle = '#2f6f78'; g.beginPath(); g.moveTo(rx - 7, ry - 62); g.lineTo(rx, ry - 74); g.lineTo(rx + 7, ry - 62); g.closePath(); g.fill(); // cupola
+        g.strokeStyle = '#e8b83c'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(rx, ry - 74); g.lineTo(rx, ry - 82); g.moveTo(rx - 4, ry - 80); g.lineTo(rx + 4, ry - 80); g.stroke(); // weathervane
+        for (let k = 0; k < 3; k++) { const [hx, hy] = this.facePt(x + 0.1, y + 0.4, 2.8, 0, 'L', 0.2 + k * 0.3);
+          g.fillStyle = '#3a2416'; g.beginPath(); g.moveTo(hx - 5, hy - 4); g.lineTo(hx - 5, hy - 15); g.arc(hx, hy - 15, 5, Math.PI, 0); g.lineTo(hx + 5, hy - 4); g.closePath(); g.fill(); // arched stall
+          g.strokeStyle = '#e8b83c'; g.lineWidth = 1; g.beginPath(); g.arc(hx, hy - 15, 6, Math.PI, 0); g.stroke();
+          g.fillStyle = ['#6a4a2e', '#f2ece0', '#2a1a12'][k]; g.beginPath(); g.ellipse(hx, hy - 13, 3.2, 4.4, 0.25, 0, 7); g.fill(); g.fillRect(hx + 1, hy - 18, 2.4, 4); } // horse heads
+        const [fx, fy] = P(x + 2.9, y + 0.5); this.flag(g, fx, fy, 38, color);
+        const [hx2, hy2] = P(x + 0.4, y + 3.1); g.fillStyle = '#d8b050'; g.beginPath(); g.ellipse(hx2, hy2 - 3, 6, 3, 0, 0, 7); g.fill(); g.fillStyle = '#b8903a'; g.beginPath(); g.ellipse(hx2 + 6, hy2 - 6, 5, 2.6, 0, 0, 7); g.fill(); // hay bales
         break;
       }
       case 'tunnel': case 'tunnelout': { // 2.5 გვირაბი: a grassy mound with a stone arch, timber props and a torch (the exit: a timber-framed shaft)
@@ -546,14 +552,19 @@ export class Renderer {
         g.strokeStyle = color; g.lineWidth = 2; g.strokeRect(fx, fy, fw, fh); // owner's colour border
         break;
       }
-      case 'dragonnest': { // 2.3 დრაკონის ბუდე: a ring of dark rocks with bones, scorched earth and a heap of gold (the dragon itself is drawn per frame)
-        const [cx, cy] = P(x + s / 2, y + s / 2);
-        g.fillStyle = '#3a3026'; g.beginPath(); g.ellipse(cx, cy, 52, 25, 0, 0, 7); g.fill(); // scorched ground
-        g.fillStyle = '#5a4a3a'; g.beginPath(); g.ellipse(cx, cy, 40, 18, 0, 0, 7); g.fill();
-        for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283, rx = cx + Math.cos(a) * 44, ry = cy + Math.sin(a) * 21; g.fillStyle = k % 2 ? '#4a4440' : '#625a52'; g.beginPath(); g.moveTo(rx - 7, ry + 3); g.lineTo(rx - 3, ry - 10 - (k % 3) * 3); g.lineTo(rx + 6, ry - 6); g.lineTo(rx + 7, ry + 3); g.closePath(); g.fill(); }
-        g.fillStyle = '#e8c43a'; for (const [ox, oy] of [[18, 6], [22, 3], [14, 9], [20, 9], [25, 7]]) { g.beginPath(); g.ellipse(cx + ox, cy + oy, 3, 1.6, 0, 0, 7); g.fill(); } // gold
-        g.strokeStyle = '#e8e0c8'; g.lineWidth = 1.6; for (const [ox, oy, a] of [[-24, 6, 0.4], [-18, 10, -0.5], [6, 12, 0.2]]) { g.beginPath(); g.moveTo(cx + ox - Math.cos(a) * 5, cy + oy - Math.sin(a) * 2); g.lineTo(cx + ox + Math.cos(a) * 5, cy + oy + Math.sin(a) * 2); g.stroke(); } // bones
-        g.fillStyle = color; g.fillRect(cx - 40, cy - 20, 5, 3);
+      case 'dragonnest': { // 2.6 დრაკონის ბუდე: a volcanic lair - cracked scorched ground with glowing lava veins, jagged black rocks, a huge egg, bones, a gold hoard and rising embers (the dragon itself is drawn per frame)
+        const [cx, cy] = P(x + s / 2, y + s / 2), tm = this.time, gl = 0.6 + 0.4 * Math.sin(tm * 2.4 + b.id);
+        g.fillStyle = '#2a211b'; g.beginPath(); g.ellipse(cx, cy, 54, 26, 0, 0, 7); g.fill();
+        g.fillStyle = '#4a3a2e'; g.beginPath(); g.ellipse(cx, cy, 42, 19, 0, 0, 7); g.fill();
+        g.strokeStyle = `rgba(255,${110 + gl * 60 | 0},30,${0.55 + gl * 0.4})`; g.lineWidth = 2; g.lineJoin = 'round'; // lava cracks
+        for (const pts of [[-34, 2, -20, 6, -10, 2, 0, 8], [8, -10, 18, -4, 26, -8, 36, 0], [-8, -12, -2, -6, -12, -2], [4, 12, 14, 8, 24, 12]]) { g.beginPath(); g.moveTo(cx + pts[0], cy + pts[1]); for (let k = 2; k < pts.length; k += 2) g.lineTo(cx + pts[k], cy + pts[k + 1]); g.stroke(); }
+        for (let k = 0; k < 13; k++) { const a = k / 13 * 6.283 + 0.2, rx = cx + Math.cos(a) * 46, ry = cy + Math.sin(a) * 22, hh = 10 + (k % 3) * 5; g.fillStyle = k % 2 ? '#2e2a28' : '#443e3a'; g.beginPath(); g.moveTo(rx - 7, ry + 3); g.lineTo(rx - 2, ry - hh); g.lineTo(rx + 7, ry + 3); g.closePath(); g.fill(); g.fillStyle = 'rgba(255,120,40,0.35)'; g.beginPath(); g.moveTo(rx - 2, ry - hh); g.lineTo(rx + 7, ry + 3); g.lineTo(rx + 2, ry + 3); g.closePath(); g.fill(); }
+        g.fillStyle = '#e8c43a'; for (const [ox, oy] of [[18, 6], [24, 4], [14, 10], [21, 10], [27, 8], [20, 7]]) { g.beginPath(); g.ellipse(cx + ox, cy + oy, 3.4, 1.8, 0, 0, 7); g.fill(); } g.fillStyle = '#fff1a0'; g.fillRect(cx + 19, cy + 3, 2, 1.5); // gold hoard
+        g.fillStyle = '#3a6a3a'; g.beginPath(); g.ellipse(cx - 14, cy - 2, 9, 12, 0, 0, 7); g.fill(); g.fillStyle = '#5a9a4a'; g.beginPath(); g.ellipse(cx - 16, cy - 5, 4, 6, -0.3, 0, 7); g.fill(); // egg
+        g.strokeStyle = '#1e3a1e'; g.lineWidth = 1; g.beginPath(); g.ellipse(cx - 14, cy - 2, 9, 12, 0, 0, 7); g.stroke();
+        g.strokeStyle = '#e8e0c8'; g.lineWidth = 1.6; for (const [ox, oy, a] of [[-30, 8, 0.4], [-4, 14, -0.5], [8, 13, 0.2]]) { g.beginPath(); g.moveTo(cx + ox - Math.cos(a) * 5, cy + oy - Math.sin(a) * 2); g.lineTo(cx + ox + Math.cos(a) * 5, cy + oy + Math.sin(a) * 2); g.stroke(); } // bones
+        for (let k = 0; k < 4; k++) { const ph = (tm * 0.5 + k * 0.27 + b.id * 0.13) % 1; g.fillStyle = `rgba(255,${150 + k * 20},50,${1 - ph})`; g.fillRect(cx - 24 + k * 14 + Math.sin(ph * 6 + k) * 3, cy - 6 - ph * 34, 1.8, 1.8); } // embers
+        g.fillStyle = color; g.fillRect(cx - 44, cy - 22, 6, 4);
         if (this._anch) this._anch.push({ k: 'nest', x: cx, y: cy, color });
         break;
       }

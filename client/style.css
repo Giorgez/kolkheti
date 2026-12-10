@@ -195,7 +195,6 @@ html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 .small { font-size: 12.5px; }
 .side-card { width: 330px; }
 .side-card h3 { font-family: var(--serif); margin: 14px 0 6px; color: var(--red); }
-#news { margin: 0; padding: 0 6px 0 20px; font-size: 13.5px; line-height: 1.5; max-height: 260px; overflow-y: auto; }
 #server-info { margin-top: 8px; }
 #login-map-label { position: fixed; z-index: 1; left: 50%; bottom: 14px; transform: translateX(-50%); color: #e8dcc0; font-size: 13px; text-shadow: 0 1px 3px #000; text-align: center; }
 
@@ -231,10 +230,7 @@ html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 #actions button.tech img { width: 30px; height: 30px; }
 #actions .lbl { font-size: 10.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (min-width: 1100px) {
-  #login-map { width: 62vw; }
-  .login-wrap { flex-direction: column; align-items: flex-end; padding: 5vh 3vw 40px 0; gap: 14px; }
   .login-card, .side-card { width: 400px; }
-  #login-map-label { left: 31vw; }
 }
 @media (max-width: 950px), (max-height: 560px) {
   #actions { grid-template-rows: repeat(2, 58px); grid-auto-rows: unset; }
@@ -655,3 +651,40 @@ body.in-match #lvl-pill { display: none; }
 .srv-wipe { display: block; font-size: 11.5px; opacity: .85; margin-top: 2px; }
 #actions button.locked { opacity: .6; }
 .sg-x { float: right; background: none; border: 0; color: #9a7a4a; font-size: 14px; cursor: pointer; padding: 0 4px; } .sg-x:hover { color: #c8463a; }
+
+/* ---------- 2.6 homepage ---------- */
+#login::before { content: ""; position: fixed; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(90deg, rgba(8,14,22,.92) 0%, rgba(8,14,22,.55) 45%, rgba(8,14,22,.1) 100%); }
+.login-wrap { align-items: flex-start; gap: 26px; }
+.login-col { display: flex; flex-direction: column; gap: 14px; align-items: center; }
+.hero { width: min(560px, 94vw); color: #f3e7c9; text-shadow: 0 2px 8px rgba(0,0,0,.7); }
+.hero-badge { display: inline-block; font-weight: 800; font-size: 12.5px; letter-spacing: .3px; color: #2b1d12; background: linear-gradient(#f2d27a, #d8a93c); padding: 5px 12px; border-radius: 20px; text-shadow: none; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.hero h2 { font-family: var(--serif); font-size: clamp(30px, 5vw, 56px); line-height: 1.12; margin: 14px 0 10px; color: #fff; }
+.hero h2 em { font-style: normal; color: #f2c75c; }
+.hero-p { font-size: clamp(14px, 1.5vw, 17px); line-height: 1.55; margin: 0 0 18px; max-width: 520px; color: #e8dcc0; }
+.feat { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.feat li { display: flex; gap: 10px; align-items: flex-start; background: rgba(20,14,8,.62); border: 1px solid rgba(232,196,106,.35); border-radius: 10px; padding: 10px 12px; backdrop-filter: blur(3px); }
+.feat li > span { font-size: 26px; line-height: 1; flex: none; }
+.feat b { display: block; font-size: 14px; color: #f2c75c; margin-bottom: 2px; }
+.feat small { display: block; font-size: 12.5px; line-height: 1.35; color: #d9ccae; }
+.hero-stats { display: flex; gap: 22px; }
+.hero-stats div { text-align: center; }
+.hero-stats b { display: block; font: 900 28px var(--serif); color: #f2c75c; }
+.hero-stats small { font-size: 12px; color: #d9ccae; }
+.login-card { box-shadow: 0 0 0 2px #2b1d12, 0 0 40px rgba(242,199,92,.25), 0 20px 60px rgba(0,0,0,.6); }
+@media (min-width: 1100px) {
+  #login-map { left: 30vw; width: 70vw; }
+  .login-wrap { flex-direction: row; align-items: center; justify-content: space-between; padding: 0 3vw; min-height: 100%; box-sizing: border-box; flex-wrap: nowrap; }
+  #login-map-label { left: 65vw; }
+}
+@media (max-width: 1099px) {
+  .login-wrap { flex-direction: column-reverse; align-items: center; }
+  .feat { grid-template-columns: 1fr; }
+  #login::before { background: rgba(8,14,22,.6); }
+}
+@media (max-height: 560px) and (orientation: landscape) and (max-width: 1099px) {
+  .login-wrap { flex-direction: row; align-items: flex-start; flex-wrap: nowrap; padding: 10px; }
+  .hero { width: 48vw; } .feat { grid-template-columns: 1fr 1fr; gap: 6px; } .feat small, .hero-p { display: none; }
+  .hero h2 { font-size: 26px; margin: 8px 0; }
+  #login-map { width: 100%; left: 0; }
+}
+@media (max-width: 1099px) { #login-map-label { display: none; } }
