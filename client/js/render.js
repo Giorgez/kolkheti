@@ -471,6 +471,51 @@ export class Renderer {
         tower(cs[2][0], cs[2][1], 46); // front tower last
         break;
       }
+      case 'lighthouse': { // 2.3 შუქურა: rocky base, tall red-and-white tower, gallery and lantern room (the beam is drawn per frame)
+        const [cx, cy] = P(x + s / 2, y + s / 2);
+        g.fillStyle = '#7c7468'; g.beginPath(); g.ellipse(cx, cy, 46, 22, 0, 0, 7); g.fill(); // rocks
+        g.fillStyle = '#958c7e'; for (const [ox, oy, r] of [[-30, 2, 12], [26, 4, 11], [-8, 12, 13], [14, -10, 10], [-22, -8, 9]]) { g.beginPath(); g.ellipse(cx + ox, cy + oy, r, r * 0.55, 0, 0, 7); g.fill(); }
+        g.fillStyle = '#b8ad98'; g.beginPath(); g.ellipse(cx, cy - 2, 26, 12, 0, 0, 7); g.fill(); // stone footing
+        const H = 112, r0 = 15, r1 = 10;
+        for (let k = 0; k < 6; k++) { // stripes, wider at the bottom
+          const a = k / 6, b2 = (k + 1) / 6, ya = cy - 4 - H * a, yb = cy - 4 - H * b2, ra = r0 + (r1 - r0) * a, rb = r0 + (r1 - r0) * b2;
+          const gr = g.createLinearGradient(cx - ra, 0, cx + ra, 0); const c1 = k % 2 ? '#f2efe6' : '#c0392b', c2 = k % 2 ? '#b9b3a4' : '#7e2219';
+          gr.addColorStop(0, c1); gr.addColorStop(0.6, c1); gr.addColorStop(1, c2); g.fillStyle = gr;
+          g.beginPath(); g.moveTo(cx - ra, ya); g.lineTo(cx - rb, yb); g.lineTo(cx + rb, yb); g.lineTo(cx + ra, ya); g.closePath(); g.fill();
+        }
+        g.fillStyle = '#2a2420'; g.fillRect(cx - 3, cy - 18, 6, 12); g.fillRect(cx - 2, cy - 60, 4, 7); // door, window
+        const ty = cy - 4 - H;
+        g.fillStyle = '#3a3a40'; g.beginPath(); g.ellipse(cx, ty, 16, 6, 0, 0, 7); g.fill(); // gallery
+        g.strokeStyle = '#2a2a30'; g.lineWidth = 1; for (let k = -14; k <= 14; k += 4) { g.beginPath(); g.moveTo(cx + k, ty - 1); g.lineTo(cx + k, ty - 7); g.stroke(); }
+        g.fillStyle = 'rgba(255,236,170,0.85)'; g.fillRect(cx - 7, ty - 22, 14, 16); // lantern glass
+        g.strokeStyle = '#2a2a30'; g.lineWidth = 1.4; g.strokeRect(cx - 7, ty - 22, 14, 16); g.beginPath(); g.moveTo(cx, ty - 22); g.lineTo(cx, ty - 6); g.stroke();
+        g.fillStyle = '#9a2a20'; g.beginPath(); g.moveTo(cx - 10, ty - 22); g.lineTo(cx, ty - 34); g.lineTo(cx + 10, ty - 22); g.closePath(); g.fill(); // roof
+        g.fillStyle = '#d8b850'; g.beginPath(); g.arc(cx, ty - 35, 2, 0, 7); g.fill();
+        if (this._anch) this._anch.push({ k: 'beam', x: cx, y: ty - 14 });
+        break;
+      }
+      case 'dragonnest': { // 2.3 დრაკონის ბუდე: a ring of dark rocks with bones, scorched earth and a heap of gold (the dragon itself is drawn per frame)
+        const [cx, cy] = P(x + s / 2, y + s / 2);
+        g.fillStyle = '#3a3026'; g.beginPath(); g.ellipse(cx, cy, 52, 25, 0, 0, 7); g.fill(); // scorched ground
+        g.fillStyle = '#5a4a3a'; g.beginPath(); g.ellipse(cx, cy, 40, 18, 0, 0, 7); g.fill();
+        for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283, rx = cx + Math.cos(a) * 44, ry = cy + Math.sin(a) * 21; g.fillStyle = k % 2 ? '#4a4440' : '#625a52'; g.beginPath(); g.moveTo(rx - 7, ry + 3); g.lineTo(rx - 3, ry - 10 - (k % 3) * 3); g.lineTo(rx + 6, ry - 6); g.lineTo(rx + 7, ry + 3); g.closePath(); g.fill(); }
+        g.fillStyle = '#e8c43a'; for (const [ox, oy] of [[18, 6], [22, 3], [14, 9], [20, 9], [25, 7]]) { g.beginPath(); g.ellipse(cx + ox, cy + oy, 3, 1.6, 0, 0, 7); g.fill(); } // gold
+        g.strokeStyle = '#e8e0c8'; g.lineWidth = 1.6; for (const [ox, oy, a] of [[-24, 6, 0.4], [-18, 10, -0.5], [6, 12, 0.2]]) { g.beginPath(); g.moveTo(cx + ox - Math.cos(a) * 5, cy + oy - Math.sin(a) * 2); g.lineTo(cx + ox + Math.cos(a) * 5, cy + oy + Math.sin(a) * 2); g.stroke(); } // bones
+        g.fillStyle = color; g.fillRect(cx - 40, cy - 20, 5, 3);
+        if (this._anch) this._anch.push({ k: 'nest', x: cx, y: cy, color });
+        break;
+      }
+      case 'banner': { // 2.3 ბანერი: a tall pole with a long hanging banner in the owner's colour and a small board
+        const [cx, cy] = P(x + 0.5, y + 0.5);
+        g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx, cy, 10, 4, 0, 0, 7); g.fill();
+        g.fillStyle = '#7a5230'; g.fillRect(cx - 1.5, cy - 58, 3, 58); g.fillRect(cx - 12, cy - 56, 24, 2.5); // pole and crossbar
+        g.fillStyle = color; g.beginPath(); g.moveTo(cx - 10, cy - 54); g.lineTo(cx + 10, cy - 54); g.lineTo(cx + 10, cy - 24); g.lineTo(cx, cy - 30); g.lineTo(cx - 10, cy - 24); g.closePath(); g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(cx - 10, cy - 54, 3, 28);
+        g.strokeStyle = '#e8c46a'; g.lineWidth = 1.2; g.strokeRect(cx - 7, cy - 50, 14, 14); g.fillStyle = '#e8c46a'; g.font = 'bold 10px serif'; g.textAlign = 'center'; g.fillText('✦', cx, cy - 39); g.textAlign = 'left';
+        g.fillStyle = '#c8a46a'; g.fillRect(cx - 9, cy - 16, 18, 9); g.strokeStyle = '#5a3a1e'; g.lineWidth = 1; g.strokeRect(cx - 9, cy - 16, 18, 9); // board
+        g.strokeStyle = '#5a3a1e'; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(cx - 6, cy - 13.5 + k * 2.2); g.lineTo(cx + 6 - k * 2, cy - 13.5 + k * 2.2); g.stroke(); }
+        break;
+      }
       case 'ranch': { // ფერმა: wooden pen with a barn and (when tamed) animals
         const cs = this.corners(x, y, s, 0.1);
         this.box(g, x + 0.2, y + 0.2, 1.05, 0, 20, '#9a6a3a', '#8a5a2e', '#6e4622', 'wood'); // small barn in the back corner
@@ -1520,6 +1565,14 @@ export class Renderer {
         g.restore();
         return true;
       }
+      case 'dragon': { // 2.3: the player's dragon in flight — a big veshapi high above its shadow, in the owner's colour
+        g.fillStyle = 'rgba(0,0,0,0.22)'; g.beginPath(); g.ellipse(0, 0, 24, 7, 0, 0, 7); g.fill();
+        g.save(); g.translate(0, -26 + Math.sin(t * 2) * 3); g.scale(1.35, 1.35);
+        this.drawExtra(g, { ...u, type: 'veshapi' }, color, t, walk, work);
+        g.fillStyle = color; g.fillRect(-4, -14, 8, 2.4);
+        g.restore();
+        return true;
+      }
       case 'veshapi': { // ვეშაპი: green dragon, wings beating, breathes fire when it attacks
         g.save(); g.scale(1.6, 1.6);
         const flap = Math.sin(t * 6), lift = -10 + Math.sin(t * 2) * 1.5;
@@ -1711,12 +1764,38 @@ export class Renderer {
     if (on && hi && Math.sin(t * 6) > 0.9) { g.fillStyle = '#ffe9a0'; g.fillRect(ex - 2 + Math.sin(t * 40) * 5, ey - 6, 1.5, 1.5); } // pick sparks
     // 2.1 (#21): no worker badge over the mine — the info panel shows it
   }
+  lighthouseBeam(g, x, y, t) { // a slowly turning cone of light, flattened to the ground plane
+    const a = t * 0.9, L = 260, half = 0.16;
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const tip = (ang) => [x + Math.cos(ang) * L, y + 30 + Math.sin(ang) * L * 0.5];
+    const p1 = tip(a - half), p2 = tip(a + half), gr = g.createRadialGradient(x, y, 2, x, y, L);
+    gr.addColorStop(0, 'rgba(255,240,170,0.55)'); gr.addColorStop(0.5, 'rgba(255,230,150,0.18)'); gr.addColorStop(1, 'rgba(255,230,150,0)');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(x, y); g.lineTo(p1[0], p1[1]); g.lineTo(p2[0], p2[1]); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(255,245,200,0.9)'; g.beginPath(); g.arc(x, y, 5 + Math.sin(t * 3) * 0.8, 0, 7); g.fill();
+    g.restore();
+  }
+  sleepingDragon(g, x, y, color, t) { // the dragon curled up on its nest, breathing slowly, a wisp of smoke
+    const br = Math.sin(t * 1.3);
+    g.save(); g.translate(x - 4, y - 6);
+    g.strokeStyle = '#3e6a3a'; g.lineWidth = 5; g.beginPath(); g.moveTo(-14, 4); g.quadraticCurveTo(-30, 10, -22, 16); g.stroke(); // tail around
+    g.fillStyle = '#4f8a46'; g.beginPath(); g.ellipse(0, 0, 18, 9 + br * 0.8, 0, 0, 7); g.fill(); // body
+    g.fillStyle = '#5ea054'; g.beginPath(); g.moveTo(-6, -4); g.quadraticCurveTo(-2, -18 - br, 12, -10); g.lineTo(4, -2); g.closePath(); g.fill(); // folded wing
+    g.fillStyle = '#c8d890'; g.beginPath(); g.ellipse(2, 4, 11, 3, 0, 0, Math.PI); g.fill();
+    g.fillStyle = '#4f8a46'; g.beginPath(); g.ellipse(19, 3, 7, 4.5, 0.2, 0, 7); g.fill(); // head resting
+    g.fillStyle = '#e8e0b0'; g.beginPath(); g.moveTo(16, -1); g.lineTo(13, -7); g.lineTo(18, -1.5); g.fill(); // horn
+    g.strokeStyle = '#1a2a18'; g.lineWidth = 1; g.beginPath(); g.moveTo(20, 1.5); g.lineTo(23, 1.8); g.stroke(); // closed eye
+    g.fillStyle = color; g.fillRect(-6, -2, 10, 2.2); // owner's colour on its collar
+    const ph = (t * 0.4) % 1; g.fillStyle = `rgba(160,160,160,${0.45 * (1 - ph)})`; g.beginPath(); g.arc(27 + ph * 6, 1 - ph * 18, 2 + ph * 4, 0, 7); g.fill(); // smoke from the nostrils
+    g.restore();
+  }
   buildingFx(g, b, c, bx, by, banner) {
     const t = this.time + (b.id % 7) * 0.9, hi = this.hi && !this.far;
     for (const a of c.anch) {
       const x = bx + a.x, y = by + a.y;
       if (a.k === 'flag') this.cloth(g, x, y, a.color, t, banner);
       else if (a.k === 'geoflag') this.geoFlag(g, x, y, t);
+      else if (a.k === 'beam' && b.progress >= 100 && (b.mw || 0) > 0) this.lighthouseBeam(g, x, y, this.time); // 2.3: the rotating light
+      else if (a.k === 'nest' && b.progress >= 100 && !(b.mw || 0)) this.sleepingDragon(g, x, y, a.color, this.time + (b.id % 5));
       else if (a.k === 'bell') { const sw = this.ringing && b.owner === this.ringing ? Math.sin(t * 9) * 0.5 : Math.sin(t) * 0.04; g.save(); g.translate(x, y); g.rotate(sw); g.fillStyle = '#c8a040'; g.beginPath(); g.moveTo(-6, 13); g.quadraticCurveTo(0, -3, 6, 13); g.closePath(); g.fill(); g.fillStyle = '#9a7a20'; g.fillRect(-6.5, 12, 13, 2); g.fillStyle = '#5a4a20'; g.beginPath(); g.arc(0, 15, 1.6, 0, 7); g.fill(); g.restore(); }
       else if (a.k === 'water') { for (let k = 0; k < 6; k++) { const ph = (t * 1.2 + k / 6) % 1, ang = k / 6 * 6.283; g.fillStyle = `rgba(170,215,255,${0.85 - ph * 0.6})`; g.beginPath(); g.arc(x + Math.cos(ang) * ph * 11, y - Math.sin(ph * Math.PI) * 9 + ph * 16 + Math.sin(ang) * ph * 3, 1.5, 0, 7); g.fill(); } }
       else if (a.k === 'sparkle') { if (Math.sin(t * 3 + a.x) > 0.6) { g.fillStyle = '#fff6c0'; const sx = x + Math.sin(t * 7) * 9, sy = y + Math.cos(t * 5) * 4; g.fillRect(sx - 2, sy - 0.5, 4, 1); g.fillRect(sx - 0.5, sy - 2, 1, 4); } }

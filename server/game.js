@@ -1830,7 +1830,7 @@ export class Game {
   }
   dragonStep(u, dt) {
     const D = BAL.dragon, p = this.players.get(u.owner), nest = this.ents.get(u.nest);
-    u.cd = Math.max(0, u.cd - dt); u.moving = false;
+    u.cd = Math.max(0, u.cd - dt); u.moving = false; u.working = u.cd > D.breathEvery - 0.9; // fire shows for a moment after each breath
     const go = (tx, ty, stop) => { const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy); if (d <= stop + 0.05) return true; const m = Math.min(d - stop, D.speed * dt); u.x += dx / d * m; u.y += dy / d * m; u.x = Math.max(0, Math.min(W - 0.01, u.x)); u.y = Math.max(0, Math.min(H - 0.01, u.y)); u.face = dx > 0 ? 1 : -1; u.moving = true; this.rebucket(u); return false; };
     if (!nest || this.time >= u.flyEnd) u.home = true;
     if (u.home) {
@@ -1842,7 +1842,7 @@ export class Game {
     if (t && (u.st === ST.attack) && (t.owner === NATURE || this.hostile(u.owner, t.owner))) {
       const tx = t.k === 'b' ? t.x + t.size / 2 : t.x, ty = t.k === 'b' ? t.y + t.size / 2 : t.y;
       if (go(tx, ty, D.breathRange - 0.4) && u.cd <= 0) {
-        u.cd = D.breathEvery; u.working = true;
+        u.cd = D.breathEvery;
         this.events.push({ e: 'fire', x: tx, y: ty }); this.events.push({ e: 'breath', x: u.x, y: u.y, tx, ty });
         this.query(tx - D.breathRadius - 2, ty - D.breathRadius - 2, tx + D.breathRadius + 2, ty + D.breathRadius + 2, (e) => {
           if (e === u || !this.ents.has(e.id) || e.owner === u.owner || (e.owner !== NATURE && !this.hostile(u.owner, e.owner))) return;

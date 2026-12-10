@@ -1,5 +1,5 @@
 // კოლხეთი — browser client: networking, input, UI, render loop.
-import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, FLOWERS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS, COLORS } from '/defs.js';
+import { UNITS, BUILDINGS, UNIT_TYPES, BLD_TYPES, BUILD_MENU, MARKET_BUILDS, FLOWERS, RULES, TECHS, TECH_LIST, CARDS, MILITARY_TYPES, DECOS, SHOP, EVENTS, COIN_PACKS, COLORS, BAL, xpForLevel } from '/defs.js';
 import { KA } from './ka.js';
 import { applyTexts, applyDom, t } from './i18n.js';
 import { Renderer, iso, HW, HH, T, MINI, WALLS, VIEW, unrot, depthOf, hash, SKIN_FILTER } from './render.js';
@@ -129,6 +129,8 @@ function onMsg(m) {
     case 'suggNew': toast(`💡 ${KA.adm.suggNew} (${m.n})`); break;
     case 'suggAll': S.suggAll = m.list; if (typeof renderAdminSugg === 'function') renderAdminSugg(); break;
     case 'admPlayers': onAdmPlayers(m); break;
+    case 'admXp': { const p = S.adm.list.find(x => x.id === m.id); if (p) { p.xp = m.xp; p.lvl = m.lvl; } admXpInfo(); break; }
+    case 'admLog': { const box = thBox(); box.innerHTML = '<div class="th-form"><b></b><pre class="adm-log"></pre></div>'; box.querySelector('b').textContent = KA.adm.xpLog; box.querySelector('pre').textContent = m.text || '—'; break; }
     case 'event': onEventNews(m); break;
     case 'tr': applyTexts(m.set); refreshTexts(); if (S.adm && S.adm.tr) admTrMerge(m.set); break;
     case 'trList': onTrList(m); break;
@@ -206,15 +208,15 @@ const WX = new Weather();
 WX.onThunder = () => thunder();
 function setWeather(k, ang, news) {
   const changed = WX.k !== k; WX.set(k, ang);
-  if (!changed && !news && $('wx-name').textContent) return; // (first call: fill the pill even for the default clear sky)
-  $('wx-ico').innerHTML = ico('wx_' + k); $('wx-name').textContent = KA.wx.name[k];
+  if (!changed && !news && $('wx-ico').innerHTML) return; // (first call: fill the pill even for the default clear sky)
+  $('wx-ico').innerHTML = ico('wx_' + k); $('wx-name').textContent = ''; // 2.3: icons only (the name is in the tooltip)
   $('wx-pill').title = `${KA.wx.name[k]}: ${KA.wx.fx[k]}`;
   weatherSound(k);
   if (news) { toast(`${KA.wx.news[k]} — ${KA.wx.fx[k]}`); if (typeof logEvent === 'function') logEvent(KA.wx.news[k]); }
 }
 function refreshTexts() { // the admin changed a text: show it everywhere without a reload
   staticTexts(); nameGeo(S.cities, S.regions); chatTabs();
-  if (WX.k) { $('wx-name').textContent = KA.wx.name[WX.k]; $('wx-pill').title = `${KA.wx.name[WX.k]}: ${KA.wx.fx[WX.k]}`; }
+  if (WX.k) { $('wx-name').textContent = ''; $('wx-pill').title = `${KA.wx.name[WX.k]}: ${KA.wx.fx[WX.k]}`; }
   if (S.joined) { updatePanel(true); updateEventHud(); }
 }
 function onInit(m) {
@@ -315,6 +317,7 @@ function onSnap(m) {
   if (m.nr) { sfx('research'); voice('research'); const t = m.nr === 'rock' ? KA.rockReady : m.nr === 'stone' ? KA.alarm.stoneReady : `${KA.researchDone} ${KA.techs[m.nr][0]}`; toast(t); logEvent(t); }
   if (m.idl) S.idle = m.idl;
   if (m.uty) { S.uty = m.uty; renderTypeBar(); }
+  if (m.rw) { const old = S.rw; S.rw = m.rw; renderLevel(); if (!old || old[4] !== m.rw[4] || old[5] !== m.rw[5] || old[2] !== m.rw[2]) updatePanel(true); }
   if (m.ex) { const b = Uint8Array.from(atob(m.ex), c => c.charCodeAt(0)); for (let i = 0; i < S.explored.length; i++) if ((b[i >> 3] >> (i & 7)) & 1) S.explored[i] = 1; S.mmDirty = true; } // 2.2: teammates' explored map
   if (m.pu) { const was = S.al; S.pu = m.pu; S.puAt = now; S.inst = m.inst || 0; S.al = m.al || 0; S.gr = m.gr || null; R.ringing = S.al > 0 ? S.me : 0; if (S.al) S.pu = S.pu.concat([['alarm', S.al, 0]]); updatePuBar(); if (!!was !== !!S.al) updatePanel(true); }
   if (m.cn) { S.coins = m.cn[0]; S.tokens = m.cn[1] || {}; $('r-coin').textContent = S.coins; if (S.shop) S.shop.coins = S.coins; }
@@ -346,6 +349,10 @@ function onSnap(m) {
   if (m.n && m.n.e === 'campDown') { sfx('victory'); toast(KA.camp.down, 'big'); }
   if (m.n && m.n.e === 'needRanch') toast(KA.err.needRanch, 'warn');
   if (m.n && m.n.e === 'ranchFull') toast(KA.err.ranchFull, 'warn');
+  if (m.n && m.n.e === 'levelUp') { sfx('victory'); toast(t('lvl.up', { n: m.n.lvl }) + (KA.lvl.reward[m.n.lvl] ? ' ' + t('lvl.unlocked', { r: KA.lvl.reward[m.n.lvl][0] }) : ''), 'big', () => openRewards()); }
+  if (m.n && m.n.e === 'survived') { sfx('victory'); toast(t('lvl.survived', { n: m.n.xp }), 'big'); }
+  if (m.n && m.n.e === 'tcReward') { sfx('coins'); toast(t('lvl.tcReward', { c: m.n.coins, x: m.n.xp, n: m.n.name }), 'big'); }
+  if (m.n && m.n.e === 'lhOut') toast(KA.lh.out, 'warn');
   if (m.n && m.n.e === 'boatFull') toast(KA.boatFull, 'warn');
   if (m.n && m.n.e === 'coins') { sfx('coins'); toast(KA.coin.got.replace('{n}', m.n.n) + (KA.coin.why[m.n.why] ? ' — ' + KA.coin.why[m.n.why] : ''), 'big'); send({ t: 'me' }); }
   if (m.n && m.n.e === 'suggOk') { sfx('victory'); toast(KA.sugg.ok, 'big'); $('btn-gift').classList.add('hot'); }
@@ -384,6 +391,8 @@ function onEvent(ev) {
   if (ev.e === 'horn') sfx('horn');
   if (ev.e === 'mined') { S.fx.push({ k: 'puff', x: ev.x + 0.6, y: ev.y + 0.4, t: now, d: 700 }); /* 2.1 (#21): no pop-up text over the mine */ sfxAt('mine', ev.x, ev.y); }
   if (ev.e === 'fire') S.fx.push({ k: 'dust', x: ev.x, y: ev.y, t: now, d: 900 });
+  if (ev.e === 'breath') { S.fx.push({ k: 'breath', x: ev.x, y: ev.y, x2: ev.tx, y2: ev.ty, t: now, d: 900 }); sfxAt('crackle', ev.tx, ev.ty); } // 2.3: dragon fire
+  if (ev.e === 'dragonUp') sfxAt('horn', ev.x, ev.y);
   if (ev.e === 'arrow' || ev.e === 'stone') {
     const wx = WX.k === 'wind' ? [Math.cos(WX.ang), Math.sin(WX.ang)] : null, miss = ev.m && wx ? 1.4 : 0;
     S.fx.push({ k: ev.e, fire: ev.f, x: ev.x, y: ev.y, x2: ev.x2 + (wx ? wx[0] * miss : 0), y2: ev.y2 + (wx ? wx[1] * miss : 0), wind: wx, t: now, d: 300 });
@@ -496,6 +505,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'KeyR') rotateView(e.shiftKey ? -1 : 1);
   else if (e.code === 'KeyM') openGeorgia();
   else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); // 2.3 (A2): Mac keyboards send Backspace for delete (text boxes return above)
+    if (!S.sel.size && S.tileInfo && S.tileInfo.own && S.tileInfo.tt === T.MOAT) { send({ t: 'delTile', x: S.tileInfo.x, y: S.tileInfo.y }); S.tileInfo = null; updatePanel(true); }
     for (const id of S.sel) send({ t: 'del', id }); }
   else if (/^[1-9]$/.test(e.key)) { const b = $('actions').querySelectorAll('button[data-hot]')[+e.key - 1]; if (b) b.click(); }
 });
@@ -542,7 +552,7 @@ function clickSelect(px, py, add) {
     if (e.owner === S.me && e.k === 'b') sfx(e.type === 'church' ? 'bell' : e.type === 'smithy' ? 'anvil' : 'click');
   } else if (!add) { // #12: a tree, gold, stone, berries or fish — ask how much is left
     const [tx, ty] = screenToTile(px, py).map(Math.floor), tt = S.tiles && S.tiles[ty * S.W + tx];
-    S.tileInfo = null; if ([T.FOREST, T.GOLD, T.STONE, T.BERRY, T.FISH].includes(tt)) { send({ t: 'tile', x: tx, y: ty }); sfx('click'); }
+    S.tileInfo = null; if ([T.FOREST, T.GOLD, T.STONE, T.BERRY, T.FISH, T.MOAT].includes(tt)) { send({ t: 'tile', x: tx, y: ty }); sfx('click'); }
   }
   updatePanel(true);
 }
@@ -910,7 +920,7 @@ function updateTop() {
   if (S.prot) $('prot-t').textContent = fmtTime(S.prot);
   $('freeb').classList.toggle('hidden', !S.freeBuilds); if (S.freeBuilds) $('freeb').innerHTML = `${ico('gift')} ${KA.freeBuild} ×${S.freeBuilds}`;
   $('decay').classList.toggle('hidden', !S.decay); if (S.decay) $('decay').textContent = `${KA.decayWarn} ${fmtTime(S.decay)}`;
-  $('wipe-t').textContent = fmtTime(S.wipeAt - Date.now());
+  $('wipe-t').textContent = S.wipeAt ? fmtTime(S.wipeAt - Date.now()) : KA.srv.noWipe; // 2.3: GEO 2 never resets
 }
 
 let panelKey = '';
@@ -934,13 +944,50 @@ function statsHtml(st) {
   if (st.bvs && st.bvs !== 1 && st.atk && st.atk[0]) h += `<div class="st vs"><span>${KA.st.bvs} ×${st.bvs}</span></div>`;
   return h + '</div>';
 }
+// ---------------- 2.3: level, XP bar and the rewards screen ----------------
+function myLevel() { return S.rw ? S.rw[1] : 0; }
+function renderLevel() {
+  const pill = $('lvl-pill'); if (!pill) return;
+  const xp = S.rw ? S.rw[0] : 0, L = myLevel(), a = xpForLevel(L), b = xpForLevel(L + 1), max = L >= BAL.xp.maxLevel;
+  $('lvl-name').textContent = S.name || ''; $('lvl-n').textContent = t('lvl.short', { n: L });
+  $('xp-fill').style.width = (max ? 100 : Math.max(0, Math.min(100, (xp - a) / (b - a) * 100))) + '%';
+  pill.title = max ? t('lvl.tipMax', { x: xp }) : t('lvl.tip', { x: xp - a, need: b - a, n: L + 1 });
+}
+function openRewards() {
+  const box = thBox(), L = myLevel(), xp = S.rw ? S.rw[0] : 0;
+  const rows = [];
+  for (let n = 1; n <= BAL.xp.maxLevel; n++) {
+    const r = KA.lvl.reward[n], open = L >= n;
+    if (!r) { rows.push(`<div class="rw-row soon"><span class="rw-lv">${t('lvl.short', { n })}</span><div class="rw-blur"><b>??????</b><span>?????????????</span></div></div>`); continue; }
+    rows.push(`<div class="rw-row ${open ? 'open' : 'locked'}"><span class="rw-lv">${t('lvl.short', { n })}</span><img src="${icon(n === 1 ? 'lighthouse' : 'dragonnest')}"><div><b>${open ? '✅ ' : '🔒 '}${r[0]}</b><span>${r[1]}</span><small>${t('lvl.atXp', { x: xpForLevel(n) })}</small></div></div>`);
+  }
+  box.innerHTML = `<div class="rw-card"><h3>⭐ ${KA.lvl.title}</h3><div class="rw-me">${t('lvl.me', { n: L, x: xp })}</div>
+    <div class="rw-how">${t('lvl.how', { a: BAL.xp.tcKill, b: BAL.xp.survive, c: BAL.xp.unit })}</div>
+    <div class="rw-list">${rows.slice(0, 2).join('')}<div class="rw-more">${rows.slice(2).join('')}<div class="rw-soon">${KA.lvl.soon}</div></div></div>
+    <small class="muted">${S.wipeAt ? KA.lvl.resetNote : KA.lvl.keepNote}</small></div>`;
+}
+function bannerPopup() { // 2.3 (C5): clicking a banner shows its text (plain text, never HTML)
+  const sel = [...S.sel].map(id => S.ents.get(id)).filter(Boolean);
+  const b = sel.length === 1 && sel[0].k === 'b' && sel[0].type === 'banner' ? sel[0] : null;
+  if (!b) { S.bannerShown = 0; return; }
+  if (S.bannerShown === b.id) return; S.bannerShown = b.id;
+  const box = thBox(); box.innerHTML = '<div class="banner-pop"><b></b><p></p><small></small></div>';
+  const q = S.players.get(b.owner); box.querySelector('b').textContent = '🚩 ' + KA.blds.banner;
+  box.querySelector('p').textContent = b.label || KA.bnr.empty; box.querySelector('small').textContent = q ? q.name : '';
+}
 function updatePanel(force) {
+  bannerPopup();
   const sel = [...S.sel].map(id => S.ents.get(id)).filter(Boolean);
   const key = sel.map(e => `${e.id}:${e.hp}:${e.st}:${e.carry}:${e.progress}:${(e.q || []).join('.')}:${e.qp}:${e.housed}:${e.stance}:${e.up}:${e.upg}:${e.burn}`).join('|') + ':' + (S.form || 0) + S.res.join(',') + S.build;
   if (!force && key === panelKey) return;
   panelKey = key;
   const info = $('info'), act = $('actions');
   info.innerHTML = ''; act.innerHTML = '';
+  if (!sel.length && S.tileInfo && S.tileInfo.tt === T.MOAT && performance.now() - S.tileInfo.at < 30000) { // 2.3 (A3): a moat tile: delete it (yours)
+    const ti = S.tileInfo; info.innerHTML = `<div class="tileinfo"><b>🌊 ${KA.blds.moat}</b><span>${ti.own ? KA.moatOwn : KA.moatOther}</span></div>`;
+    if (ti.own && !S.match) { const b = document.createElement('button'); b.className = 'danger small'; b.textContent = '🗑 ' + KA.del; b.onclick = () => { send({ t: 'delTile', x: ti.x, y: ti.y }); S.tileInfo = null; updatePanel(true); }; info.appendChild(b); }
+    return;
+  }
   if (!sel.length && S.tileInfo && performance.now() - S.tileInfo.at < 15000) { const ti = S.tileInfo, nm = KA.tileRes[ti.tt] || ''; info.innerHTML = `<div class="tileinfo"><b>${nm}</b><span>${t('tileLeft', { n: ti.n, r: KA.tileUnit[ti.tt] || '' })}</span></div>`; return; }
   if (!sel.length) { info.innerHTML = `<div class="hint">${S.match ? `<b>${KA.mt.mode[S.match.mode]}</b> — ${KA.mt.modeSub[S.match.mode]}<br>` : ''}${TOUCH ? KA.touchTips : S.match ? '' : KA.tips}</div>`; return; }
   if (TOUCH) setTimeout(() => { const x = document.createElement('button'); x.className = 'desel'; x.textContent = '✕'; x.onclick = () => { S.sel.clear(); S.build = null; S.touchGhost = null; updatePanel(true); }; info.prepend(x); });
@@ -1032,6 +1079,8 @@ function updatePanel(force) {
     const page = S.bpage === 'market' ? [] : BUILD_MENU;
     if (S.bpage === 'market') { const bk = btn(`◂ ${KA.back}`, null, '', () => { S.bpage = null; S.build = null; updatePanel(true); }); bk.classList.add('pagebtn'); marketPage(btn, act); }
     for (const t of page) {
+      if (BUILDINGS[t].lvl && S.match) continue; // level rewards: public servers only
+      if (BUILDINGS[t].lvl && myLevel() < BUILDINGS[t].lvl) { const lb = btn(`🔒 ${KA.blds[t]}`, icon(t), t('lvl.need', { n: BUILDINGS[t].lvl }), () => openRewards(), KA.desc[t]); lb.classList.add('locked'); continue; }
       const b = btn(KA.blds[t], icon(t), costStr(BUILDINGS[t].cost), () => { S.build = t; S.moveDeco = 0; S.lineStart = null; S.touchGhost = null; if (isLine(t)) toast(KA.lineHint); else if (TOUCH) toast(KA.tapPlace); updatePanel(true); }, KA.desc[t], BUILDINGS[t].needs === 'market' ? KA.needsMarket : '');
       if (S.build === t) b.classList.add('active');
     }
@@ -1055,6 +1104,26 @@ function updatePanel(force) {
     const info = document.createElement('div'); info.className = 'mineinfo';
     info.innerHTML = `<b>🐄 ${n}/${BUILDINGS.ranch.pens}</b><span>${t('work.ranchRate', { f: n * 12 })}</span><span>${S.tech.has('taming') ? KA.work.tameHow : KA.work.needTaming}</span>`;
     act.appendChild(info);
+  }
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'lighthouse' && own[0].progress >= 100) { // 2.3 შუქურა: light on/off, free time, cost
+    const lh = own[0], lit = (lh.mw || 0) > 0, used = S.rw ? S.rw[2] : 0, freeLeft = Math.max(0, BAL.lighthouse.freeMin * 60 - used);
+    const info = document.createElement('div'); info.className = 'mineinfo';
+    info.innerHTML = `<b>${lit ? '💡 ' + KA.lh.on : '⚫ ' + KA.lh.off}</b><span>${freeLeft > 0 ? t('lh.free', { m: Math.ceil(freeLeft / 60) }) : t('lh.cost', { g: BAL.lighthouse.goldPerMin })}</span>`;
+    act.appendChild(info);
+    btn(lit ? KA.lh.turnOff : KA.lh.turnOn, icon('lighthouse'), '', () => send({ t: 'light', id: lh.id, on: !lit }));
+  }
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'dragonnest' && own[0].progress >= 100) { // 2.3 დრაკონი: fly / call back, rest and cost
+    const nb = own[0], rw = S.rw || [0, 0, 0, 0, 0, 0], out = rw[5] || (nb.mw || 0) > 0, rest = rw[4], freeLeft = Math.max(0, BAL.dragon.freeUses - rw[3]);
+    const info = document.createElement('div'); info.className = 'mineinfo';
+    info.innerHTML = `<b>🐉 ${out ? KA.dr.flying : rest > 0 ? t('dr.rest', { m: Math.floor(rest / 60), s: String(rest % 60).padStart(2, '0') }) : KA.dr.ready}</b><span>${freeLeft > 0 ? t('dr.free', { n: freeLeft }) : t('dr.cost', { f: BAL.dragon.useCost.f })}</span><span>${t('dr.rule', { s: BAL.dragon.flySec / 60 })}</span>`;
+    act.appendChild(info);
+    if (out) btn(KA.dr.back, icon('dragonnest'), '', () => send({ t: 'dragon', id: nb.id, a: 'back' }));
+    else if (rest <= 0) btn(KA.dr.fly, icon('dragonnest'), freeLeft > 0 ? KA.dr.freeTag : costStr(BAL.dragon.useCost), () => { send({ t: 'dragon', id: nb.id, a: 'fly' }); sfx('horn'); });
+  }
+  if (own.length === 1 && own[0].k === 'u' && own[0].type === 'dragon') btn(KA.dr.back, icon('dragonnest'), '', () => { const nest = [...S.ents.values()].find(e => e.k === 'b' && e.type === 'dragonnest' && e.owner === S.me); if (nest) send({ t: 'dragon', id: nest.id, a: 'back' }); });
+  if (own.length === 1 && own[0].k === 'b' && own[0].type === 'banner' && own[0].progress >= 100) { // 2.3 ბანერი: write its text
+    const bn = own[0];
+    btn(KA.bnr.edit, icon('banner'), '', () => { const v = prompt(t('bnr.ask', { n: BAL.banner.maxLen }), bn.label || ''); if (v !== null) send({ t: 'banner', id: bn.id, text: v.slice(0, BAL.banner.maxLen) }); });
   }
   if (own.length === 1 && own[0].k === 'b' && own[0].progress < 100 && S.inst > 0) btn(t('loot.instant', { n: S.inst }), null, '', () => send({ t: 'instant', id: own[0].id }));
   if (own.length === 1 && own[0].k === 'b' && own[0].type === 'sign' && own[0].progress >= 100) {
@@ -1147,7 +1216,7 @@ const STICKERS = ['🍇', '🍷', '⚔️', '🛡️', '🏰', '👑', '🐺', '
 function renderShop(buying) {
   if ($('shop').classList.contains('hidden') || !S.shop) return;
   const me = S.shop, look = me.look || {}, vip = me.vip > 0, cat = me.cat || {};
-  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}${me.shards ? ` · 💎 <b>${me.shards}</b> ${KA.shop.shards}` : ''}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-donate" class="secondary">❤ ${KA.coin.donate}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro} ${KA.shop.noPay2win}</p>`;
+  let h = `<div class="coinbar"><img src="${coinArt()}"><b>${me.coins || 0}</b> ${KA.coin.name}<span class="sp"></span><button id="coin-buy">${KA.coin.get}</button><button id="coin-donate" class="secondary">❤ ${KA.coin.donate}</button><button id="coin-ad" class="secondary" ${me.ads ? '' : 'disabled'}>${me.ads ? KA.coin.ad : KA.coin.adSoon}</button></div><p class="muted">${KA.shop.intro} ${KA.shop.noPay2win}</p>`;
   if (vip) h += `<p class="vip">${KA.shop.passLeft} ${fmtTime(me.vip)}</p>`;
   h += `<div class="shop-tabs">${SHOP_SECTIONS.map(([k, l]) => `<button data-sec="${k}" class="${(S.shopSec || 'skin') === k ? 'on' : ''}">${l()}</button>`).join('')}</div>`;
   const sec = S.shopSec || 'skin';
@@ -1168,7 +1237,7 @@ function renderShop(buying) {
     else if (lim) act = `<button disabled>✓</button>`;
     else {
       const label = k === 'pass' && vip ? KA.shop.extend : k.startsWith('ev_') ? KA.shop.start : KA.shop.buy;
-      act = `<button data-buy="${id}" ${(me.coins || 0) < it.coins ? 'class="poor"' : ''}>${label}</button>` + (it.shards ? `<button data-buy="${id}" data-sh="1" class="secondary">💎 ${it.shards}</button>` : '');
+      act = `<button data-buy="${id}" ${(me.coins || 0) < it.coins ? 'class="poor"' : ''}>${label}</button>`;
       if (k === 'fireworks' && me.fw > 0) act += `<button id="fw-use" class="secondary">🎆 ${t('shop.fwUse', { n: me.fw })}</button>`;
       if (k === 'deco' && S.tokens && S.tokens[it.d]) act += `<span class="muted">✓ ${S.tokens[it.d]}</span>`;
     }
@@ -1188,14 +1257,14 @@ function renderShop(buying) {
   B.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: b.dataset.eq, item: b.dataset.item || null }); });
   B.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { sfx('click'); send({ t: 'equip', kind: 'namecol', item: b.dataset.col === '' ? null : b.dataset.col }); });
   B.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => {
-    const id = b.dataset.buy, it = cat[id], sh = !!b.dataset.sh;
-    if (!sh && (me.coins || 0) < it.coins) { toast(KA.coin.need.replace('{n}', it.coins - (me.coins || 0)), 'warn'); renderShop('packs'); return; }
+    const id = b.dataset.buy, it = cat[id];
+    if ((me.coins || 0) < it.coins) { toast(KA.coin.need.replace('{n}', it.coins - (me.coins || 0)), 'warn'); renderShop('packs'); return; }
     let arg = '';
     if (it.k === 'rename') { arg = prompt(KA.shop.askName, S.name) || ''; if (!arg.trim()) return; }
     else if (it.k === 'townname') { arg = prompt(KA.shop.askTown, me.townName || '') || ''; if (!arg.trim()) return; }
     else if (it.k === 'annmsg') { arg = prompt(KA.shop.askAnn, '') || ''; if (!arg.trim()) return; }
-    else if (!confirm(KA.coin.sure.replace('{i}', itemName(id, it)).replace('{n}', sh ? '💎' + it.shards : it.coins))) return;
-    send({ t: 'buy', item: id, arg, shards: sh }); sfx('coins');
+    else if (!confirm(KA.coin.sure.replace('{i}', itemName(id, it)).replace('{n}', it.coins))) return;
+    send({ t: 'buy', item: id, arg }); sfx('coins');
     if (it.k === 'annmsg') toast(KA.shop.annSent);
   });
   if ($('fw-use')) $('fw-use').onclick = () => { send({ t: 'fireworks' }); };
@@ -1324,7 +1393,11 @@ function renderAdmTable() {
   const q = ($('adm-search').value || '').trim().toLowerCase(), onl = $('adm-online').checked;
   const rows = S.adm.list.filter(p => (!q || p.name.toLowerCase().includes(q)) && (!onl || p.on)).sort((a, b) => b.on - a.on || b.g - a.g).slice(0, 200);
   $('adm-ptable').innerHTML = rows.map(p => `<tr data-pid="${p.id}" class="${p.id === S.adm.sel ? 'sel' : ''}"><td>${p.on ? '<i class="dot on"></i>' : '<i class="dot"></i>'}${esc(p.name)}${p.admin ? ' 👑' : ''}${p.team ? ' <span class="muted">⚑</span>' : ''}</td><td>${p.towns}</td><td>${p.g}</td><td>${p.coins}</td><td>${p.ban ? `<span class="bad">${KA.adm.banned}</span>` : p.prot ? `🛡 ${p.prot}′` : ''}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${KA.adm.none}</td></tr>`;
-  $('adm-ptable').querySelectorAll('tr[data-pid]').forEach(tr => tr.onclick = () => { S.adm.sel = +tr.dataset.pid; const p = S.adm.list.find(x => x.id === S.adm.sel); $('adm-selname').textContent = p ? p.name : '—'; renderAdmTable(); });
+  $('adm-ptable').querySelectorAll('tr[data-pid]').forEach(tr => tr.onclick = () => { S.adm.sel = +tr.dataset.pid; const p = S.adm.list.find(x => x.id === S.adm.sel); $('adm-selname').textContent = p ? p.name : '—'; admXpInfo(); renderAdmTable(); });
+}
+function admXpInfo() {
+  const p = S.adm.list.find(x => x.id === S.adm.sel);
+  $('adm-xpinfo').textContent = p ? t('adm.xpInfo', { l: p.lvl || 0, x: p.xp || 0, h: p.lh || 0, d: p.du || 0 }) : '';
 }
 function renderAdminSugg() {
   const only = $('adm-ideas-new').checked, l = (S.suggAll || []).filter(x => !only || x.st === 'new').sort((a, b) => b.at - a.at).slice(0, 100);
@@ -1339,6 +1412,12 @@ const admSelName = () => (S.adm.list.find(x => x.id === S.adm.sel) || {}).name |
 $('adm-goto').onclick = () => { const p = S.adm.list.find(x => x.id === admPid()); if (p && p.home) { closeOverlays(); centerOn(p.home[0] + 1.5, p.home[1] + 1.5); } else if (p) toast(KA.adm.noTown, 'warn'); };
 $('adm-ann').onclick = () => { const t = $('adm-text').value.trim(); if (t) { send({ t: 'adm', a: 'ann', text: t }); $('adm-text').value = ''; } };
 $('adm-give').onclick = () => { const pid = admPid(); if (!pid) return; send({ t: 'adm', a: 'give', pid, res: { f: +$('adm-f').value || 0, w: +$('adm-w').value || 0, g: +$('adm-g').value || 0, s: +$('adm-s').value || 0 } }); for (const k of 'fwgs') $('adm-' + k).value = ''; setTimeout(() => send({ t: 'adm', a: 'players' }), 300); };
+// 2.3 (D12): XP / level / reward usages of the selected player (logged on the server)
+$('adm-xpadd').textContent = KA.adm.xpAdd; $('adm-xpset').textContent = KA.adm.xpSet; $('adm-lvl').textContent = KA.adm.lvlSet; $('adm-rwreset').textContent = KA.adm.rwReset; $('adm-xplog').textContent = KA.adm.xpLog; $('adm-xpv').placeholder = KA.adm.xpPh;
+const admXp = (op) => { const pid = admPid(), v = $('adm-xpv').value; if (!pid || v === '') return; if (op !== 'add' && !confirm(KA.adm.xpSure)) return; send({ t: 'adm', a: 'xp', pid, op, v: +v }); };
+$('adm-xpadd').onclick = () => admXp('add'); $('adm-xpset').onclick = () => admXp('set'); $('adm-lvl').onclick = () => admXp('lvl');
+$('adm-rwreset').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.rwSure)) send({ t: 'adm', a: 'rwReset', pid }); };
+$('adm-xplog').onclick = () => send({ t: 'adm', a: 'admLog' });
 $('adm-coin').onclick = () => { const pid = admPid(), n = +$('adm-coins').value | 0; if (!pid || !n) return; send({ t: 'adm', a: 'coins', pid, n }); $('adm-coins').value = ''; setTimeout(() => send({ t: 'adm', a: 'players' }), 300); };
 $('adm-kick').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) send({ t: 'adm', a: 'kick', pid }); };
 $('adm-ban').onclick = () => { const pid = admPid(); if (pid && confirm(KA.adm.sure + ' ' + admSelName())) { send({ t: 'adm', a: 'ban', pid }); setTimeout(() => send({ t: 'adm', a: 'players' }), 300); } };
@@ -1447,7 +1526,7 @@ function renderShopAdm() {
     return `<tr data-id="${id}" class="${it.on ? '' : 'off'}"><td><label class="chk"><input type="checkbox" class="sa-on" ${it.on ? 'checked' : ''}></label> <b>${esc(itemName(id, it))}</b><div class="muted">${id} · ${KA.adm.sa.kinds[it.k] || it.k}${it.builtin ? '' : ' · ' + KA.adm.sa.own}</div></td>` +
       `<td><input type="number" class="sa-coins" min="0" value="${it.coins}" style="width:70px"></td>` +
       `<td><input type="number" class="sa-pct" min="0" max="90" value="${it.sale ? it.sale.pct : ''}" placeholder="%" style="width:55px"><input type="datetime-local" class="sa-until" value="${until}"></td>` +
-      `<td><input type="number" class="sa-stock" min="0" value="${it.stock ?? ''}" placeholder="∞" style="width:60px"><input type="number" class="sa-limit" min="1" value="${it.limit ?? ''}" placeholder="∞" style="width:55px"><input type="number" class="sa-shards" min="0" value="${it.shards ?? ''}" placeholder="💎" style="width:55px"></td>` +
+      `<td><input type="number" class="sa-stock" min="0" value="${it.stock ?? ''}" placeholder="∞" style="width:60px"><input type="number" class="sa-limit" min="1" value="${it.limit ?? ''}" placeholder="∞" style="width:55px"></td>` +
       `<td><button class="sa-save">${KA.adm.sa.save}</button><button class="secondary sa-del">${KA.adm.sa.del}</button></td></tr>`;
   }).join('');
 }
@@ -1455,7 +1534,7 @@ $('sa-cat').innerHTML = Object.entries(KA.adm.sa.cats).map(([k, n]) => `<option 
 $('sa-search').oninput = renderShopAdm; $('sa-cat').onchange = renderShopAdm;
 $('sa-body').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-id]'); if (!tr) return; const id = tr.dataset.id, v = (c) => tr.querySelector(c).value;
-  if (e.target.closest('.sa-save')) send({ t: 'adm', a: 'shopSet', id, f: { coins: v('.sa-coins'), on: tr.querySelector('.sa-on').checked, stock: v('.sa-stock'), limit: v('.sa-limit'), shards: v('.sa-shards'), sale: { pct: v('.sa-pct'), until: v('.sa-until') ? new Date(v('.sa-until')).getTime() : 0 } } });
+  if (e.target.closest('.sa-save')) send({ t: 'adm', a: 'shopSet', id, f: { coins: v('.sa-coins'), on: tr.querySelector('.sa-on').checked, stock: v('.sa-stock'), limit: v('.sa-limit'), sale: { pct: v('.sa-pct'), until: v('.sa-until') ? new Date(v('.sa-until')).getTime() : 0 } } });
   else if (e.target.closest('.sa-del')) { if (confirm(KA.adm.sa.delSure)) send({ t: 'adm', a: 'shopDel', id }); }
 });
 $('sa-ann').addEventListener('click', e => { const b = e.target.closest('[data-ann]'); if (b) send({ t: 'adm', a: 'annOk', id: +b.dataset.ann, ok: !!b.dataset.ok }); });
@@ -1476,7 +1555,7 @@ $('sa-add').onclick = () => {
 };
 
 // ---------- Admin → ყუთები: box types, odds, power-ups, sources, gifts, history ----------
-const LA_KINDS = ['res', 'coins', 'shards', 'cosmetic', 'deco', 'card', 'box', 'pu', 'villagers', 'soldiers'];
+const LA_KINDS = ['res', 'coins', 'cosmetic', 'deco', 'card', 'box', 'pu', 'villagers', 'soldiers'];
 const LA_PU = ['gather', 'build', 'train', 'combat', 'instant', 'units', 'shield', 'scout'];
 function onLootAdm(m) {
   S.adm.loot = m;
@@ -1487,8 +1566,8 @@ function onLootAdm(m) {
   $('la-gift-to').innerHTML = Object.entries(KA.adm.la.to).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
   $('la-pu').innerHTML = LA_PU.map(k => { const c = m.pu[k]; const has = (f) => f in c; return `<tr data-pu="${k}"><td>${t('loot.pu.' + k, { pct: c.pct || '' })}</td><td>${has('pct') ? `<input type="number" data-f="pct" value="${c.pct}" style="width:60px">` : ''}</td><td>${has('min') ? `<input type="number" data-f="min" value="${c.min}" style="width:60px">` : k === 'units' ? `👨‍🌾<input type="number" data-f="villagers" value="${c.villagers}" style="width:45px"> ⚔<input type="number" data-f="soldiers" value="${c.soldiers}" style="width:45px">` : k === 'instant' ? `<input type="number" data-f="n" value="${c.n}" style="width:45px">` : ''}</td><td>${has('cd') ? `<input type="number" data-f="cd" value="${c.cd}" style="width:60px">` : ''}</td><td>${has('stack') ? `<input type="checkbox" data-f="stack" ${c.stack ? 'checked' : ''}>` : ''}</td><td><button class="la-pu-save">✓</button></td></tr>`; }).join('');
   const st = m.settings, L = KA.adm.la.set;
-  $('la-settings').innerHTML = `<div class="adm-row">${['inventory', 'pityN', 'dupeCoins', 'dupeShards', 'streakDays'].map(k => `<label>${L[k]} <input type="number" data-s="${k}" value="${st[k]}" style="width:60px"></label>`).join('')}</div>` +
-    `<div class="adm-row"><label>${L.pityTier} <select data-s="pityTier">${['c', 'r', 'e', 'l'].map(x => `<option value="${x}" ${st.pityTier === x ? 'selected' : ''}>${KA.loot.tiers[x]}</option>`).join('')}</select></label><label>${L.dupe} <select data-s="dupe"><option value="coins" ${st.dupe === 'coins' ? 'selected' : ''}>${KA.coin.name}</option><option value="shards" ${st.dupe === 'shards' ? 'selected' : ''}>${KA.shop.shards}</option></select></label><label>${L.streakBox} <select data-s="streakBox">${opts}</select></label></div>` +
+  $('la-settings').innerHTML = `<div class="adm-row">${['inventory', 'pityN', 'dupeCoins', 'streakDays'].map(k => `<label>${L[k]} <input type="number" data-s="${k}" value="${st[k]}" style="width:60px"></label>`).join('')}</div>` +
+    `<div class="adm-row"><label>${L.pityTier} <select data-s="pityTier">${['c', 'r', 'e', 'l'].map(x => `<option value="${x}" ${st.pityTier === x ? 'selected' : ''}>${KA.loot.tiers[x]}</option>`).join('')}</select></label><label>${L.dupe} <select data-s="dupe"><option value="coins" ${st.dupe === 'coins' ? 'selected' : ''}>${KA.coin.name}</option></select></label><label>${L.streakBox} <select data-s="streakBox">${opts}</select></label></div>` +
     `<p class="muted">${KA.adm.la.srcTitle}</p><div class="adm-row">${Object.keys(st.sources).map(k => `<label>${KA.loot.src[k]} <select data-src="${k}">${opts}</select></label>`).join('')}</div><button id="la-set-save">${KA.adm.la.save}</button>`;
   $('la-settings').querySelector('[data-s="streakBox"]').value = st.streakBox;
   $('la-settings').querySelectorAll('[data-src]').forEach(el => el.value = st.sources[el.dataset.src]);
@@ -1505,7 +1584,7 @@ function laParam(k, r) {
   if (k === 'cosmetic') return `<select data-r="item"><option value="">${KA.adm.la.any}</option>${m.shop.filter(x => /^(skin|ban|col|fr|fx)_/.test(x)).map(x => `<option value="${x}" ${r.item === x ? 'selected' : ''}>${esc(itemName(x, (S.adm.shopItems || {})[x]))}</option>`).join('')}</select>`;
   return '';
 }
-const laAmount = (k) => ['res', 'coins', 'shards', 'villagers', 'soldiers'].includes(k);
+const laAmount = (k) => ['res', 'coins', 'villagers', 'soldiers'].includes(k);
 function laEditor(id, fresh = true) {
   const m = S.adm.loot, tp = m.types[id] || { look: 'wood', tier: 'c', n: 1, pick: false, on: true, rewards: [] }, A = KA.adm.la;
   S.adm.laEdit = id; if (fresh || !S.adm.laRows) S.adm.laRows = JSON.parse(JSON.stringify(tp.rewards || []));
@@ -2089,6 +2168,12 @@ function draw(now) {
   for (const f of S.fx) {
     const p = (now - f.t) / f.d;
     if (p < 0) continue;
+    if (f.k === 'breath') { // 2.3: a stream of fire from the dragon's mouth to the ground, then flames there
+      const [ax, ay] = iso(f.x, f.y), [bx, by] = iso(f.x2, f.y2), hy = ay - 44;
+      g.save(); g.globalCompositeOperation = 'lighter';
+      for (let k = 0; k < 14; k++) { const q = Math.min(1, p * 1.6) * (k / 13), jx = Math.sin(now / 40 + k) * 4 * q; const px = ax + (bx - ax) * q + jx, py = hy + (by - hy) * q; const r = 3 + q * 9; g.fillStyle = `rgba(255,${Math.round(200 - q * 120)},40,${0.55 * (1 - p)})`; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill(); }
+      g.restore(); continue;
+    }
     if (f.k === 'firework') { // rocket up, then a burst of sparks
       const [sx, sy] = iso(f.x, f.y), top = sy - 150 - (f.x * 7 % 40);
       if (p < 0.3) { const q = p / 0.3; g.fillStyle = '#fff3c0'; g.fillRect(sx - 1, sy - 20 - (sy - 20 - top) * q, 2, 6); }
@@ -2220,17 +2305,16 @@ function boxArt(look = 'wood') {
   const u = c.toDataURL(); shopArtCache.set(key, u); return u;
 }
 const boxName = (t) => (S.shop && S.shop.loot && S.shop.loot[t] && S.shop.loot[t].name) || KA.loot.types[t] || KA.loot.types[BOX_LEGACY[t]] || t;
-const REWARD_EMO = { res: '📦', coins: '🪙', shards: '💎', cosmetic: '🎨', deco: '🏛️', card: '🃏', box: '🎁', pu: '⚡', villagers: '👨‍🌾', soldiers: '⚔️' };
+const REWARD_EMO = { res: '📦', coins: '🪙', cosmetic: '🎨', deco: '🏛️', card: '🃏', box: '🎁', pu: '⚡', villagers: '👨‍🌾', soldiers: '⚔️' };
 function rewardText(r) {
   if (r.k === 'res') return `${r.n} ${KA.loot.res[r.r] || ''}`;
   if (r.k === 'coins') return KA.boxRewards.coins.replace('{n}', r.n) + (r.dupe ? '' : '');
-  if (r.k === 'shards') return `${r.n} 💎 ${KA.shop.shards}`;
   if (r.k === 'villagers' || r.k === 'soldiers') return KA.boxRewards[r.k].replace('{n}', r.n);
   if (r.k === 'deco') return KA.boxRewards.deco.replace('{d}', KA.blds[r.d] || r.d || '');
   if (r.k === 'card') return KA.loot.kinds.card;
   if (r.k === 'box') return `${KA.loot.kinds.box}: ${boxName(r.box)}` + (r.lost ? ` (${KA.loot.lost})` : '');
   if (r.k === 'pu') return t('loot.pu.' + r.pu, { pct: r.pct || '' }).replace(/\s*\+%/, '') + (r.min ? ` · ${r.min} ${KA.mins}` : '');
-  if (r.k === 'cosmetic') return itemName(r.item, S.shop && S.shop.cat && S.shop.cat[r.item]) + (r.dupe ? ' — ' + t('loot.dupe', { n: r.n, w: r.dupe === 'shards' ? '💎' : KA.coin.name }) : '');
+  if (r.k === 'cosmetic') return itemName(r.item, S.shop && S.shop.cat && S.shop.cat[r.item]) + (r.dupe ? ' — ' + t('loot.dupe', { n: r.n, w: KA.coin.name }) : '');
   return r.k;
 }
 function openBoxes() { openDlg('boxdlg'); $('btn-gift').classList.remove('hot'); S.boxView = 'list'; send({ t: 'me' }); renderBoxInv(); }
@@ -2536,7 +2620,7 @@ function onMenu(m) {
   $('login-status').textContent = ''; setMusic(false);
   $('menu-hello').innerHTML = t('srv.hello', { n: esc(m.name) });
   $('srv-list').innerHTML = m.worlds.map(w => `<button class="srv-card${w.n >= w.max && !w.mine ? ' full' : ''}" data-w="${w.id}"><b>${esc(w.name)}</b>
-    <span>${t('srv.towns', { n: w.n, max: w.max })} · ${t('srv.online', { n: w.on })}</span>${w.mine ? `<em>${KA.srv.mine}</em>` : w.n >= w.max ? `<em class="bad">${KA.srv.full}</em>` : ''}</button>`).join('')
+    <span>${t('srv.towns', { n: w.n, max: w.max })} · ${t('srv.online', { n: w.on })}</span><small class="srv-wipe" data-wipe="${w.wipeAt || 0}" data-days="${w.wipeDays || 0}">${w.wipeDays ? t('srv.every', { d: w.wipeDays / 7 }) : KA.srv.noWipe}</small>${w.mine ? `<em>${KA.srv.mine}</em>` : w.n >= w.max ? `<em class="bad">${KA.srv.full}</em>` : ''}</button>`).join('')
     + `<div class="srv-soon">${KA.srv.soon}</div>`;
   $('srv-list').querySelectorAll('[data-w]').forEach(b => b.onclick = () => { initAudio(); sfx('click'); $('login-status').textContent = KA.connecting; send({ t: 'enter', w: b.dataset.w, region: $('region').value }); });
   $('menu-matches').innerHTML = `<b>⚔ ${KA.mt.title}</b><span>${KA.srv.matchesSub}</span>`;
@@ -2576,6 +2660,9 @@ function giftTo(id, name) {
   box.innerHTML = `<div class="th-form"><b>🎁 ${t('th.giftTo', { n: esc(name) })}</b><div class="th-gifts">${tk.map(([d, n]) => `<button data-gd="${d}"><img src="${decoIcon(d)}"><span>${esc(KA.blds[d] || d)} ×${n}</span></button>`).join('')}</div></div>`;
   box.querySelectorAll('[data-gd]').forEach(b => b.onclick = () => { if (confirm(t('th.giftSure', { d: KA.blds[b.dataset.gd] || b.dataset.gd, n: name }))) { send({ t: 'giftDeco', to: id, d: b.dataset.gd }); sfx('chest'); $('thdlg').classList.add('hidden'); } });
 }
+$('lvl-pill').onclick = () => { sfx('click'); openRewards(); };
+setInterval(() => { for (const el of document.querySelectorAll('.srv-wipe[data-wipe]')) { const at = +el.dataset.wipe; if (at) el.textContent = t('srv.every', { d: (+el.dataset.days || 14) / 7 }) + ' · ' + t('srv.left', { t: fmtLong(at - Date.now()) }); } }, 1000); // 2.3: countdown under GEO 1
+function fmtLong(ms) { ms = Math.max(0, ms); const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4); return d ? t('srv.dhm', { d, h, m }) : h ? t('srv.hm', { h, m }) : t('srv.m', { m }); }
 $('btn-ideas').onclick = () => { initAudio(); openDlg('ideas'); send({ t: 'suggList' }); };
 $('idle-v').onclick = () => idleJump(0); $('idle-m').onclick = () => idleJump(1);
 setInterval(() => { if (S.joined) updateIdleBar(); }, 1000);
